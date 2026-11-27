@@ -45,6 +45,11 @@ static ENV: GlobalSignal<Option<Env>> = Signal::global(|| None);
 static OPEN: GlobalSignal<Option<bool>> = Signal::global(|| None);
 
 /// "Not now" rests the card this long.
+/// The "Add Mono to your Home Screen" card and the notes that point to installing. Off
+/// while the installed phone version isn't ready (only the web one is): the note then just
+/// suggests a backup.
+pub const SHOW_INSTALL_HINT: bool = false;
+
 pub const SNOOZE_MS: f64 = 14.0 * 24.0 * 3600.0 * 1000.0;
 /// A start this long after the first one is a later visit.
 pub const VISIT_GAP_MS: f64 = 3600.0 * 1000.0;
@@ -123,7 +128,7 @@ pub fn note(t: &'static crate::i18n::Tr) -> Option<&'static str> {
     if env.persisted == Some(true) {
         return None;
     }
-    Some(if env.standalone {
+    Some(if env.standalone || !SHOW_INSTALL_HINT {
         t.keep_note_installed
     } else if env.ios_safari {
         t.keep_note_ios

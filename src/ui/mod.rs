@@ -621,8 +621,10 @@ pub fn Root() -> Element {
             calendars::CalMenu {}
             calendars::OthersMenu {}
             summary::SummaryCard {}
-            // Round 40 — "Add Mono to your Home Screen" (iPhone / iPad Safari).
-            keep_data::KeepHint {}
+            // Round 40 — "Add Mono to your Home Screen" (iPhone / iPad Safari). Off for now:
+            // the installed phone version isn't ready yet, only the web one is. Set
+            // `keep_data::SHOW_INSTALL_HINT` back to true to bring the card back.
+            if keep_data::SHOW_INSTALL_HINT { keep_data::KeepHint {} }
             // Round 15 — Now mode (above the calendar, below sheets and the palette).
             now_mode::NowMode {}
             print::PrintSheet {}
