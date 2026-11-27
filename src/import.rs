@@ -1936,7 +1936,8 @@ note,just a note,,,,,,,,,,\n\
         let json = serde_json::to_string_pretty(&backup).unwrap();
         let sources = read("mono-backup.json", json.as_bytes());
         let names: Vec<_> = sources.iter().map(|s| s.name.as_str()).collect();
-        assert_eq!(names, vec!["Work", "Family", "Focus", "Health", "Social", "Other", "Tasks"]);
+        // "Other" held only the all-day "Day off" example, which the demo no longer has.
+        assert_eq!(names, vec!["Work", "Family", "Focus", "Health", "Social", "Tasks"]);
         let total: usize = sources.iter().map(|s| s.events.len()).sum();
         assert_eq!(total, backup.events.len());
         assert!(sources.iter().flat_map(|s| &s.events).all(|e| e.id == 0 && e.calendar == 0 && e.task.is_none()));

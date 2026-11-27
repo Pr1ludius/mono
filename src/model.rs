@@ -2367,24 +2367,8 @@ impl Data {
         push(&mut d, ev[5], monday + Duration::days(3), 18, 30, 90, Category::Health, Repeat::None);
         push(&mut d, ev[6], monday + Duration::days(4), 16, 0, 45, Category::Work, Repeat::Weekly);
         push(&mut d, ev[7], monday + Duration::days(6), 19, 0, 30, Category::Personal, Repeat::None);
-        let id = d.new_id();
-        d.events.push(Event {
-            id,
-            title: ev[8].into(),
-            notes: String::new(),
-            location: String::new(),
-            start: at(monday + Duration::days(5), 0, 0),
-            end: at(monday + Duration::days(6), 0, 0),
-            all_day: true,
-            calendar: d.calendar_of_kind(Category::Other).unwrap_or_default(),
-            repeat: Repeat::None,
-            repeat_until: None,
-            exdates: vec![],
-            task: None,
-            priority: Default::default(),
-            reminder: None,
-            more_reminders: vec![],
-        });
+        // No all-day "Day off" example any more (ev[8] stays in `Tr::demo_events` so an older
+        // copy that still has it is translated along with the rest).
         let created = now.with_second(0).unwrap_or(now);
         for (title, due, mins) in [
             (tk[0], Some(today), 30u32),
@@ -3184,7 +3168,7 @@ mod round18_demo_tests {
             let t = crate::i18n::tr(l);
             assert!(t.demo_events.iter().chain(&t.demo_tasks).all(|s| !s.trim().is_empty()), "{l:?}");
             let d = Data::demo_in(at(), l);
-            assert!(d.events.iter().any(|e| e.title == t.demo_events[0]) && d.events.iter().any(|e| e.all_day && e.title == t.demo_events[8]), "{l:?}");
+            assert!(d.events.iter().any(|e| e.title == t.demo_events[0]) && !d.events.iter().any(|e| e.all_day), "{l:?}");
             assert!(d.tasks.iter().any(|x| x.title == t.demo_tasks[3]), "{l:?}");
         }
         let mut d = Data::demo_in(at(), Lang::En);
