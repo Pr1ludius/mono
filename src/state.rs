@@ -432,8 +432,9 @@ impl App {
         // The grid's hour height is right from the very first frame.
         set_hour_h(data.settings.hour_px());
         let width = platform::viewport_width().unwrap_or(1440.0);
-        // Phones: a single day reads better than seven slivers; narrow screens start with the sidebar hidden.
-        let view = if width < 640.0 && data.settings.view == View::Week { View::Day } else { data.settings.view };
+        // Phones open on the 4-day view (seven slivers are too narrow, one day too little);
+        // narrow screens start with the sidebar hidden.
+        let view = if width < 640.0 && matches!(data.settings.view, View::Week | View::Day) { View::Days } else { data.settings.view };
         let data_sig = Signal::new(data);
         let app = App {
             data: data_sig,
