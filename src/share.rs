@@ -1,7 +1,7 @@
 //! Share a calendar as a link — without any server.
 //!
 //! The calendar (name, colour, icon, description and its events) is serialised, compressed
-//! and packed into the link's `#fragment`: `https://…/app/#share=m1.<base64url>`. Browsers never
+//! and packed into the link's `#fragment`: `https://…/web/#share=m1.<base64url>`. Browsers never
 //! send the fragment to the web server, so the data goes only to whoever opens the link.
 //! The recipient sees a preview and can add a read-only copy to "Other calendars".
 
@@ -197,7 +197,7 @@ pub fn looks_like_share(text: &str) -> bool {
 }
 
 /// The full link for a code. On the web it points at this very app; the desktop app uses the
-/// public website (see `crate::links::APP_URL`).
+/// public website (see `crate::links::app_url`).
 pub fn link(code: &str) -> String {
     format!("{}#share={code}", crate::links::app_url())
 }
@@ -432,7 +432,7 @@ pub fn phone_link(code: &str) -> Option<String> {
         return None;
     }
     let l = link(code);
-    Some(if is_local_url(&l) { format!("{}/app/#share={code}", crate::links::SITE.trim_end_matches('/')) } else { l })
+    Some(if is_local_url(&l) { format!("{}#share={code}", crate::links::web_app_url()) } else { l })
 }
 
 /// A page only this computer can open (localhost, 127.x, a LAN name, a file)?
@@ -605,10 +605,15 @@ mod phone_tests {
         assert_eq!(decode(&encode(&s)).unwrap(), s);
         // The website is still a placeholder: no link a phone could open.
         assert_eq!(phone_link("abc").is_none(), crate::links::site_unset());
-        for local in ["http://127.0.0.1:8155/", "http://localhost/app/", "https://[::1]:80/", "file:///Users/x/dist/index.html", "http://mono.local/", "http://192.168.1.4:8080/#x", "http://devbox/"] {
+        // Round 41: links lead to the web app at /web/ (no longer /app/).
+        assert_eq!(link("abc"), format!("{}#share=abc", crate::links::web_app_url()));
+        if !crate::links::site_unset() {
+            assert_eq!(phone_link("abc").unwrap(), format!("{}/web/#share=abc", crate::links::SITE));
+        }
+        for local in ["http://127.0.0.1:8155/", "http://localhost/web/", "https://[::1]:80/", "file:///Users/x/dist/index.html", "http://mono.local/", "http://192.168.1.4:8080/#x", "http://devbox/"] {
             assert!(is_local_url(local), "{local}");
         }
-        for public in ["https://mono.example.org/app/", "https://user@cal.example.com:8443/app/#share=m1.x"] {
+        for public in ["https://mono.example.org/web/", "https://user@cal.example.com:8443/web/#share=m1.x"] {
             assert!(!is_local_url(public), "{public}");
         }
     }
@@ -660,7 +665,7 @@ mod tests {
         assert_eq!(s.events.len(), 1);
         let code = encode(&s);
         assert!(code.starts_with("m1."));
-        let link = format!("https://example.org/app/#share={code}");
+        let link = format!("https://example.org/web/#share={code}");
         assert!(looks_like_share(&link));
         assert_eq!(decode(&link).unwrap(), s);
         assert_eq!(decode(&code).unwrap(), s);

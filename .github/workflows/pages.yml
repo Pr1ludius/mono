@@ -5,7 +5,8 @@
 #
 # What ends up online (one folder, served as it is):
 #   /            the website: site/ (index.html, legal pages, assets…)
-#   /app/        the web app: ./build.sh release → dist/ (src/links.rs: SITE + "/app/")
+#   /web/        the web app: ./build.sh release → dist/ (src/links.rs: web_app_url(), SITE + "/web/")
+#   /app/…       where the web app was until Round 41: a 301 to /web/… (_redirects, below)
 #
 # One-time setup: the CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID repository secrets. See docs/RELEASING.md.
 # It publishes nothing while src/links.rs or the site still has a placeholder (first step below).
@@ -74,12 +75,40 @@ jobs:
           mkdir _site
           cp -R site/. _site/
           # Only the published pages: not the site's notes and tools, not the placeholder app.
-          rm -rf _site/README.md _site/tools _site/app
-          mkdir _site/app
-          cp -R dist/. _site/app/
+          rm -rf _site/README.md _site/tools _site/web
+          mkdir _site/web
+          cp -R dist/. _site/web/
           # Cloudflare compresses by itself; build.sh's .br / .gz copies are for serve.py.
-          rm -f _site/app/*.br _site/app/*.gz
-          ls -l _site _site/app
+          rm -f _site/web/*.br _site/web/*.gz
+          ls -l _site _site/web
+      - name: Redirects for Cloudflare Pages
+        run: |
+          # The web app was at /app/ until Round 41. Old links (share and sync-pairing links
+          # too) go on to /web/; browsers keep the "#" part, where their data is. The calendar
+          # in the browser stays: it is kept per site, not per folder. The first rule that
+          # matches wins, and a rule wins over a file:
+          #   /app/sw.js  the old app's service worker. Browsers check it for an update and
+          #               won't follow a redirect for it, so they get a small worker that
+          #               clears the old app's cache and unregisters itself
+          #               (site/app-sw-retired.js).
+          #   /app/       the web app's page with <base href="/web/"> and site/app-moved.js:
+          #               a browser tab goes on to /web/ (#part kept); Mono added to the Home
+          #               Screen from /app/ runs right there, as /web/ is outside what that
+          #               installed app counts as its own (it would open in a browser view).
+          #   the rest    a 301 to the same place under /web/.
+          mkdir _site/app-moved
+          # (Without the preload hints: a tab leaves at once and shouldn't fetch the app first.)
+          awk '/rel="(modulepreload|preload)"/ { next } { print } /^<head>$/ { print "  <base href=\"/web/\" />"; print "  <script src=\"/app-moved.js\"></script>" }' dist/index.html > _site/app-moved/index.html
+          grep -q '<base href="/web/" />' _site/app-moved/index.html
+          cat > _site/_redirects <<'R'
+          /app/sw.js /app-sw-retired.js 200
+          /app/ /app-moved/ 200
+          /app/index.html /app-moved/ 200
+          /app /web/ 301
+          /app/* /web/:splat 301
+          R
+          sed -i 's/^          //' _site/_redirects
+          cat _site/_redirects
       - name: Headers for Cloudflare Pages
         run: |
           # Share and sync-pairing links keep their data in the "#" part, which browsers never

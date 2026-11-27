@@ -14,9 +14,10 @@
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
   <meta name="apple-mobile-web-app-title" content="Mono" />
   <link rel="apple-touch-icon" href="./icons/apple-touch-icon.png" />
-  <link rel="icon" type="image/png" sizes="192x192" href="./icons/icon-192.png" />
-  <!-- Light or dark with the system (its own @media rule), like the desktop app's icon. -->
-  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cstyle%3E@media (prefers-color-scheme:dark){.b{fill:%232A2A2F;stroke:%23fff;stroke-opacity:.24}.p{fill:%2324528C}.k{fill:%231A90FF}.r{fill:%23FF453A}}%3C/style%3E%3Crect class='b' x='1' y='1' width='30' height='30' rx='8' fill='%23F6F6F9' stroke='%23000' stroke-opacity='.18' stroke-width='2'/%3E%3Crect class='p' x='10' y='8' width='16' height='16' rx='3' fill='%23B8DBFF'/%3E%3Cpath class='k' d='M14 8v16h-1a3 3 0 0 1-3-3V11a3 3 0 0 1 3-3z' fill='%230088FF'/%3E%3Crect class='r' x='6' y='16' width='20' height='2' fill='%23FF383C'/%3E%3Ccircle class='r' cx='7' cy='17' r='3' fill='%23FF383C'/%3E%3C/svg%3E" />
+  <link rel="icon" type="image/png" sizes="192x192" href="./icons/favicon-192.png" />
+  <!-- Light or dark with the system (its own @media rule), like the desktop app's icon. Round 41:
+       frameless and full-bleed (the tile fills the box, no outline), as site/assets/favicon.svg. -->
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cstyle%3E@media (prefers-color-scheme:dark){.b{fill:%232A2A2F}.p{fill:%2324528C}.k{fill:%231A90FF}.r{fill:%23FF453A}}%3C/style%3E%3Crect class='b' width='32' height='32' rx='8.5' fill='%23F6F6F9'/%3E%3Crect class='p' x='8' y='6' width='20' height='20' rx='4' fill='%23B8DBFF'/%3E%3Cpath class='k' d='M13 6v20h-1a4 4 0 0 1-4-4V10a4 4 0 0 1 4-4z' fill='%230088FF'/%3E%3Crect class='r' x='4' y='16' width='24' height='2' fill='%23FF383C'/%3E%3Ccircle class='r' cx='5' cy='17' r='3.5' fill='%23FF383C'/%3E%3C/svg%3E" />
   <!-- Start downloading the app right away, in parallel with the styles. -->
   <link rel="modulepreload" href="./mono.js" />
   <link rel="preload" href="./mono_bg.wasm" as="fetch" type="application/wasm" crossorigin />
@@ -252,6 +253,46 @@
           if ((!a || a === document.body) && (window.scrollY || document.documentElement.scrollTop)) window.scrollTo(0, 0);
         }, 60);
       });
+      // Round 41 — the page itself never scrolls. Everything is a fixed layer as tall as the
+      // viewport (html and body hide their overflow), so there is nothing to scroll; should iOS
+      // scroll it all the same (a swipe, its toolbar settling, a restored position), it goes
+      // straight back to the top. Only while a text field has the focus is the scroll iOS's, to
+      // lift the field over the keyboard (Round 30; focusout above takes it back).
+      var unscroll = function () {
+        if (typing(document.activeElement)) return;
+        if (window.scrollY || window.scrollX || root.scrollTop || (document.body && document.body.scrollTop)) {
+          window.scrollTo(0, 0);
+          if (document.body) document.body.scrollTop = 0;
+        }
+      };
+      window.addEventListener('scroll', function () { requestAnimationFrame(unscroll); }, { passive: true });
+      window.addEventListener('pageshow', unscroll);
+      window.addEventListener('resize', function () { requestAnimationFrame(unscroll); });
+      if ('scrollRestoration' in history) history.scrollRestoration = 'manual';
+      // Round 41 — the installed app (Home Screen) has the whole screen; iOS may still lay the
+      // page out a status bar short (Round 31). --screen-h is the screen's height as it is held
+      // (style.css makes the app and its backdrop at least that tall), set only while the app's
+      // window is the whole screen and the page is drawn from its top (under the status bar):
+      // never in a split window, never taller than what shows.
+      if (window.matchMedia && matchMedia('(display-mode: standalone)').matches && window.screen) {
+        var satProbe = null;
+        var screenH = function () {
+          if (!satProbe && document.body) {
+            satProbe = document.createElement('div');
+            satProbe.setAttribute('aria-hidden', 'true');
+            satProbe.style.cssText = 'position:fixed;left:0;top:0;width:0;height:env(safe-area-inset-top,0px);visibility:hidden;pointer-events:none';
+            document.body.appendChild(satProbe);
+          }
+          var a = Math.max(screen.width, screen.height), b = Math.min(screen.width, screen.height);
+          var portrait = window.innerHeight >= window.innerWidth;
+          var w = portrait ? b : a, h = portrait ? a : b;
+          var whole = Math.abs(window.innerWidth - w) < 2 && satProbe && satProbe.getBoundingClientRect().height > 0;
+          if (whole) root.style.setProperty('--screen-h', h + 'px'); else root.style.removeProperty('--screen-h');
+        };
+        if (document.body) screenH(); else document.addEventListener('DOMContentLoaded', screenH);
+        window.addEventListener('resize', screenH);
+        window.addEventListener('orientationchange', function () { setTimeout(screenH, 300); });
+      }
     } catch (e) {}
   </script>
   <script>

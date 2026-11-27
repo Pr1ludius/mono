@@ -62,7 +62,7 @@ get the relay's address, for example `https://mono-sync.yourname.workers.dev`.
 2. The *Website* workflow (`.github/workflows/pages.yml`) builds the web app and publishes the
    site in a few minutes (the first run takes longer). The address is shown on the Pages
    settings page and in the workflow run, for example `https://you.github.io/mono/`. The web app
-   is at `…/app/`.
+   is at `…/web/` (until Round 41 it was `…/app/`, which now redirects there).
 
 From then on, every push to `main` updates the website and the web app.
 

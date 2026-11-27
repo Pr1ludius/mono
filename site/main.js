@@ -13,10 +13,10 @@
   function save(key, value) { try { localStorage.setItem(key, value); } catch (e) {} }
   function media(q) { return !!(window.matchMedia && window.matchMedia(q).matches); }
 
-  // A share or sync pairing link opened on the home page: hand it to the web app. The calendar
+  // A share or sync pairing link opened on the home page: hand it to the web app (web/). The calendar
   // (or the pairing code) stays in the #fragment, which browsers never send to the server.
   if (root.getAttribute('data-page') === 'home' && /^#(share|sync)=/.test(location.hash)) {
-    location.replace('app/' + location.hash);
+    location.replace('web/' + location.hash);
     return;
   }
 

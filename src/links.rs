@@ -29,17 +29,36 @@ pub fn author_telegram_url() -> String {
     format!("https://t.me/{AUTHOR_TELEGRAM}")
 }
 
-/// The web app that opens share links: this very page on the web, `SITE/app/` on desktop.
+/// Where the web app lives on the website (Round 41: `/web/`; it was `/app/`, which the site
+/// now redirects here, the `#` part of a link and the data in this browser kept: same origin).
+pub const WEB_PATH: &str = "/web/";
+
+/// The public web app: `SITE/web/`.
+pub fn web_app_url() -> String {
+    format!("{}{WEB_PATH}", SITE.trim_end_matches('/'))
+}
+
+/// The web app that opens share links: this very page on the web, `SITE/web/` on desktop.
 pub fn app_url() -> String {
     #[cfg(target_arch = "wasm32")]
     {
         if let Some(loc) = web_sys::window().map(|w| w.location()) {
             if let (Ok(origin), Ok(path)) = (loc.origin(), loc.pathname()) {
-                return format!("{origin}{path}");
+                return page_url(&origin, &path);
             }
         }
     }
-    format!("{SITE}/app/")
+    web_app_url()
+}
+
+/// This page's address for a link (the web): as it is, except the website's old `/app/` (an
+/// old copy still open, or the installed app started there), which becomes `/web/`.
+#[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
+fn page_url(origin: &str, path: &str) -> String {
+    if origin.trim_end_matches('/') == SITE.trim_end_matches('/') && (path == "/app" || path.starts_with("/app/")) {
+        return web_app_url();
+    }
+    format!("{origin}{path}")
 }
 
 /// A page of the website ("terms", "privacy", "aup", "" for the home page).
@@ -80,5 +99,29 @@ pub fn open(url: &str) {
     #[cfg(all(not(target_arch = "wasm32"), not(windows)))]
     {
         let _ = std::process::Command::new("open").arg(url).spawn();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_web_app_is_at_web() {
+        assert_eq!(WEB_PATH, "/web/");
+        assert_eq!(web_app_url(), format!("{SITE}/web/"));
+        assert!(!web_app_url().contains("/app/"));
+        assert!(web_app_url().starts_with("https://") && !web_app_url().contains("//web"));
+        // On the desktop (no page of its own) share and pairing links go to the public web app.
+        #[cfg(not(target_arch = "wasm32"))]
+        assert_eq!(app_url(), web_app_url());
+        // The web: this very page, wherever it is served; the site's old /app/ becomes /web/.
+        assert_eq!(page_url(SITE, "/web/"), web_app_url());
+        assert_eq!(page_url(SITE, "/app/"), web_app_url());
+        assert_eq!(page_url(SITE, "/app/index.html"), web_app_url());
+        assert_eq!(page_url("http://127.0.0.1:8292", "/app/"), "http://127.0.0.1:8292/app/");
+        assert_eq!(page_url("http://127.0.0.1:8155", "/"), "http://127.0.0.1:8155/");
+        assert_eq!(page_url("https://you.github.io", "/mono/web/"), "https://you.github.io/mono/web/");
+        assert_eq!(page_url(SITE, "/apps/"), format!("{SITE}/apps/"));
     }
 }

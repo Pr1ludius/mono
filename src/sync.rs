@@ -1904,10 +1904,14 @@ mod tests {
     #[test]
     fn invites_from_links_and_codes() {
         let secret = new_secret().unwrap();
-        let link = format!("https://mono.example/app/#sync={secret}&r={}", url_encode("https://relay.example:8443/base"));
+        let link = format!("https://mono.example/web/#sync={secret}&r={}", url_encode("https://relay.example:8443/base"));
         let inv = parse_invite(&link).unwrap();
         assert_eq!(inv.secret, secret);
         assert_eq!(inv.relay.as_deref(), Some("https://relay.example:8443/base"));
+        // Round 41: this device's own pairing link leads to the web app at /web/, and reads back.
+        let own = pairing_link(&secret, "https://relay.example");
+        assert!(own.starts_with(&format!("{}#sync=", crate::links::web_app_url())), "{own}");
+        assert_eq!(parse_invite(&own).unwrap().relay.as_deref(), Some("https://relay.example"));
         // The bare code, with stray spaces / quotes.
         assert_eq!(parse_invite(&format!("  \"{secret}\" ")).unwrap(), Invite { secret: secret.clone(), relay: None });
         // Just the fragment, as the page sees it.
@@ -2594,7 +2598,7 @@ mod tests {
 
     #[test]
     fn qr_code_svg() {
-        let link = format!("https://mono.example/app/#sync={}&r=https%3A%2F%2Frelay.example", new_secret().unwrap());
+        let link = format!("https://mono.example/web/#sync={}&r=https%3A%2F%2Frelay.example", new_secret().unwrap());
         let svg = qr_svg(&link).unwrap();
         assert!(svg.starts_with("<svg") && svg.contains("currentColor") && svg.contains("viewBox=\"0 0 "));
         // Version 7 or so at ECC M: under 60 modules with the quiet zone.

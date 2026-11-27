@@ -129,7 +129,7 @@ In this order (the *Website* workflow refuses to publish while an address is sti
    other placeholders in the site and the legal texts (`site/README.md`). For in-app updates of the
    desktop apps also `UPDATES` and `UPDATE_KEYS` (optional; see `docs/RELEASING.md`, "How to ship an update").
 4. **Website + web app.** Push to `main`: `.github/workflows/pages.yml` builds the web app and publishes
-   `site/` with the app under `/app/`, and does so again on every push.
+   `site/` with the app under `/web/`, and does so again on every push.
 5. **Downloads → GitHub Releases.** `git tag v0.1.0 && git push --tags` runs
    `.github/workflows/release.yml`, which builds the Mac and Windows apps and attaches them to a
    release. The site's Download buttons point there. When an address changes later, raise the version
@@ -159,7 +159,7 @@ widgets could be added (macOS, Windows, Linux).
 | `src/win.rs` | Windows: one running copy, toasts, language / region / time zone, opening links |
 | `build.rs`, `packaging/windows/` | Windows: icon + version in Mono.exe (rc.exe), the NSIS installer |
 | `.github/workflows/release.yml` | Release builds for macOS and Windows (see `docs/RELEASING.md`) |
-| `.github/workflows/pages.yml` | The website + web app on GitHub Pages (`site/` at the root, the app under `/app/`) |
+| `.github/workflows/pages.yml` | The website + web app on GitHub Pages (`site/` at the root, the app under `/web/`) |
 | `site/` | The website and the legal pages (see `site/README.md`) |
 | `src/mac_notify.rs` | Reminders and the morning summary scheduled as macOS notifications (UserNotifications) |
 | `assets/style.css` | The whole look: tokens, glass, categories, animations |

@@ -7410,34 +7410,30 @@ html.low-power .modal-wrap.set-wrap::before { -webkit-backdrop-filter: none; bac
 }
 .keep-note .icon { flex: none; margin-top: calc(2px * var(--ts, 1)); opacity: .85; }
 .keep-note + .srow { box-shadow: inset 0 1px 0 rgba(var(--ink), .06); }
-/* 3. A Safari tab on an iPhone held upright (iOS 26/27: the floating glass toolbar at the foot).
-      Safari draws the page under that toolbar only where the page itself reaches, never a fixed
-      layer: the app (position: fixed, inset: 0) stopped at the layout viewport's foot and Safari
-      filled the rest, about 98 pt round its floating bar, with a plain band. Here the app and the
-      backdrop are the page's own boxes instead (absolute, not fixed: nothing scrolls, the root
-      still hides its overflow), as tall as the viewport and --under more, so the calendar runs
-      on under the bar to the screen's foot (what reaches past it is off the screen). What
-      scrolls (the hours, the year) gets --under of room at its end and the month's rows end where
-      the viewport does, so the last hour and the last week still come fully above the bar. The
-      bar never collapses on a page that doesn't scroll, so nothing jumps. The fixed layers (the
-      drawer, sheets, the card, the editor, the toast, the keyboard's --kb) stay as they were,
-      above the bar. On its side the toolbar is at the top and the page already reaches the foot;
-      the installed app fills the screen (Round 31): neither changes, nor anything not iOS. */
-@supports (-webkit-touch-callout: none) {
-  @media (display-mode: browser) and (hover: none) and (pointer: coarse) and (max-width: 640px) and (orientation: portrait) {
-    :root { --under: 120px; }
-    .app, .backdrop { position: absolute; bottom: auto; height: calc(100dvh + var(--under)); }
-    .sb-scrim { position: absolute; }
-    .tg-scroll { padding-bottom: var(--under); }
-    .yv { padding-bottom: calc(12px + var(--under)); }
-    .mv-body { padding-bottom: calc(var(--under) - 6px); }
-    /* The dimmed layers behind a sheet, the ⌘K palette, the first-run setup and the tour are
-       fixed and stop above the bar: the strip of calendar under it takes the same dim then. */
-    .app::after {
-      content: ""; position: absolute; z-index: 200; left: 0; right: 0; top: 100dvh; height: var(--under);
-      background: var(--scrim); opacity: 0; pointer-events: none; transition: opacity .3s var(--ease);
-    }
-    html:has(.modal-wrap.open, .palette-wrap.open) .app::after { opacity: 1; }
-    html:has(.onboard, .tour) .app::after { opacity: 1; background: rgba(0, 0, 0, .58); }
-  }
+/* (3. Round 41: the edge-to-edge layout under Safari's floating toolbar is gone. It made the app
+      and the backdrop absolute boxes 120 px taller than the viewport, so the page itself could
+      scroll: on an iPhone Safari scrolled it (a swipe, a focus, the toolbar settling) and the whole
+      app slid up under the status bar. The app is a fixed layer again, as tall as the viewport,
+      and Safari draws its own band under its bar. The page never scrolls: Round 41 below.) */
+
+/* Round 41 — the page never scrolls; the installed app reaches the foot of the screen
+   1. A Safari tab (any iOS browser): everything is a fixed layer as tall as the viewport and html
+      and body hide their overflow (above), so the document has nothing to scroll; index.html puts
+      it back at the top should iOS scroll it all the same (only a focused field may lift it).
+   2. The installed app (Home Screen) on a phone: the app and the backdrop are as tall as the
+      screen even where iOS lays the page out a status bar short (Round 31: 812 pt of 874), with
+      --screen-h from index.html (only when the app has the whole screen). Standing up, the
+      calendar's panel runs on to the foot of the screen, its lower corners following the
+      screen's; what scrolls in it (the hours, the year, the month's last week) gets the home
+      indicator's height of room at its end, so nothing ends under the indicator. */
+@media (display-mode: standalone) and (hover: none) and (pointer: coarse) {
+  .app, .backdrop { bottom: auto; height: max(100%, var(--screen-h, 0px)); }
+}
+@media (display-mode: standalone) and (hover: none) and (pointer: coarse) and (max-width: 640px) and (orientation: portrait) {
+  :root { --foot: env(safe-area-inset-bottom, 0px); }
+  .app { padding-bottom: 0; }
+  .stage { border-bottom-left-radius: var(--foot-r, 44px); border-bottom-right-radius: var(--foot-r, 44px); }
+  .tg-scroll { padding-bottom: var(--foot); }
+  .yv { padding-bottom: calc(12px + var(--foot)); }
+  .mv-body { padding-bottom: max(0px, calc(var(--foot) - 6px)); }
 }

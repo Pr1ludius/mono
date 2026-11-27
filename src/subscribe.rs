@@ -881,7 +881,7 @@ mod tests {
         assert!(looks_like_feed("https://uni.example/export?format=ics"));
         assert!(!looks_like_feed("https://uni.example/physics/topics"));
         assert!(!looks_like_feed("lunch tomorrow 1pm"));
-        assert!(!looks_like_feed("https://mono.example/app/#share=m1.abc"));
+        assert!(!looks_like_feed("https://mono.example/web/#share=m1.abc"));
     }
 
     #[test]

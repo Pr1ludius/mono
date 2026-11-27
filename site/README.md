@@ -7,13 +7,15 @@ site/
 ├── index.html          the one-pager (EN/RU)
 ├── style.css           all styles: liquid glass, Glass palette, dark by default, light theme
 ├── main.js             theme and language switch, scroll reveals, animated product tour, legal-page contents
+├── app-sw-retired.js   served as /app/sw.js: retires the old web app's service worker (it moved to web/)
+├── app-moved.js        the old /app/ page: on to web/ in a tab, runs in place in an app installed from /app/
 ├── terms.html          generated from legal/terms.{en,ru}.md
 ├── privacy.html        generated from legal/privacy.{en,ru}.md
 ├── aup.html            generated from legal/aup.{en,ru}.md
 ├── license.html        generated from NOTICE.md (licence summary, name and icon terms)
 ├── LICENSE.txt         copy of ../LICENSE (GPL-3.0 text)
-├── assets/             app icon (1024, 512, 192, apple-touch) and favicon.svg
-├── app/                placeholder page; the Website workflow puts the real web app here
+├── assets/             app icon (1024, 512, 192, apple-touch); favicon.svg + favicon-192.png (frameless, full-bleed)
+├── web/                placeholder page; the Website workflow puts the real web app here
 ├── tools/build_legal.py  renders the legal Markdown into the pages above
 └── .nojekyll           tells GitHub Pages to serve the files as they are
 ```
@@ -78,28 +80,30 @@ While any placeholder is left, the browser console shows a warning, and the Webs
 
 > The legal texts are templates written by an AI. Have a lawyer review them before you publish (see `legal/README.md`).
 
-## The web app at `app/`
+## The web app at `web/`
 
-The "Open in browser" buttons link to `app/`, and share and sync-pairing links made by the desktop app point to `SITE/app/#…`. If someone opens such a link on the home page (`SITE/#share=…` or `SITE/#sync=…`), `main.js` forwards it to `app/`, and the data stays in the `#` part of the link the whole time.
+The "Open in browser" buttons link to `web/`, and share and sync-pairing links made by the desktop app point to `SITE/web/#…`. If someone opens such a link on the home page (`SITE/#share=…` or `SITE/#sync=…`), `main.js` forwards it to `web/`, and the data stays in the `#` part of the link the whole time.
 
-Everything the web build makes uses relative paths, and the service worker only covers the folder it is in, so the app works from `app/` — also when the whole site lives in a sub-folder, like a GitHub project page (`https://you.github.io/mono/app/`).
+Until Round 41 the app lived at `app/`. The Website workflow writes a `_redirects` file that sends `/app` and everything under it to `/web/` (301; browsers keep the `#` part, so old share and pairing links still work), and serves a small service worker at `/app/sw.js` (`site/app-sw-retired.js`) that replaces the old one there: it drops the old app's cached files and unregisters itself, so nothing stale is served from `/app/`. The page `/app/` itself is not a redirect but `app-moved/`, the web app's page with `<base href="/web/">` and `site/app-moved.js`: a browser tab goes straight on to `/web/` (the `#` part kept), while Mono added to the Home Screen back when it lived at `/app/` keeps running there in its own window (that installed app counts only `/app/` as its own, so a redirect would open `/web/` in a browser view with Safari's bars around it). The calendar itself is kept: the browser stores it per site (origin), not per folder.
 
-`site/app/index.html` in the repository is only a small "on its way" page. The Website workflow replaces it with the real build on every publish (see below), so the build files never go into git. To put the app there by hand, for another host:
+Everything the web build makes uses relative paths, and the service worker only covers the folder it is in, so the app works from `web/` — also when the whole site lives in a sub-folder, like a GitHub project page (`https://you.github.io/mono/web/`).
+
+`site/web/index.html` in the repository is only a small "on its way" page. The Website workflow replaces it with the real build on every publish (see below), so the build files never go into git. To put the app there by hand, for another host:
 
 ```bash
 ./build.sh release            # builds the web app into dist/
-rm -rf site/app && mkdir site/app
-cp -R dist/. site/app/        # index.html, mono.js, mono_bg.wasm, snippets/, icons/, sw.js, manifest…
-rm -f site/app/*.br site/app/*.gz   # optional: the pre-compressed copies are for serve.py
+rm -rf site/web && mkdir site/web
+cp -R dist/. site/web/        # index.html, mono.js, mono_bg.wasm, snippets/, icons/, sw.js, manifest…
+rm -f site/web/*.br site/web/*.gz   # optional: the pre-compressed copies are for serve.py
 ```
 
-(Then `git checkout site/app` to get the placeholder back.)
+(Then `git checkout site/web` to get the placeholder back.)
 
 ## Publish
 
 ### GitHub Pages (recommended, free)
 
-`.github/workflows/pages.yml` ("Website") does everything on every push to `main`: it builds the web app (`./build.sh release`), puts `site/` at the root and the app under `app/` (without this README and `tools/`), and publishes the result on GitHub Pages. You can also start it by hand: Actions → Website → *Run workflow*.
+`.github/workflows/pages.yml` ("Website") does everything on every push to `main`: it builds the web app (`./build.sh release`), puts `site/` at the root and the app under `web/` (without this README and `tools/`), and publishes the result on GitHub Pages. You can also start it by hand: Actions → Website → *Run workflow*.
 
 One-time setup: in the repository, Settings → Pages → *Build and deployment* → Source: **GitHub Actions**. The site is then at `https://<your name>.github.io/<repository>/` (shown on that settings page and in the workflow run). The repository has to be public for free Pages.
 
@@ -107,7 +111,7 @@ For a custom domain, enter it under Settings → Pages → *Custom domain* and s
 
 ### Any other static host
 
-Upload the contents of `site/`, with `app/` filled in, to the web root. That works on Netlify, Cloudflare Pages, a plain nginx or Apache server, or an S3 bucket. No server configuration is needed, but **turn off any visitor analytics the host offers**. The Privacy Policy and this site say there are none. Also check whether the host sets cookies (see `legal/README.md`).
+Upload the contents of `site/`, with `web/` filled in, to the web root. That works on Netlify, Cloudflare Pages, a plain nginx or Apache server, or an S3 bucket. No server configuration is needed, but **turn off any visitor analytics the host offers**. The Privacy Policy and this site say there are none. Also check whether the host sets cookies (see `legal/README.md`).
 
 ## Keep the site honest
 
