@@ -1006,6 +1006,9 @@ pub static LOCALE: Locale = Locale {
         keep_note: "Tu navegador puede borrar estos datos: haz una copia de seguridad o instala Mono.",
         keep_note_ios: "Safari borra los datos de los sitios web tras 7 días sin visitarlos: haz una copia de seguridad o añade Mono a la pantalla de inicio.",
         keep_note_installed: "Solo se guarda en este dispositivo: haz una copia de seguridad de vez en cuando.",
+        qc_add_title: "Añadir título",
+        qc_save: "Guardar",
+        qc_more: "Más opciones",
     },
     // Standalone forms are only used as titles/headers (toolbar, mini calendar, year view,
     // agenda header, start of a date line), so they take sentence-initial capitals, as in

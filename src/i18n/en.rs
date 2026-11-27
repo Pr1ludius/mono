@@ -1006,6 +1006,9 @@ pub static LOCALE: Locale = Locale {
         keep_note: "Your browser may clear this data — keep a backup, or install Mono.",
         keep_note_ios: "Safari clears website data after 7 days without a visit — keep a backup, or add Mono to your Home Screen.",
         keep_note_installed: "Kept only on this device — a backup now and then keeps it safe.",
+        qc_add_title: "Add title",
+        qc_save: "Save",
+        qc_more: "More options",
     },
     months: [
         "January", "February", "March", "April", "May", "June", "July", "August", "September", "October",

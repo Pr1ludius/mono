@@ -1006,6 +1006,9 @@ pub static LOCALE: Locale = Locale {
         keep_note: "Je browser kan deze gegevens wissen — maak een reservekopie of installeer Mono.",
         keep_note_ios: "Safari wist websitegegevens na 7 dagen zonder bezoek — maak een reservekopie of zet Mono op je beginscherm.",
         keep_note_installed: "Alleen op dit apparaat bewaard — maak af en toe een reservekopie.",
+        qc_add_title: "Titel toevoegen",
+        qc_save: "Opslaan",
+        qc_more: "Meer opties",
     },
     months: [
         "januari", "februari", "maart", "april", "mei", "juni", "juli", "augustus", "september", "oktober",

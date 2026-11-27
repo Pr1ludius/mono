@@ -31,6 +31,8 @@ pub mod onboarding;
 pub mod overlays;
 pub mod palette;
 pub mod palette_editor;
+// Round 42 — a phone's quick create.
+pub mod quick_create;
 pub mod settings;
 pub mod settings_search;
 pub mod share_sheet;
@@ -518,6 +520,9 @@ pub fn Root() -> Element {
         });
     });
 
+    // Round 42 — a phone's new event: its box on the grid and its compact sheet.
+    quick_create::use_quick_create(app);
+
     // Global keyboard shortcuts.
     use_hook(move || {
         spawn(async move {
@@ -797,6 +802,9 @@ if (/iP(hone|ad|od)/.test(navigator.userAgent) || (navigator.platform === 'MacIn
     // (Moved before the long press: a scroll or a swipe, no event.)
     if (k.moved && k.moved < 420) return;
     if (document.querySelector('.app.has-inspector, .event-card, .stage .selected, .tour, .onboard')) return;
+    // (Round 42: a phone's new event opens its compact sheet without the keyboard: its title is
+    // focused only when tapped, ui/quick_create.rs.)
+    if (matchMedia('(max-width: 640px)').matches) return;
     kbPrime();
   }, { passive: true });
 }
@@ -3322,6 +3330,9 @@ fn handle_key(app: App, k: KeyMsg) {
             ui_sig.write().settings = false;
         } else if app.drag.peek().is_some() {
             app.drag_cancel();
+        } else if ui.sel.is_some() && ui.editing && ui.quick {
+            // Round 42 — a phone's new event not saved yet: Escape is its ×.
+            app.quick_cancel();
         } else if ui.sel.is_some() && ui.editing {
             app.stop_editing();
         } else if ui.sel.is_some() && !k.typing {

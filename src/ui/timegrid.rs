@@ -175,6 +175,8 @@ pub fn TimeGrid(seq: u64, anim: String) -> Element {
                             }
                         }
                         DragGhost { days: days.clone() }
+                        // Round 42 — a phone's new event, not saved yet.
+                        QcBox { days: days.clone() }
                     }
                     }}
                 }
@@ -468,10 +470,16 @@ fn EventBlock(placed: Placed, ev: Event, done: bool) -> Element {
     let recurring = placed.occ.recurring;
     let empty_title = ev.title.trim().is_empty();
     let born = use_memo(move || app.ui.read().born == Some(ev_id))();
+    // Round 42 — a phone's new event shows as its box with handles instead (QcBox).
+    let quick = use_memo(move || {
+        let u = app.ui.read();
+        u.quick && u.sel.is_some_and(|s| s.id == ev_id)
+    })();
     let prio = ev.priority;
     let tall = placed.len_min >= 60;
     let cls = format!(
-        "ev {cat}{}{}{}{}{}{}{}",
+        "ev {cat}{}{}{}{}{}{}{}{}",
+        if quick { " qc-src" } else { "" },
         if selected { " selected" } else { "" },
         if lifting { " lifting" } else { "" },
         if past { " past" } else { "" },
@@ -590,6 +598,56 @@ fn AllDayChip(id: crate::model::Id, date: NaiveDate, day: NaiveDate, start: chro
             ondoubleclick: move |e: MouseEvent| e.stop_propagation(),
             // Its own span: the sidebar glide counter-scales the title, not the chip (style.css, Round 20).
             span { class: "ad-t", if starts_here || first { "{title}" } else { "\u{00a0}" } }
+        }
+    }
+}
+
+/// Round 42 — a phone's new event before it is saved (ui/quick_create.rs): a box where it will
+/// be, its start's handle at the top-left corner and its end's at the bottom-right, moved in the
+/// page (quick_create.js) and following the drag's steps here. The event's own block waits under
+/// it, hidden (.qc-src).
+#[component]
+fn QcBox(days: Vec<NaiveDate>) -> Element {
+    let app = use_app();
+    let _ = (app.hour)();
+    let sel = {
+        let u = app.ui.read();
+        u.sel.filter(|_| u.quick)
+    };
+    let Some(sel) = sel else { return rsx! {} };
+    let Some(ev) = app.data.read().event(sel.id).cloned() else { return rsx! {} };
+    if ev.all_day {
+        return rsx! {};
+    }
+    let (start, end) = crate::ui::quick_create::QC_DRAG.read().unwrap_or((ev.start, ev.end));
+    let Some(col) = days.iter().position(|d| *d == start.date()) else { return rsx! {} };
+    let n = days.len() as f64;
+    let h24 = app.h24();
+    let s_min = minutes_of(start);
+    let len = (end - start).num_minutes().clamp(15, 24 * 60 - s_min);
+    let top = s_min as f64 / 60.0 * hour_h();
+    let height = (len as f64 / 60.0 * hour_h() - 2.0).max(14.0);
+    let empty = ev.title.trim().is_empty();
+    let title = if empty { app.t().new_event.to_string() } else { ev.title.clone() };
+    let label = format!("{} – {}", fmt_dt_time(start, h24), fmt_dt_time(end, h24));
+    let cat = app.data.peek().cal_class(ev.calendar);
+    let t = app.t();
+    let cls = format!("ev qc selected {cat}{}{}", if len < 45 { " short" } else { "" }, if len < 30 { " tiny" } else { "" });
+    rsx! {
+        div {
+            class: "{cls}",
+            style: "top: {top}px; height: {height}px; left: calc({col} * 100% / {n} + 2px); width: calc(100% / {n} - 4px);",
+            "data-col": "{col}",
+            // (The grid's own press — a new event, a long press — is not this one's.)
+            onpointerdown: move |e: PointerEvent| e.stop_propagation(),
+            div { class: "ev-inner",
+                div { class: "ev-text",
+                    div { class: if empty { "ev-title placeholder" } else { "ev-title" }, "{title}" }
+                    if len >= 30 { div { class: "ev-time", "{label}" } }
+                }
+            }
+            span { class: "qc-h s", role: "slider", aria_label: "{t.starts}", aria_valuetext: "{fmt_dt_time(start, h24)}" }
+            span { class: "qc-h e", role: "slider", aria_label: "{t.ends}", aria_valuetext: "{fmt_dt_time(end, h24)}" }
         }
     }
 }

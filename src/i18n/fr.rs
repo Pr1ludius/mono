@@ -1007,6 +1007,9 @@ pub static LOCALE: Locale = Locale {
         keep_note: "Votre navigateur peut effacer ces données — faites une sauvegarde ou installez Mono.",
         keep_note_ios: "Safari efface les données des sites après 7 jours sans visite — faites une sauvegarde ou ajoutez Mono à l’écran d’accueil.",
         keep_note_installed: "Conservé uniquement sur cet appareil — une sauvegarde de temps en temps le met à l’abri.",
+        qc_add_title: "Ajouter un titre",
+        qc_save: "Enregistrer",
+        qc_more: "Plus d’options",
     },
     // Standalone (titles): capitalised. In-phrase forms below stay lowercase.
     months: [

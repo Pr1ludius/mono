@@ -269,6 +269,108 @@
       window.addEventListener('pageshow', unscroll);
       window.addEventListener('resize', function () { requestAnimationFrame(unscroll); });
       if ('scrollRestoration' in history) history.scrollRestoration = 'manual';
+      // Round 42 — a Safari tab on an iPhone / iPad (not the installed app, which has the whole
+      // screen): the band behind the status bar and the one under Safari's floating toolbar.
+      // Safari draws nothing of the page there while the page is not scrolled (and it never
+      // scrolls, above): only one flat colour per band, which it takes from a fixed element
+      // touching that edge. Two invisible fixed strips (.bar-tint, style.css) give it the
+      // backdrop's own colour at that edge: the palette's background (glow, plain), the colour
+      // backdrop's ends (CSS), or what the photo / moving background shows along that edge,
+      // measured here. The backdrop fades into that colour at its edges, so the two meet without
+      // a seam. Nothing here takes room or a touch, and the page stays exactly the viewport.
+      var standalone = (window.matchMedia && matchMedia('(display-mode: standalone)').matches) || navigator.standalone;
+      if (ios && !standalone && !/widget/.test(location.search + location.hash)) {
+        root.classList.add('ios-tab');
+        var bars = function () {
+          if (!document.body || document.querySelector('.bar-tint')) return;
+          ['t', 'b'].forEach(function (k) {
+            var d = document.createElement('div');
+            d.className = 'bar-tint ' + k;
+            d.setAttribute('aria-hidden', 'true');
+            document.body.appendChild(d);
+          });
+        };
+        if (document.body) bars(); else document.addEventListener('DOMContentLoaded', bars);
+        // The photo's or the moving background's colour along the top and the bottom edge: the
+        // part of it each 40 px edge of the screen shows (it is drawn 40 px past every side,
+        // covering, at --bg-pos), averaged, then darkened / saturated as style.css draws it.
+        var cv = document.createElement('canvas');
+        cv.width = 8; cv.height = 2;
+        var cx = cv.getContext('2d', { willReadFrequently: true });
+        var img = null, imgKey = '', lastKey = '';
+        var num = function (n, d) { var v = parseFloat(getComputedStyle(root).getPropertyValue(n)); return isFinite(v) ? v : d; };
+        var edge = function (src, iw, ih) {
+          var vw = root.clientWidth || innerWidth, vh = root.clientHeight || innerHeight;
+          var W = vw + 80, H = vh + 80, s = Math.max(W / iw, H / ih);
+          var pos = (getComputedStyle(root).getPropertyValue('--bg-pos') || '').match(/-?[\d.]+%/g) || [];
+          var px = pos[0] ? parseFloat(pos[0]) / 100 : 0.5, py = pos[1] ? parseFloat(pos[1]) / 100 : 0.5;
+          var ox = (W - iw * s) * px, oy = (H - ih * s) * py, band = 40;
+          var sx = Math.max(0, (40 - ox) / s), sw = Math.min(iw - sx, vw / s);
+          var b = num('--bg-bright', 1), sa = num('--bg-sat', 1);
+          var out = [];
+          cx.clearRect(0, 0, 8, 2);
+          [[40, 40 + band], [40 + vh - band, 40 + vh]].forEach(function (r, i) {
+            var sy = Math.max(0, (r[0] - oy) / s), sh = Math.max(1, Math.min(ih - sy, (r[1] - r[0]) / s));
+            cx.drawImage(src, sx, sy, sw, sh, 0, i, 8, 1);
+          });
+          var p = cx.getImageData(0, 0, 8, 2).data;
+          for (var row = 0; row < 2; row++) {
+            var R = 0, G = 0, B = 0;
+            for (var x = 0; x < 8; x++) { var o = (row * 8 + x) * 4; R += p[o]; G += p[o + 1]; B += p[o + 2]; }
+            R /= 8; G /= 8; B /= 8;
+            // filter: brightness(b) saturate(sa), as the CSS filter's matrices.
+            var r2 = (0.213 + 0.787 * sa) * R + (0.715 - 0.715 * sa) * G + (0.072 - 0.072 * sa) * B;
+            var g2 = (0.213 - 0.213 * sa) * R + (0.715 + 0.285 * sa) * G + (0.072 - 0.072 * sa) * B;
+            var b2 = (0.213 - 0.213 * sa) * R + (0.715 - 0.715 * sa) * G + (0.072 + 0.928 * sa) * B;
+            var c = function (v) { return Math.max(0, Math.min(255, Math.round(v * b))); };
+            out.push('rgb(' + c(r2) + ',' + c(g2) + ',' + c(b2) + ')');
+          }
+          return out;
+        };
+        // (Only on a change: each write is a mutation of html's style, which looks here again.)
+        var put = function (c) {
+          var s = root.style, t = c ? c[0] : '', b = c ? c[1] : '';
+          if (s.getPropertyValue('--bar-pt') === t && s.getPropertyValue('--bar-pb') === b) return;
+          if (c) { s.setProperty('--bar-pt', t); s.setProperty('--bar-pb', b); }
+          else { s.removeProperty('--bar-pt'); s.removeProperty('--bar-pb'); }
+        };
+        var tintBars = function () {
+          try {
+            var bd = root.dataset.backdrop;
+            var key = [bd, root.dataset.anim, root.style.getPropertyValue('--bg-pos'), root.style.getPropertyValue('--bg-bright'), root.style.getPropertyValue('--bg-sat'), root.clientWidth, root.clientHeight].join('|');
+            if (bd === 'photo') {
+              var u = root.style.getPropertyValue('--bg-photo');
+              var m = /url\(["']?(.*?)["']?\)\s*$/.exec(u || '');
+              var k2 = m ? m[1].length + ':' + m[1].slice(-64) : '';
+              if (!m) { put(null); imgKey = ''; return; }
+              if (k2 !== imgKey) {
+                imgKey = k2; lastKey = '';
+                var im = new Image();
+                im.onload = function () { if (imgKey === k2) { img = im; tintBars(); } };
+                im.src = m[1];
+                return;
+              }
+              if (!img || !img.naturalWidth || key === lastKey) return;
+              lastKey = key;
+              put(edge(img, img.naturalWidth, img.naturalHeight));
+            } else if (bd === 'anim' && root.dataset.anim === 'ready') {
+              var el = document.querySelector('.backdrop .bg-anim > video, .backdrop .bg-anim > canvas');
+              if (!el) return;
+              var w = el.videoWidth || el.width, h = el.videoHeight || el.height;
+              if (w && h) put(edge(el, w, h));
+            } else if (lastKey !== key) {
+              lastKey = key; imgKey = ''; img = null; put(null);
+            }
+          } catch (e) {}
+        };
+        var tintSoon = function () { clearTimeout(tintSoon.t); tintSoon.t = setTimeout(tintBars, 120); };
+        if (window.MutationObserver) {
+          new MutationObserver(tintSoon).observe(root, { attributes: true, attributeFilter: ['style', 'data-backdrop', 'data-anim', 'data-theme', 'data-palette'] });
+        }
+        window.addEventListener('resize', tintSoon);
+        // A moving background changes as it plays: its edges are looked at again every 2 s.
+        setInterval(function () { if (root.dataset.backdrop === 'anim' && !document.hidden) tintBars(); }, 2000);
+      }
       // Round 41 — the installed app (Home Screen) has the whole screen; iOS may still lay the
       // page out a status bar short (Round 31). --screen-h is the screen's height as it is held
       // (style.css makes the app and its backdrop at least that tall), set only while the app's

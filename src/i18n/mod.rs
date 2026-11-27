@@ -1336,6 +1336,13 @@ pub struct Tr {
     pub keep_note: &'static str,
     pub keep_note_ios: &'static str,
     pub keep_note_installed: &'static str,
+    // ---- Round 42 — a phone's quick create ----
+    /// The compact sheet's title field, empty.
+    pub qc_add_title: &'static str,
+    /// Its button that keeps the new event.
+    pub qc_save: &'static str,
+    /// Its grabber: what pulling it up does (VoiceOver, tooltip).
+    pub qc_more: &'static str,
 }
 
 impl Tr {
@@ -1446,6 +1453,12 @@ pub fn fmt_day_short(lang: Lang, d: NaiveDate) -> String {
 /// "Monday, 16 November 2026"
 pub fn fmt_day_long(lang: Lang, d: NaiveDate) -> String {
     fill(locale(lang).day_long, lang, d)
+}
+
+/// Round 42 — "Monday, 16 November": [`fmt_day_long`] without its year.
+pub fn fmt_day_long_no_year(lang: Lang, d: NaiveDate) -> String {
+    let p = locale(lang).day_long.replace(" de {y}", "").replace(" {y}", "").replace("{y}", "");
+    fill(&p, lang, d)
 }
 
 /// "16 November"

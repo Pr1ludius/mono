@@ -177,7 +177,12 @@ pub fn Toolbar() -> Element {
                                 span { class: "menu-ic", Icon { i: I::Search, size: 15.0 } }
                                 span { class: "menu-label", "{t.search_or_add}…" }
                             }
-                            button { class: "menu-item", onclick: move |_| { menu.set(false); app.open_palette(); },
+                            // Round 42 — on a phone: the compact sheet and a box on the grid, as a
+                            // tap on the grid does (ui/quick_create.rs); elsewhere quick add.
+                            button { class: "menu-item", onclick: move |_| {
+                                    menu.set(false);
+                                    if crate::ui::quick_create::phone() { crate::ui::quick_create::new_event(app); } else { app.open_palette(); }
+                                },
                                 span { class: "menu-ic", Icon { i: I::Calendar, size: 15.0 } }
                                 span { class: "menu-label", "{t.new_event}" }
                                 kbd { "N" }

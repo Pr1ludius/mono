@@ -79,6 +79,12 @@ pub struct Ui {
     /// Move keyboard focus into the editor (or back to the card) when it mounts next; cleared
     /// by whichever takes it, so later cards don't grab the focus (⌫ would stop deleting).
     pub focus_req: bool,
+    /// Round 42 — a phone's new event, not saved yet: its editor is the compact sheet along the
+    /// foot of the screen and the grid shows it as a box with handles (ui/quick_create.rs).
+    /// Save keeps it; ×, a tap elsewhere on the grid or a swipe down leave nothing behind.
+    pub quick: bool,
+    /// …and that sheet pulled up into the whole editor.
+    pub quick_full: bool,
     /// Settings tab to open next time (index into the tab list; reset after use).
     pub settings_tab: usize,
     /// Text to start quick add with (taken once when the palette opens).
@@ -463,6 +469,8 @@ impl App {
                 pop_at: None,
                 born: None,
                 focus_req: false,
+                quick: false,
+                quick_full: false,
                 settings_tab: 0,
                 palette_prefill: String::new(),
                 settings_seq: 0,
@@ -1048,6 +1056,8 @@ impl App {
         ui.fresh = false;
         ui.fresh_snap = None;
         ui.born = None;
+        ui.quick = false;
+        ui.quick_full = false;
         drop(ui);
         self.fix_selection();
         self.toast.set(None);
@@ -1250,6 +1260,11 @@ impl App {
 
     /// Leave the editor, back to the info card.
     pub fn stop_editing(self) {
+        // Round 42 — Done on a phone's new event (its title's Return) is its Save.
+        if self.ui.peek().quick {
+            self.quick_save();
+            return;
+        }
         let fresh_untouched = {
             let ui = self.ui.peek();
             ui.fresh_snap
@@ -1331,11 +1346,19 @@ impl App {
     }
 
     /// Remove a just-created event that the user never touched.
+    /// Round 42 — a phone's new event that was never saved (ui.quick) goes as well, whatever was
+    /// typed into it.
     fn drop_abandoned_fresh(mut self) {
+        let quick = self.ui.peek().quick;
+        if quick {
+            let mut ui = self.ui.write();
+            ui.quick = false;
+            ui.quick_full = false;
+        }
         let Some((ev, depth)) = self.ui.peek().fresh_snap.clone() else { return };
         self.ui.write().fresh_snap = None;
         let untouched = self.data.peek().event(ev.id) == Some(&ev);
-        if !untouched {
+        if !untouched && !(quick && self.data.peek().event(ev.id).is_some()) {
             return;
         }
         if self.undo.peek().len() == depth {
@@ -1352,7 +1375,95 @@ impl App {
     }
 
     /// Create a new event and open it in the inspector.
-    pub fn create_event(mut self, start: NaiveDateTime, end: NaiveDateTime, all_day: bool) -> Id {
+    pub fn create_event(self, start: NaiveDateTime, end: NaiveDateTime, all_day: bool) -> Id {
+        self.create_event_as(start, end, all_day, false)
+    }
+
+    /// Round 42 — a new event from the grid (a tap, a drag) or "+ → New event": on a phone, the
+    /// compact sheet and the box on the grid ([`App::quick_create`]); elsewhere the editor, as
+    /// before.
+    pub fn create_draft(self, start: NaiveDateTime, end: NaiveDateTime) -> Id {
+        if crate::ui::quick_create::phone() {
+            self.quick_create(start, end)
+        } else {
+            self.create_event(start, end, false)
+        }
+    }
+
+    /// Round 42 — a phone's new event in the compact sheet: made now (so the whole editor can
+    /// work on it), quietly (its sound and entrance come with Save), and gone again unless it
+    /// is saved.
+    pub fn quick_create(self, start: NaiveDateTime, end: NaiveDateTime) -> Id {
+        let id = self.create_event_as(start, end, false, true);
+        self.with_ui(|u| {
+            u.quick = true;
+            u.quick_full = false;
+        });
+        id
+    }
+
+    /// Round 42 — Save in the compact sheet: what the title says in words ("lunch 1pm",
+    /// "tomorrow", "every week", "!!") is applied as quick add does, the event stays, and the
+    /// sheet goes with "Created · Undo" (Undo takes the event away again: its creation is one
+    /// step with everything typed or chosen since).
+    pub fn quick_save(mut self) {
+        let Some(s) = self.ui.peek().sel else { return };
+        if !self.ui.peek().quick {
+            return;
+        }
+        let today = self.today();
+        let ev = self.data.peek().event(s.id).cloned();
+        if let Some(ev) = ev {
+            if let Some(n) = crate::ui::quick_create::words(&ev.title, ev.start, ev.end, today) {
+                self.edit(|d| {
+                    if let Some(e) = d.event_mut(s.id) {
+                        e.title = n.title.clone();
+                        e.start = n.start;
+                        e.end = n.end;
+                        if n.repeat != Repeat::None {
+                            e.repeat = n.repeat;
+                        }
+                        if n.priority != crate::model::Priority::None {
+                            e.priority = n.priority;
+                        }
+                    }
+                });
+            }
+        }
+        let date = self.data.peek().event(s.id).map(|e| e.start.date());
+        {
+            let mut ui = self.ui.write();
+            ui.quick = false;
+            ui.quick_full = false;
+            ui.fresh = false;
+            ui.fresh_snap = None;
+            ui.editing = false;
+            ui.sel = None;
+            ui.edit_snap = false;
+            ui.pop_at = None;
+            ui.focus_req = false;
+        }
+        self.sound(crate::sound::Sound::Create);
+        self.mark_born(s.id);
+        // A new date from the words ("tomorrow"): the calendar goes there.
+        if let Some(d) = date.filter(|d| !self.visible_days().contains(d)) {
+            let v = self.ui.peek().view;
+            self.go(d, if v == View::Year { View::Week } else { v });
+        }
+        let msg = self.t().created;
+        self.notify(msg, true);
+    }
+
+    /// Round 42 — × in the compact sheet (or a swipe down, or a tap elsewhere on the grid): the
+    /// new event goes, with its step in the history, as if it had never been made.
+    pub fn quick_cancel(self) {
+        if !self.ui.peek().quick {
+            return;
+        }
+        self.deselect();
+    }
+
+    fn create_event_as(mut self, start: NaiveDateTime, end: NaiveDateTime, all_day: bool, quiet: bool) -> Id {
         self.drop_abandoned_fresh();
         let cal = self.default_calendar(Some(Category::Work));
         self.reveal_calendar(cal);
@@ -1377,7 +1488,9 @@ impl App {
                 more_reminders: vec![],
             });
         });
-        self.sound(crate::sound::Sound::Create);
+        if !quiet {
+            self.sound(crate::sound::Sound::Create);
+        }
         let created = self.data.peek().event(id).cloned();
         let depth = self.undo.peek().len();
         let mut ui = self.ui.write();
@@ -1388,7 +1501,9 @@ impl App {
         ui.editing = true;
         ui.pop_at = None;
         drop(ui);
-        self.mark_born(id);
+        if !quiet {
+            self.mark_born(id);
+        }
         id
     }
 
@@ -1925,7 +2040,7 @@ impl App {
                     let s = (min.div_euclid(30) * 30).clamp(0, 24 * 60 - 30);
                     let len = self.data.peek().settings.default_minutes.max(15) as i64;
                     let start = cal::midnight(day) + Duration::minutes(s);
-                    self.create_event(start, start + Duration::minutes(len), false);
+                    self.create_draft(start, start + Duration::minutes(len));
                 }
                 DragKind::Task { .. } => {}
             }
@@ -1934,7 +2049,7 @@ impl App {
         let Some(p) = self.preview(&d) else { return };
         match (d.kind, p) {
             (DragKind::Create { .. }, Preview::Block { start, end, .. }) => {
-                self.create_event(start, end, false);
+                self.create_draft(start, end);
             }
             (DragKind::Move { id, date, start, .. }, Preview::Block { start: ns, .. }) => {
                 self.apply_move(id, date, ns - start);

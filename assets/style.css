@@ -7437,3 +7437,168 @@ html.low-power .modal-wrap.set-wrap::before { -webkit-backdrop-filter: none; bac
   .yv { padding-bottom: calc(12px + var(--foot)); }
   .mv-body { padding-bottom: max(0px, calc(var(--foot) - 6px)); }
 }
+
+/* Round 42 — a Safari tab: the backdrop's colour behind the status bar and under the toolbar
+   An iPhone's (or iPad's) Safari tab draws nothing of the page behind the status bar and under
+   its floating toolbar while the page is not scrolled, and the page never scrolls (Round 41):
+   only one flat colour per band, taken from a fixed element touching that edge. Two such strips
+   (index.html adds them, html.ios-tab: never the installed app, never a computer) carry the
+   backdrop's colour at that edge and draw nothing (fully masked; Safari still reads their
+   colour); the backdrop fades into the same colour over its outer 36 px, so the band reads as
+   the background going on. The strips are 24 px tall (Safari ignores a strip much under 12 px)
+   and above everything, as Safari only looks at the topmost fixed element there. */
+.bar-tint {
+  position: fixed; left: 0; right: 0; height: 24px; z-index: 2147483000;
+  pointer-events: none;
+  -webkit-mask-image: linear-gradient(transparent, transparent);
+  mask-image: linear-gradient(transparent, transparent);
+}
+.bar-tint.t { top: 0; background-color: var(--bar-t); }
+.bar-tint.b { bottom: 0; background-color: var(--bar-b); }
+/* The colour at each edge: the palette's background (glow, plain, a moving background not
+   shown yet); the colour backdrop's top-left / bottom-right colour over its base (its two
+   lights reach those edges); the photo's or moving background's edges, measured in
+   index.html (--bar-pt / --bar-pb). */
+html.ios-tab { --bar-t: var(--bg); --bar-b: var(--bg); }
+html.ios-tab[data-backdrop="colour"] {
+  --bar-t: color-mix(in oklab, var(--grad-a) calc(var(--grad-k) * .45), color-mix(in oklab, var(--grad-a) var(--grad-base), var(--bg)));
+  --bar-b: color-mix(in oklab, var(--grad-b) calc(var(--grad-k) * .45), color-mix(in oklab, var(--grad-b) var(--grad-base), var(--bg)));
+}
+html.ios-tab[data-backdrop="photo"], html.ios-tab[data-backdrop="anim"][data-anim="ready"] {
+  --bar-t: var(--bar-pt, var(--bg)); --bar-b: var(--bar-pb, var(--bg));
+}
+html.ios-tab .backdrop::after {
+  content: ""; position: absolute; inset: 0; pointer-events: none;
+  background:
+    linear-gradient(to bottom, var(--bar-t), transparent 36px),
+    linear-gradient(to top, var(--bar-b), transparent 36px);
+}
+
+/* Round 42 — phone quick create (ui/quick_create.rs, quick_create.js; state.rs quick_create)
+   A tap on an empty slot of a phone's time grid (or + → New event) makes a new event that is not
+   kept until Save: a box on the grid with a round handle at its start (top-left) and its end
+   (bottom-right), and a compact sheet along the foot of the screen, above the keyboard (×, Save,
+   the title, when it is, its calendar). The sheet's grabber pulls it up into the whole editor,
+   following the finger (its height eases to where it is let go). A computer, a tablet and a
+   phone on its side never get the class (.qc); there the editor is as it was. Reduced motion /
+   battery saver: their global rules end the easing. */
+/* 1. The box: the event's colour, a ring as a selected event's, the handles coming in after it.
+      Under a finger it moves at once (no scroll under it); its steps ease. Its own block waits
+      under it, hidden. */
+.ev.qc, .ev.qc-ghost {
+  z-index: 5; overflow: visible; cursor: grab;
+  touch-action: none; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none;
+  background: color-mix(in oklab, var(--c, var(--fg)) min(100%, calc(var(--ev-a) + 14%)), var(--ev-base));
+  box-shadow: inset 3px 0 0 var(--c, var(--fg)), 0 0 0 2px var(--bg), 0 0 0 4px var(--c, var(--fg)), 0 10px 28px rgba(0, 0, 0, .28);
+  transition: top .16s var(--ease), height .16s var(--ease), left .22s var(--ease), width .22s var(--ease), box-shadow .25s var(--ease), transform .35s var(--spring);
+  animation: qc-in .45s var(--spring) backwards;
+}
+.ev.qc-ghost { pointer-events: none; animation: none; }
+.ev.qc > .ev-inner, .ev.qc-ghost > .ev-inner { overflow: hidden; border-radius: inherit; }
+html[data-qc-drag] .ev.qc { cursor: grabbing; }
+html[data-qc-drag="m"] .ev.qc { transform: scale(1.02); box-shadow: inset 3px 0 0 var(--c, var(--fg)), 0 0 0 2px var(--bg), 0 0 0 4px var(--c, var(--fg)), 0 18px 40px rgba(0, 0, 0, .36); }
+.ev.qc-src { visibility: hidden; animation: none; }
+.qc-h {
+  position: absolute; z-index: 2; width: 14px; height: 14px; border-radius: 50%;
+  background: var(--c, var(--accent)); box-shadow: 0 0 0 2.5px var(--bg), 0 1px 5px rgba(0, 0, 0, .3);
+  touch-action: none;
+  transition: transform .3s var(--spring);
+  animation: qc-h-in .5s var(--spring) .14s backwards;
+}
+.qc-h.s { left: -9px; top: -9px; }
+.qc-h.e { right: -9px; bottom: -9px; }
+/* (About 44 pt under a finger, the box's middle left to the box.) */
+.qc-h::after { content: ""; position: absolute; inset: -15px; border-radius: 50%; }
+html[data-qc-drag="s"] .qc-h.s, html[data-qc-drag="e"] .qc-h.e { transform: scale(1.4); }
+@keyframes qc-in { from { opacity: 0; transform: scale(.94); } }
+@keyframes qc-h-in { from { transform: scale(0); } }
+/* 2. The sheet: as tall as its compact part (--qc-ch, measured: down to the calendars' row), or
+      pulled up, the whole editor's room (Round 30's max-height); what it holds below scrolls only
+      then. */
+@media (max-width: 640px) {
+  .inspector.qc { display: flex; flex-direction: column; height: auto; }
+  .inspector.qc:not(.qc-full) { max-height: var(--qc-ch, 220px); }
+  .inspector.qc > .insp { flex: 1 1 auto; min-height: 0; height: auto; overflow: hidden; padding-top: 0; }
+  .inspector.qc.qc-full > .insp:not(.qc-ghost-body) { overflow-y: auto; overscroll-behavior: contain; }
+  .inspector.qc > .qc-ghost-body { pointer-events: none; animation: none; }
+  .inspector.qc.open { transition: transform .5s var(--ease), opacity .4s var(--ease), bottom .35s var(--kb-ease), max-height .5s var(--ease); }
+  /* Its top (the grabber, × and Save) stays at the top as the whole editor scrolls, taking a
+     frosted band once something is under it (as the editor's own top row, Round 32). */
+  .inspector.qc .qc-top {
+    position: sticky; top: 0; z-index: 3;
+    margin: 0 -16px; padding: 6px 16px 4px;
+    touch-action: none;
+  }
+  @supports (animation-timeline: scroll()) {
+    .inspector.qc.qc-full .qc-top { animation: insp-top-band linear both; animation-timeline: scroll(nearest block); animation-range: 0 24px; }
+  }
+  .qc-grab { display: flex; justify-content: center; padding: 2px 0 8px; cursor: grab; }
+  .qc-grab > span { width: 38px; height: 5px; border-radius: 3px; background: rgba(var(--ink), .24); transition: background .2s; }
+  .qc-grab:active > span { background: rgba(var(--ink), .4); }
+  .qc-bar { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+  .qc-x {
+    position: relative; display: grid; place-items: center;
+    width: 38px; height: 38px; border-radius: 50%;
+    background: rgba(var(--ink), .07); color: var(--fg-2);
+    transition: transform .3s var(--spring), background .2s;
+  }
+  .qc-x::after { content: ""; position: absolute; inset: -4px; border-radius: 50%; }
+  .qc-x:active { transform: scale(.9); background: rgba(var(--ink), .12); }
+  .qc-save {
+    position: relative; height: 38px; padding: 0 20px; border-radius: 19px;
+    background: var(--fg); color: var(--bg);
+    font-size: calc(15px * var(--ts, 1)); font-weight: 650; letter-spacing: -.005em;
+    transition: transform .3s var(--spring), filter .2s;
+  }
+  .qc-save::after { content: ""; position: absolute; inset: -4px -2px; }
+  .qc-save:active { transform: scale(.94); }
+  .inspector.qc .insp-title-wrap { margin-top: 8px; }
+  .inspector.qc .insp-title { font-size: calc(25px * var(--ts, 1)); }
+  .qc-when {
+    margin: 2px 0 12px; touch-action: none;
+    color: var(--fg-2); font-size: calc(15px * var(--ts, 1)); font-weight: 500; font-variant-numeric: tabular-nums;
+    transition: color .25s var(--ease);
+  }
+  .qc-when.said { color: var(--accent); }
+  /* The calendars: a row that scrolls sideways, its ends fading under the sheet's edges. */
+  .qc-cals {
+    display: flex; gap: 6px; margin: 0 -16px; padding: 2px 16px;
+    overflow-x: auto; overflow-y: hidden; scrollbar-width: none; overscroll-behavior-x: contain;
+    -webkit-mask-image: linear-gradient(to right, transparent, #000 14px, #000 calc(100% - 14px), transparent);
+    mask-image: linear-gradient(to right, transparent, #000 14px, #000 calc(100% - 14px), transparent);
+  }
+  .qc-cals::-webkit-scrollbar { display: none; }
+  .qc-cal {
+    flex: none; display: flex; align-items: center; gap: 7px;
+    height: 34px; padding: 0 13px 0 6px; border-radius: 17px;
+    background: rgba(var(--ink), .055); color: var(--fg-2);
+    font-size: calc(13.5px * var(--ts, 1)); font-weight: 560; white-space: nowrap;
+    transition: background .25s var(--ease), color .2s, box-shadow .25s var(--ease), transform .3s var(--spring);
+  }
+  .qc-cal .swatch { width: 23px; height: 23px; border-radius: 50%; display: grid; place-items: center; flex: none; }
+  .qc-cal.on { color: var(--fg); background: color-mix(in srgb, var(--c, var(--fg)) 16%, transparent); box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--c, var(--fg)) 70%, transparent); }
+  .qc-cal:active { transform: scale(.95); }
+  /* The whole editor's cards under it, a little apart from the row. */
+  .inspector.qc .qc-cals + .insp-card { margin-top: 16px; }
+}
+/* A phone turned on its side with a new event open: the editor's panel as on a tablet, with ×
+   and Save on top (no grabber: nothing to pull up). */
+@media (min-width: 641px) {
+  .inspector.qc .qc-grab { display: none; }
+  .inspector.qc .qc-bar { display: flex; align-items: center; justify-content: space-between; margin-bottom: 4px; }
+  .inspector.qc .qc-x { position: relative; display: grid; place-items: center; width: 34px; height: 34px; border-radius: 50%; background: rgba(var(--ink), .07); color: var(--fg-2); }
+  .inspector.qc .qc-save { height: 32px; padding: 0 16px; border-radius: 16px; background: var(--fg); color: var(--bg); font-size: calc(14px * var(--ts, 1)); font-weight: 650; }
+  .inspector.qc .qc-when { margin: 0 0 10px; color: var(--fg-2); font-size: calc(14px * var(--ts, 1)); }
+  .inspector.qc .qc-when.said { color: var(--accent); }
+  .inspector.qc .qc-cals { display: flex; flex-wrap: wrap; gap: 6px; }
+  .inspector.qc .qc-cal { display: flex; align-items: center; gap: 6px; height: 30px; padding: 0 11px 0 5px; border-radius: 15px; background: rgba(var(--ink), .055); color: var(--fg-2); font-size: calc(13px * var(--ts, 1)); }
+  .inspector.qc .qc-cal .swatch { width: 21px; height: 21px; border-radius: 50%; display: grid; place-items: center; }
+  .inspector.qc .qc-cal.on { color: var(--fg); box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--c, var(--fg)) 70%, transparent); }
+}
+/* (While the keyboard is up the compact sheet ends under its "when" line: the calendars' row
+   fades away below it, the sheet's height easing, so the box keeps room above it on a smaller
+   phone. quick_create.js measures it.) */
+@media (max-width: 640px) {
+  .inspector.qc .qc-cals { transition: opacity .3s var(--ease); }
+  html.kb-open .inspector.qc:not(.qc-full) .qc-cals { opacity: 0; pointer-events: none; }
+}

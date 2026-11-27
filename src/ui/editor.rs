@@ -28,8 +28,26 @@ pub fn Inspector() -> Element {
     let editing = app.ui.read().editing;
     let ev = sel.and_then(|s| app.data.read().event(s.id).cloned()).filter(|_| editing);
     let open = ev.is_some();
+    // Round 42 — a phone's new event: the compact sheet (ui/quick_create.rs), pulled up: the
+    // whole editor.
+    let (quick, full) = {
+        let u = app.ui.read();
+        (u.quick && open, u.quick && u.quick_full && open)
+    };
+    // (It keeps its shape while it slides away: the compact sheet doesn't grow to the editor's
+    // height on its way out. A new opening says what it is.)
+    let last = use_hook(|| std::rc::Rc::new(std::cell::Cell::new((false, false))));
+    let (quick, full) = if open {
+        last.set((quick, full));
+        (quick, full)
+    } else {
+        last.get()
+    };
     rsx! {
-        aside { class: if open { "inspector glass open" } else { "inspector glass" },
+        aside {
+            class: if open { "inspector glass open" } else { "inspector glass" },
+            class: if quick { "qc" },
+            class: if full { "qc-full" },
             if let (Some(s), Some(ev)) = (sel, ev) {
                 InspectorBody { key: "{s.id}", ev, occ_date: s.date }
             }
@@ -43,6 +61,7 @@ fn InspectorBody(ev: Event, occ_date: NaiveDate) -> Element {
     let t = app.t();
     let lang = app.lang();
     let fresh = app.ui.read().fresh;
+    let quick = app.ui.read().quick;
     let id = ev.id;
     let dur = ev.duration();
     // Displayed start = this occurrence.
@@ -138,6 +157,9 @@ fn InspectorBody(ev: Event, occ_date: NaiveDate) -> Element {
     let cats_cls = if cal_opts.iter().any(|o| o.2.chars().count() > 9) { "cats wide" } else { "cats" };
     rsx! {
         div { class: "insp",
+            if quick {
+                QuickTop {}
+            } else {
             div { class: "insp-top",
                 if let Some(task) = task.clone() {
                     button {
@@ -149,13 +171,16 @@ fn InspectorBody(ev: Event, occ_date: NaiveDate) -> Element {
                 div { class: "insp-summary", "{summary}" }
                 button { class: "done-btn", onclick: move |_| app.stop_editing(), "{t.done}" }
             }
+            }
             // Grows with the title in every browser: a hidden copy of it (data-value, see
             // style.css) sizes the cell the box fills. `field-sizing` alone needs WebKit 26.
             div { class: "insp-title-wrap", "data-value": "{ev.title}",
                 textarea {
                     class: "{title_cls}",
                     rows: "1",
-                    placeholder: "{t.new_event}",
+                    placeholder: if quick { "{t.qc_add_title}" } else { "{t.new_event}" },
+                    // (Round 42: the keyboard's Return reads "Done" on a phone's new event.)
+                    enterkeyhint: if quick { "done" },
                     value: "{ev.title}",
                     onmounted: move |e: MountedEvent| {
                         // New events, and "Edit" from the card, start with the title focused.
@@ -165,7 +190,9 @@ fn InspectorBody(ev: Event, occ_date: NaiveDate) -> Element {
                         }
                         // (Round 34: under a finger only a new event's: Edit on an event that has
                         // its title brought the keyboard up over the sheet it opened.)
-                        if fresh || (asked && !crate::platform::touch_only()) {
+                        // (Round 42: never a phone's new event in its compact sheet: the keyboard
+                        // comes up when its title is tapped, not over the grid as it opens.)
+                        if (fresh && !quick) || (asked && !crate::platform::touch_only()) {
                             spawn(async move { let _ = e.data().set_focus(true).await; });
                         }
                     },
@@ -184,6 +211,10 @@ fn InspectorBody(ev: Event, occ_date: NaiveDate) -> Element {
                         }
                     },
                 }
+            }
+            if quick {
+                QuickWhen { title: ev.title.clone(), start, end, all_day }
+                QuickCals { cal: ev.calendar }
             }
 
             div { class: "insp-card",
@@ -350,6 +381,8 @@ fn InspectorBody(ev: Event, occ_date: NaiveDate) -> Element {
                 }
             }
 
+            // (A phone's new event has its calendars in a row of their own above: QuickCals.)
+            if !quick {
             div { class: "insp-card",
                 div { class: "row-label block", Icon { i: I::Calendar, size: 15.0 } "{t.calendar}" }
                 div { class: "{cats_cls}",
@@ -368,6 +401,7 @@ fn InspectorBody(ev: Event, occ_date: NaiveDate) -> Element {
                         }
                     }
                 }
+            }
             }
 
             div { class: "insp-card",
@@ -446,6 +480,8 @@ fn InspectorBody(ev: Event, occ_date: NaiveDate) -> Element {
                 }
             }
 
+            // (Nothing to copy, save as a template or delete before a new event is saved.)
+            if !quick {
             div { class: "insp-actions",
                 button {
                     class: "ghost-btn",
@@ -480,6 +516,80 @@ fn InspectorBody(ev: Event, occ_date: NaiveDate) -> Element {
                     onclick: move |_| app.request_delete(id, occ_date),
                     Icon { i: I::Trash, size: 15.0 }
                     "{t.delete}"
+                }
+            }
+            }
+        }
+    }
+}
+
+/// Round 42 — the compact sheet's top (a phone's new event, ui/quick_create.rs): the grabber
+/// that pulls it up into the whole editor (and down again, or away), × and Save.
+#[component]
+fn QuickTop() -> Element {
+    let app = use_app();
+    let t = app.t();
+    rsx! {
+        div { class: "qc-top",
+            div { class: "qc-grab", title: "{t.qc_more}", aria_label: "{t.qc_more}", role: "button",
+                onclick: move |_| { let f = app.ui.peek().quick_full; app.with_ui(|u| u.quick_full = !f); },
+                span {}
+            }
+            div { class: "qc-bar",
+                button { class: "qc-x", title: "{t.cancel}", aria_label: "{t.cancel}", onclick: move |_| app.quick_cancel(),
+                    Icon { i: I::Close, size: 17.0 }
+                }
+                button { class: "qc-save", onclick: move |_| app.quick_save(), "{t.qc_save}" }
+            }
+        }
+    }
+}
+
+/// Round 42 — when the new event is: "Wednesday, 2 December · 10:00 – 11:00", following its box
+/// as it is dragged. Words in the title that will move it on Save ("lunch 1pm") show here
+/// already, in the accent colour.
+#[component]
+fn QuickWhen(title: String, start: NaiveDateTime, end: NaiveDateTime, all_day: bool) -> Element {
+    let app = use_app();
+    let lang = app.lang();
+    let h24 = app.h24();
+    let today = app.today();
+    let (s, e) = crate::ui::quick_create::QC_DRAG.read().unwrap_or((start, end));
+    let w = crate::ui::quick_create::words(&title, s, e, today);
+    let (s, e, said) = match &w {
+        Some(w) if (w.start, w.end) != (s, e) => (w.start, w.end, true),
+        _ => (s, e, false),
+    };
+    let line = if all_day { fmt_day_long(lang, s.date()) } else { crate::ui::quick_create::when_line(lang, s, e, h24, today) };
+    rsx! {
+        div { class: if said { "qc-when said" } else { "qc-when" }, "{line}" }
+    }
+}
+
+/// Round 42 — the new event's calendar: a row of its calendars to pick from, scrolling sideways.
+#[component]
+fn QuickCals(cal: crate::model::Id) -> Element {
+    let app = use_app();
+    let lang = app.lang();
+    let opts: Vec<(crate::model::Id, String, String, crate::model::CalIcon)> = {
+        let d = app.data.read();
+        d.calendars.iter().filter(|c| !c.read_only).map(|c| (c.id, c.class(), crate::i18n::calendar_name(lang, c), c.icon)).collect()
+    };
+    let Some(id) = app.ui.read().sel.map(|s| s.id) else { return rsx! {} };
+    rsx! {
+        div { class: "qc-cals", role: "radiogroup", aria_label: "{app.t().calendar}",
+            for (cid, ccls, cname, cic) in opts {
+                button {
+                    key: "{cid}",
+                    class: if cid == cal { "qc-cal {ccls} on" } else { "qc-cal {ccls}" },
+                    role: "radio",
+                    aria_checked: if cid == cal { "true" } else { "false" },
+                    onclick: move |_| {
+                        app.edit(|d| if let Some(e) = d.event_mut(id) { e.calendar = cid; });
+                        app.reveal_calendar(cid);
+                    },
+                    span { class: "swatch {ccls}", Icon { i: cal_icon(cic), size: 11.0 } }
+                    span { class: "qc-cal-n", "{cname}" }
                 }
             }
         }
