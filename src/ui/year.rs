@@ -36,8 +36,20 @@ pub fn YearView(anim: String) -> Element {
         m
     };
 
+    let this_year = today.year() == year;
     rsx! {
         div { class: "yv {anim}",
+            // Round 19 — a phone shows two or three months at a time: open on this month, not
+            // January (only when it would be out of sight).
+            onmounted: move |_| {
+                if this_year {
+                    document::eval(
+                        "requestAnimationFrame(() => { const y = document.querySelector('.yv'), m = y && y.querySelector('.ym.current'); \
+                         if (!m) return; const a = y.getBoundingClientRect(), b = m.getBoundingClientRect(); \
+                         if (b.bottom > a.bottom || b.top < a.top) y.scrollTop += b.top - a.top - Math.max(0, (a.height - b.height) / 2); });",
+                    );
+                }
+            },
             for m in 1..=12u32 {
                 {
                     let first = NaiveDate::from_ymd_opt(year, m, 1).unwrap_or(jan1);

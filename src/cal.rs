@@ -87,6 +87,9 @@ fn repeat_matches(e: &Event, first: NaiveDate, d: NaiveDate) -> bool {
     }
 }
 
+/// How far back a repeating event's occurrences are looked for (its length, at most this).
+const MAX_SPAN_DAYS: i64 = 400;
+
 /// Every occurrence of `e` that overlaps [from, to) (dates, `to` exclusive).
 pub fn occurrences_of(e: &Event, from: NaiveDate, to: NaiveDate) -> Vec<Occ> {
     let dur = e.duration();
@@ -95,31 +98,82 @@ pub fn occurrences_of(e: &Event, from: NaiveDate, to: NaiveDate) -> Vec<Occ> {
     let range_start = midnight(from);
     let range_end = midnight(to);
     if e.repeat.is_none() {
-        let end = e.start + dur;
+        let Some(end) = e.start.checked_add_signed(dur) else { return out };
         if e.start < range_end && end > range_start {
             out.push(Occ { id: e.id, start: e.start, end, date: first, all_day: e.all_day, recurring: false });
         }
         return out;
     }
-    // An occurrence starting a few days before `from` may still overlap it.
-    let span_days = dur.num_days() + 1;
-    let mut d = (from - Duration::days(span_days)).max(first);
+    // An occurrence starting a few days before `from` may still overlap it. Bounded, so that
+    // a nonsense event (a "daily" event lasting centuries) can't make this loop run for ages.
+    let span_days = (dur.num_days() + 1).clamp(1, MAX_SPAN_DAYS);
+    let mut d = from.checked_sub_signed(Duration::days(span_days)).unwrap_or(from).max(first);
     while d < to {
         if repeat_matches(e, first, d) {
             let start = d.and_time(e.start.time());
-            let end = start + dur;
-            if start < range_end && end > range_start {
-                out.push(Occ { id: e.id, start, end, date: d, all_day: e.all_day, recurring: true });
+            if let Some(end) = start.checked_add_signed(dur) {
+                if start < range_end && end > range_start {
+                    out.push(Occ { id: e.id, start, end, date: d, all_day: e.all_day, recurring: true });
+                }
             }
         }
-        d += Duration::days(1);
+        match d.succ_opt() {
+            Some(n) => d = n,
+            None => break,
+        }
     }
     out
 }
 
-/// All occurrences in a date range, sorted by start.
+/// Visible occurrences in a date range (hidden categories left out), sorted by start.
 pub fn occurrences(data: &Data, from: NaiveDate, to: NaiveDate) -> Vec<Occ> {
-    let mut v: Vec<Occ> = data.events.iter().flat_map(|e| occurrences_of(e, from, to)).collect();
+    collect(data, from, to, true)
+}
+
+/// Every occurrence, including hidden categories (reminders, search).
+pub fn all_occurrences(data: &Data, from: NaiveDate, to: NaiveDate) -> Vec<Occ> {
+    collect(data, from, to, false)
+}
+
+/// Every occurrence (hidden calendars included) of the events that `keep` accepts, with its
+/// event, in the same order as [`all_occurrences`]. Round 15 (perf): only the kept events are
+/// expanded, and nothing is looked up again by id afterwards — the same result as filtering
+/// `all_occurrences` by event, without expanding (and scanning for) all the others.
+pub fn occurrences_where<'a>(data: &'a Data, from: NaiveDate, to: NaiveDate, keep: impl Fn(&Event) -> bool) -> Vec<(Occ, &'a Event)> {
+    let mut v: Vec<(Occ, &Event)> =
+        data.events.iter().filter(|e| keep(e)).flat_map(|e| occurrences_of(e, from, to).into_iter().map(move |o| (o, e))).collect();
+    // The same (stable) order as `collect`: a filtered list sorted stays the same subsequence.
+    v.sort_by(|(a, _), (b, _)| a.start.cmp(&b.start).then((b.end - b.start).cmp(&(a.end - a.start))));
+    v
+}
+
+/// The events with these ids, found in one pass over the calendar (the first one with an id,
+/// like `Data::event`). Round 15 (perf): a day or a month full of occurrences looked each
+/// event up from the start of the list again.
+pub fn events_by_id<'a>(data: &'a Data, ids: impl IntoIterator<Item = Id>) -> std::collections::HashMap<Id, &'a Event> {
+    let want: std::collections::HashSet<Id> = ids.into_iter().collect();
+    let mut out = std::collections::HashMap::with_capacity(want.len());
+    if want.is_empty() {
+        return out;
+    }
+    for e in &data.events {
+        if want.contains(&e.id) {
+            out.entry(e.id).or_insert(e);
+            if out.len() == want.len() {
+                break;
+            }
+        }
+    }
+    out
+}
+
+fn collect(data: &Data, from: NaiveDate, to: NaiveDate, visible_only: bool) -> Vec<Occ> {
+    let mut v: Vec<Occ> = data
+        .events
+        .iter()
+        .filter(|e| !visible_only || !data.is_hidden(e.calendar))
+        .flat_map(|e| occurrences_of(e, from, to))
+        .collect();
     v.sort_by(|a, b| a.start.cmp(&b.start).then((b.end - b.start).cmp(&(a.end - a.start))));
     v
 }
@@ -214,10 +268,28 @@ pub fn iso_week(d: NaiveDate) -> u32 {
     d.iso_week().week()
 }
 
+/// Moon phase marks for the days [from, to): (local day, phase, local time), when Moon phases
+/// are switched on. Instants are converted from UTC to the app's clock.
+pub fn moon_marks(d: &Data, from: NaiveDate, to: NaiveDate) -> Vec<(NaiveDate, crate::moon::Phase, NaiveDateTime)> {
+    if !d.settings.moon_phases || from >= to {
+        return vec![];
+    }
+    // A day of margin on both sides covers any time zone.
+    let (a, b) = (midnight(from) - Duration::days(1), midnight(to) + Duration::days(1));
+    crate::moon::phases_between(a, b)
+        .into_iter()
+        .map(|(utc, p)| {
+            let local = crate::platform::utc_to_clock(utc);
+            (local.date(), p, local)
+        })
+        .filter(|(day, _, _)| *day >= from && *day < to)
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::model::{Category, Event};
+    use crate::model::Event;
 
     fn ev(id: Id, s: NaiveDateTime, mins: i64, rep: Repeat) -> Event {
         Event {
@@ -228,11 +300,14 @@ mod tests {
             start: s,
             end: s + Duration::minutes(mins),
             all_day: false,
-            category: Category::Work,
+            calendar: 0,
             repeat: rep,
             repeat_until: None,
             exdates: vec![],
             task: None,
+            priority: Default::default(),
+            reminder: None,
+            more_reminders: vec![],
         }
     }
     fn d(y: i32, m: u32, dd: u32) -> NaiveDate {
@@ -294,5 +369,51 @@ mod tests {
         assert_eq!(add_months(d(2026, 1, 15), -1), d(2025, 12, 15));
         assert_eq!(month_grid(d(2026, 11, 15), true)[0], d(2026, 10, 26));
         assert_eq!(days_in_month(2028, 2), 29);
+    }
+    /// Round 15 (perf): `occurrences_where` is `all_occurrences` filtered by event, in the
+    /// same order (ties included), with each occurrence's own event.
+    #[test]
+    fn occurrences_where_matches_filtered_all() {
+        let mut evs = vec![];
+        let mut id = 1;
+        for (i, rep) in [Repeat::None, Repeat::Daily, Repeat::Weekly, Repeat::Weekdays, Repeat::Biweekly, Repeat::Monthly, Repeat::Yearly]
+            .into_iter()
+            .enumerate()
+        {
+            for k in 0..6i64 {
+                // Equal starts with different lengths, and equal starts and lengths (ties).
+                let mut e = ev(id, dt(2026, 1 + (k as u32 % 3), 5 + i as u32, 9 + (k as u32 % 2), 0), 30 + 15 * (k % 3), rep);
+                e.title = if k % 2 == 0 { format!("Lecture {id}") } else { format!("Gym {id}") };
+                if k == 3 {
+                    e.calendar = 7;
+                    e.exdates = vec![d(2026, 3, 10)];
+                }
+                evs.push(e);
+                id += 1;
+            }
+        }
+        let mut data = Data { events: evs, ..Data::default() };
+        data.settings.hidden_calendars = vec![7];
+        let (from, to) = (d(2026, 2, 1), d(2026, 6, 1));
+        let keep = |e: &Event| e.title.contains("Lecture") || e.calendar == 7;
+        let want: Vec<Occ> = all_occurrences(&data, from, to).into_iter().filter(|o| keep(data.event(o.id).unwrap())).collect();
+        let got = occurrences_where(&data, from, to, keep);
+        assert!(want.len() > 50);
+        assert_eq!(got.iter().map(|(o, _)| o.clone()).collect::<Vec<_>>(), want);
+        assert!(got.iter().all(|(o, e)| e.id == o.id));
+    }
+    #[test]
+    fn events_by_id_finds_each_once() {
+        let a = ev(1, dt(2026, 3, 2, 9, 0), 30, Repeat::None);
+        let b = ev(2, dt(2026, 3, 2, 10, 0), 30, Repeat::Weekly);
+        let mut dup = ev(2, dt(2026, 3, 3, 10, 0), 30, Repeat::None);
+        dup.title = "second".into();
+        let data = Data { events: vec![a, b, dup], ..Data::default() };
+        let m = events_by_id(&data, [2, 1, 2, 9]);
+        assert_eq!(m.len(), 2);
+        // The first with an id, as Data::event finds it.
+        assert_eq!(m[&2].title, data.event(2).unwrap().title);
+        assert_eq!(m[&1].id, 1);
+        assert!(events_by_id(&data, []).is_empty());
     }
 }

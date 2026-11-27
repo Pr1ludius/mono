@@ -1,18 +1,25 @@
-//! Natural-language quick-add parser (English and Russian), Fantastical style.
+//! Natural-language quick-add parser, Fantastical style. Understands English,
+//! Russian, Ukrainian, German, French, Spanish and Dutch (mixed freely).
 //!
-//! `parse("Lunch with Alex tomorrow at 1pm", today)` or
-//! `parse("завтра в 15 созвон 1ч", today)` produce a [`Parsed`] description;
-//! [`resolve_event`] turns it into concrete start / end datetimes.
+//! `parse("Lunch with Alex tomorrow at 1pm", today)`,
+//! `parse("завтра в 15 созвон 1ч", today)` or `parse("Termin morgen um 15 Uhr", today)`
+//! produce a [`Parsed`] description; [`resolve_event`] turns it into concrete
+//! start / end datetimes.
 //!
 //! How it works: the input is split into tokens that remember their byte span
 //! in the original string. Matchers run left to right and mark the tokens they
 //! recognise (dates, times, ranges, durations, repeats, #tags, plus the
 //! prepositions in front of them). Whatever is left is stitched back together
 //! from the original text, so the title keeps the user's casing.
+//!
+//! Priority markers ("!!", "!!!", "p1".."p3", "urgent", "срочно", "#high", ...)
+//! are picked up in a final pass, once the dates and times are known, because
+//! whether an adjective such as "important" leaves the title depends on where
+//! it ends up in the remaining text.
 
 use chrono::{Datelike, Duration, Months, NaiveDate, NaiveDateTime, NaiveTime, Timelike, Weekday};
 
-use crate::model::{Category, Repeat};
+use crate::model::{Category, Priority, Repeat};
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Kind {
@@ -34,12 +41,24 @@ pub struct Parsed {
     pub all_day: bool,
     pub repeat: Repeat,
     pub category: Option<Category>,
+    /// Importance from "!!" / "!!!", "p1".."p3", "urgent", "срочно", "#high" ...
+    pub priority: Priority,
 }
 
 /// Parse a quick-add string. `today` anchors all relative dates.
 pub fn parse(input: &str, today: NaiveDate) -> Parsed {
+    parse_with(input, today, true)
+}
+
+/// Like [`parse`], but never a task: "task …" / "сделать …" stay part of an event title.
+/// Used while the to-do list is turned off.
+pub fn parse_event(input: &str, today: NaiveDate) -> Parsed {
+    parse_with(input, today, false)
+}
+
+fn parse_with(input: &str, today: NaiveDate, tasks: bool) -> Parsed {
     let trimmed = input.trim_start();
-    let (kind, body) = match strip_task_prefix(trimmed) {
+    let (kind, body) = match strip_task_prefix(trimmed).filter(|_| tasks) {
         Some(rest) => (Kind::Task, rest),
         None => (Kind::Event, trimmed),
     };
@@ -57,8 +76,12 @@ pub fn parse(input: &str, today: NaiveDate) -> Parsed {
         repeat: Repeat::None,
         cat: None,
         pod: None,
+        wd_date: false,
+        prio: Priority::None,
+        all_day: false,
     };
     p.run();
+    p.m_priority();
     p.finish(kind)
 }
 
@@ -114,10 +137,20 @@ pub fn resolve_event(p: &Parsed, now: NaiveDateTime, default_minutes: u32) -> (N
 // Task prefix
 
 fn strip_task_prefix(s: &str) -> Option<&str> {
-    const PREFIXES: [&str; 12] = [
-        "task:", "todo:", "задача:", "task ", "todo ", "to-do ", "задача ", "сделать ", "[] ", "[ ] ", "- ", "!",
+    const PREFIXES: &[&str] = &[
+        "task:", "todo:", "задача:", "завдання:", "aufgabe:", "tâche:", "tache:", "tarea:", "taak:", "task ", "todo ",
+        "to-do ", "задача ", "завдання ", "сделать ", "зробити ", "aufgabe ", "tâche ", "tache ", "tarea ", "taak ",
+        "[] ", "[ ] ", "- ",
     ];
-    PREFIXES.iter().find_map(|p| prefix_len(s, p).map(|n| &s[n..]))
+    if let Some(rest) = PREFIXES.iter().find_map(|p| prefix_len(s, p).map(|n| &s[n..])) {
+        // A Markdown checklist item: "- [ ] buy milk".
+        let rest = rest.trim_start();
+        let rest = ["[ ] ", "[] "].iter().find_map(|p| prefix_len(rest, p).map(|n| &rest[n..])).unwrap_or(rest);
+        return Some(rest);
+    }
+    // A single leading "!" marks a task; "!!" / "!!!" are priority markers instead.
+    let rest = s.strip_prefix('!')?;
+    (!rest.starts_with('!')).then_some(rest)
 }
 
 fn prefix_len(s: &str, prefix: &str) -> Option<usize> {
@@ -159,7 +192,12 @@ fn is_dash(s: &str) -> bool {
 }
 
 fn norm(s: &str) -> String {
-    s.to_lowercase().replace('ё', "е").replace('’', "'")
+    // Ukrainian is often typed with the modifier letter apostrophe U+02BC ("пʼятниця").
+    s.to_lowercase().replace('ё', "е").replace(['’', '\u{2bc}'], "'")
+}
+
+fn is_apos(c: char) -> bool {
+    matches!(c, '\'' | '’')
 }
 
 fn tokenize(src: &str) -> Vec<Tok> {
@@ -177,7 +215,13 @@ fn tokenize(src: &str) -> Vec<Tok> {
         if c == '#' && k + 1 < n && is_word_char(chars[k + 1].1) {
             let st = k;
             k += 1;
-            while k < n && is_word_char(chars[k].1) {
+            while k < n {
+                let c = chars[k].1;
+                // "#здоров'я": an apostrophe between letters stays inside the tag.
+                let apos = is_apos(c) && k + 1 < n && chars[k + 1].1.is_alphabetic() && chars[k - 1].1.is_alphabetic();
+                if !(is_word_char(c) || apos) {
+                    break;
+                }
                 k += 1;
             }
             out.push(Tok { s: pos(st), e: pos(k), low: norm(&src[pos(st + 1)..pos(k)]), kind: Tk::Hash });
@@ -194,7 +238,7 @@ fn tokenize(src: &str) -> Vec<Tok> {
                 let has_next = k + 1 < n;
                 let digits = k > st && chars[k - 1].1.is_ascii_digit() && has_next && chars[k + 1].1.is_ascii_digit();
                 let letters = k > st && chars[k - 1].1.is_alphabetic() && has_next && chars[k + 1].1.is_alphabetic();
-                if (matches!(ch, '.' | ':' | ',') && digits) || (matches!(ch, '\'' | '’') && letters) {
+                if (matches!(ch, '.' | ':' | ',') && digits) || (is_apos(ch) && letters) {
                     k += 1;
                     continue;
                 }
@@ -211,16 +255,89 @@ fn tokenize(src: &str) -> Vec<Tok> {
 
 // ---------------------------------------------------------------------------
 // Vocabulary
+//
+// Words from all supported languages live in the same tables. Short words
+// that are common in another language ("à", "о", "de") only count when the
+// surrounding tokens confirm the reading (see `P::strict_ok`).
 
-const DATE_PREPS: &[&str] = &["on", "by", "due", "until", "till", "в", "во", "на", "к", "до"];
-const TIME_PREPS: &[&str] = &["at", "@", "around", "by", "from", "в", "во", "к", "около"];
+const DATE_PREPS: &[&str] = &[
+    "on", "by", "due", "until", "till", "в", "во", "на", "к", "до", "у", "am", "bis", "zum", "le", "la", "pour", "el",
+    "para", "hasta", "op", "tegen", "tot", "voor", "avant", "del",
+];
+const TIME_PREPS: &[&str] = &[
+    "at", "@", "around", "by", "from", "в", "во", "к", "около", "о", "об", "um", "gegen", "à", "vers", "dès", "om",
+    "rond", "omstreeks", "ab",
+];
+/// Time prepositions that are also everyday words elsewhere ("о 5 задачах",
+/// "réunion à 5 personnes"): a bare hour after them needs confirmation.
+const STRICT_PREPS: &[&str] = &["à", "о", "об", "de", "ab"];
 const EN_AT: &[&str] = &["at", "@", "around", "by", "from"];
-const RANGE_PREPS: &[&str] = &["from", "between", "at", "@", "с", "со", "между", "в", "во"];
-const DUR_PREPS: &[&str] = &["for", "на"];
+const RANGE_PREPS: &[&str] = &[
+    "from", "between", "at", "@", "с", "со", "между", "в", "во", "von", "zwischen", "um", "de", "desde", "entre", "van",
+    "tussen", "om", "з", "із", "зі", "між", "о", "об",
+];
+/// Range prepositions that are ordinary words in another language ("van",
+/// "um"): a bare range starting before 6 after them needs confirmation.
+const SOFT_RANGE_PREPS: &[&str] =
+    &["von", "van", "um", "om", "з", "із", "зі", "zwischen", "entre", "tussen", "між", "desde"];
+const BETWEEN: &[&str] = &["between", "между", "zwischen", "entre", "tussen", "між"];
+const AND: &[&str] = &["and", "и", "und", "et", "y", "en", "та", "і", "й"];
+const DUR_PREPS: &[&str] = &["for", "на", "für", "pendant", "pour", "durante", "por", "voor", "gedurende"];
 const CONNECTORS: &[&str] = &[
     "at", "on", "in", "of", "from", "to", "for", "by", "and", "between", "around", "until", "till", "due", "@", "в", "во",
-    "на", "с", "со", "до", "к", "и", "между", "около", "по",
+    "на", "с", "со", "до", "к", "и", "между", "около", "по", "у", "о", "об", "з", "із", "та", "і", "um", "bis", "von",
+    "für", "zum", "gegen", "und", "à", "de", "du", "le", "la", "les", "vers", "et", "en", "el", "los", "las", "por",
+    "desde", "hasta", "om", "voor", "tegen", "avant", "antes", "del",
 ];
+/// Date prepositions that are also English words ("photo op", "concrete pour").
+const FOREIGN_DATE_PREPS: &[&str] = &["op", "pour", "am", "le", "la", "el", "bis", "tot", "voor", "para", "del"];
+
+/// English date words: a foreign preposition in front of them is part of the title.
+fn en_date_word(s: &str) -> bool {
+    matches!(
+        s,
+        "today"
+            | "tonight"
+            | "tomorrow"
+            | "tmr"
+            | "tmrw"
+            | "tomorow"
+            | "tommorow"
+            | "yesterday"
+            | "day"
+            | "next"
+            | "this"
+            | "coming"
+            | "every"
+            | "each"
+            | "daily"
+            | "weekly"
+            | "monthly"
+            | "yearly"
+            | "monday"
+            | "mon"
+            | "tuesday"
+            | "tue"
+            | "tues"
+            | "wednesday"
+            | "wed"
+            | "thursday"
+            | "thu"
+            | "thur"
+            | "thurs"
+            | "friday"
+            | "fri"
+            | "saturday"
+            | "sat"
+            | "sunday"
+            | "sun"
+    )
+}
+
+/// Articles that may sit between a preposition and a date ("on the 12th", "den 16. November").
+const ARTICLES: &[&str] = &["the", "den", "der"];
+/// Prepositions allowed between "next week" and a weekday ("next week on tuesday").
+const WEEK_WD_PREPS: &[&str] = &["on", "в", "во", "у", "am", "op", "le", "el"];
 
 fn int(s: &str) -> Option<u32> {
     if !s.is_empty() && s.len() <= 4 && s.bytes().all(|b| b.is_ascii_digit()) {
@@ -230,24 +347,25 @@ fn int(s: &str) -> Option<u32> {
     }
 }
 
-/// Small counts: digits (<= 999) or number words.
+/// Small counts: digits (<= 999) or number words (also "ein", "une", "een" = 1).
 fn count_word(s: &str) -> Option<u32> {
     if let Some(n) = int(s) {
         return if n <= 999 { Some(n) } else { None };
     }
     Some(match s {
-        "one" | "один" | "одну" | "одна" | "одно" => 1,
-        "two" | "два" | "две" => 2,
-        "three" | "три" => 3,
-        "four" | "четыре" => 4,
-        "five" | "пять" => 5,
-        "six" | "шесть" => 6,
-        "seven" | "семь" => 7,
-        "eight" | "восемь" => 8,
-        "nine" | "девять" => 9,
-        "ten" | "десять" => 10,
-        "eleven" => 11,
-        "twelve" => 12,
+        "one" | "один" | "одну" | "одна" | "одно" | "одного" | "ein" | "eine" | "einer" | "einem" | "einen" | "un"
+        | "une" | "uno" | "una" | "een" | "één" => 1,
+        "two" | "два" | "две" | "дві" | "zwei" | "deux" | "dos" | "twee" => 2,
+        "three" | "три" | "drei" | "trois" | "tres" | "drie" => 3,
+        "four" | "четыре" | "чотири" | "vier" | "quatre" | "cuatro" => 4,
+        "five" | "пять" | "п'ять" | "fünf" | "cinq" | "cinco" | "vijf" => 5,
+        "six" | "шесть" | "шість" | "sechs" | "seis" | "zes" => 6,
+        "seven" | "семь" | "сім" | "sieben" | "sept" | "siete" | "zeven" => 7,
+        "eight" | "восемь" | "вісім" | "acht" | "huit" | "ocho" => 8,
+        "nine" | "девять" | "дев'ять" | "neun" | "neuf" | "nueve" | "negen" => 9,
+        "ten" | "десять" | "zehn" | "dix" | "diez" | "tien" => 10,
+        "eleven" | "elf" | "onze" => 11,
+        "twelve" | "zwölf" | "douze" | "doce" | "twaalf" => 12,
         _ => return None,
     })
 }
@@ -287,12 +405,57 @@ fn decimal(s: &str) -> Option<f64> {
 /// Minutes per unit for duration unit words.
 fn dur_unit(s: &str) -> Option<u32> {
     match s {
-        "h" | "hr" | "hrs" | "hour" | "hours" | "ч" | "час" | "часа" | "часов" => Some(60),
-        "m" | "min" | "mins" | "minute" | "minutes" | "м" | "мин" | "минут" | "минуты" | "минуту" | "минута" => {
-            Some(1)
-        }
+        "h" | "hr" | "hrs" | "hour" | "hours" | "ч" | "час" | "часа" | "часов" | "год" | "година" | "години" | "годин"
+        | "годину" | "std" | "stunde" | "stunden" | "heure" | "heures" | "hora" | "horas" | "uur" => Some(60),
+        "m" | "min" | "mins" | "minute" | "minutes" | "м" | "мин" | "минут" | "минуты" | "минуту" | "минута" | "хв"
+        | "хвилин" | "хвилини" | "хвилину" | "хвилина" | "minuten" | "mn" | "minuto" | "minutos" | "minuut" => Some(1),
         _ => None,
     }
+}
+
+/// Words that turn a preceding number into a clock time.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Hw {
+    /// Always a time: "15 Uhr", "о 15 годині".
+    Strong,
+    /// A time after a preposition ("в 3 часа", "à 15 heures", "om 3 uur"),
+    /// otherwise a duration ("2 часа", "2 heures") unless the hour is 13+.
+    Prep,
+}
+
+fn hour_word(s: &str) -> Option<Hw> {
+    match s {
+        "uhr" | "годині" => Some(Hw::Strong),
+        "час" | "часа" | "часов" | "uur" | "h" | "heure" | "heures" | "hora" | "horas" | "год" => Some(Hw::Prep),
+        _ => None,
+    }
+}
+
+/// French / Dutch / German compact clock: "15h", "15h30", "9u", "15u30", "15uhr".
+/// Returns (hour, minute, has minutes, glued unit is unambiguous).
+fn hclock(a: &str) -> Option<(u32, u32, bool, bool)> {
+    let b = a.as_bytes();
+    let mut k = 0;
+    while k < b.len() && b[k].is_ascii_digit() {
+        k += 1;
+    }
+    if k == 0 || k > 2 {
+        return None;
+    }
+    let h: u32 = a[..k].parse().ok()?;
+    let rest = &a[k..];
+    let (unit, tail) = lead_alpha(rest);
+    let strong = match unit {
+        "h" | "u" => false,
+        "uhr" | "uur" => true,
+        _ => return None,
+    };
+    let m = match tail {
+        "" => None,
+        t if t.len() == 2 && t.bytes().all(|c| c.is_ascii_digit()) && !strong => Some(t.parse().ok()?),
+        _ => return None,
+    };
+    Some((h, m.unwrap_or(0), m.is_some(), strong))
 }
 
 /// Compact durations written as one word: "1h", "1.5h", "1,5ч", "90m", "1h30", "1ч30м".
@@ -317,46 +480,101 @@ fn parse_dur_word(a: &str) -> Option<u32> {
 
 fn month_of(s: &str) -> Option<u32> {
     Some(match s {
-        "january" | "jan" | "январь" | "января" | "янв" => 1,
-        "february" | "feb" | "февраль" | "февраля" | "фев" | "февр" => 2,
-        "march" | "mar" | "март" | "марта" | "мар" => 3,
-        "april" | "apr" | "апрель" | "апреля" | "апр" => 4,
-        "may" | "май" | "мая" => 5,
-        "june" | "jun" | "июнь" | "июня" | "июн" => 6,
-        "july" | "jul" | "июль" | "июля" | "июл" => 7,
-        "august" | "aug" | "август" | "августа" | "авг" => 8,
-        "september" | "sep" | "sept" | "сентябрь" | "сентября" | "сен" | "сент" => 9,
-        "october" | "oct" | "октябрь" | "октября" | "окт" => 10,
-        "november" | "nov" | "ноябрь" | "ноября" | "ноя" | "нояб" => 11,
-        "december" | "dec" | "декабрь" | "декабря" | "дек" => 12,
+        "january" | "jan" | "январь" | "января" | "янв" | "січня" | "січень" | "januar" | "jänner" | "janvier" | "janv"
+        | "enero" | "ene" | "januari" => 1,
+        "february" | "feb" | "февраль" | "февраля" | "фев" | "февр" | "лютого" | "лютий" | "februar" | "février"
+        | "fevrier" | "févr" | "fevr" | "febrero" | "februari" => 2,
+        "march" | "mar" | "март" | "марта" | "мар" | "березня" | "березень" | "märz" | "maerz" | "mär" | "mars"
+        | "marzo" | "maart" | "mrt" => 3,
+        "april" | "apr" | "апрель" | "апреля" | "апр" | "квітня" | "квітень" | "avril" | "avr" | "abril" | "abr" => 4,
+        "may" | "май" | "мая" | "травня" | "травень" | "mai" | "mayo" | "mei" => 5,
+        "june" | "jun" | "июнь" | "июня" | "июн" | "червня" | "червень" | "juni" | "juin" | "junio" => 6,
+        "july" | "jul" | "июль" | "июля" | "июл" | "липня" | "липень" | "juli" | "juillet" | "juil" | "julio" => 7,
+        "august" | "aug" | "август" | "августа" | "авг" | "серпня" | "серпень" | "août" | "aout" | "agosto"
+        | "augustus" => 8,
+        "september" | "sep" | "sept" | "сентябрь" | "сентября" | "сен" | "сент" | "вересня" | "вересень"
+        | "septembre" | "septiembre" | "setiembre" => 9,
+        "october" | "oct" | "октябрь" | "октября" | "окт" | "жовтня" | "жовтень" | "oktober" | "okt" | "octobre"
+        | "octubre" => 10,
+        "november" | "nov" | "ноябрь" | "ноября" | "ноя" | "нояб" | "листопада" | "листопад" | "novembre"
+        | "noviembre" => 11,
+        "december" | "dec" | "декабрь" | "декабря" | "дек" | "грудня" | "грудень" | "dezember" | "dez" | "décembre"
+        | "decembre" | "déc" | "diciembre" | "dic" => 12,
         _ => return None,
     })
 }
 
-/// Singular weekday forms (all Russian cases that make sense after a preposition).
+/// Month names that may come before the day ("nov 12", "ноябрь 12").
+fn month_first_ok(s: &str) -> bool {
+    matches!(
+        s,
+        "january" | "jan" | "february" | "feb" | "march" | "mar" | "april" | "apr" | "may" | "june" | "jun" | "july"
+            | "jul" | "august" | "aug" | "september" | "sep" | "sept" | "october" | "oct" | "november" | "nov"
+            | "december" | "dec"
+    ) || (!s.is_ascii() && s.chars().all(|c| ('\u{400}'..='\u{4ff}').contains(&c)))
+}
+
+/// Singular weekday forms (all cases that make sense after a preposition).
+/// Two-letter German / Dutch abbreviations ("do", "so", "di") are left out on
+/// purpose: they are everyday English words.
 fn weekday_of(s: &str) -> Option<Weekday> {
     Some(match s {
-        "monday" | "mon" | "понедельник" | "понедельника" | "понедельнику" | "пн" | "пнд" => Weekday::Mon,
-        "tuesday" | "tue" | "tues" | "вторник" | "вторника" | "вторнику" | "вт" => Weekday::Tue,
-        "wednesday" | "wed" | "среда" | "среду" | "среды" | "среде" | "ср" => Weekday::Wed,
-        "thursday" | "thu" | "thur" | "thurs" | "четверг" | "четверга" | "четвергу" | "чт" => Weekday::Thu,
-        "friday" | "fri" | "пятница" | "пятницу" | "пятницы" | "пятнице" | "пт" => Weekday::Fri,
-        "saturday" | "sat" | "суббота" | "субботу" | "субботы" | "субботе" | "сб" => Weekday::Sat,
-        "sunday" | "sun" | "воскресенье" | "воскресенья" | "воскресенью" | "вс" => Weekday::Sun,
+        "monday" | "mon" | "понедельник" | "понедельника" | "понедельнику" | "пн" | "пнд" | "понеділок" | "понеділка"
+        | "понеділку" | "montag" | "lundi" | "lunes" | "maandag" => Weekday::Mon,
+        "tuesday" | "tue" | "tues" | "вторник" | "вторника" | "вторнику" | "вт" | "вівторок" | "вівторка" | "вівторку"
+        | "dienstag" | "mardi" | "martes" | "dinsdag" => Weekday::Tue,
+        "wednesday" | "wed" | "среда" | "среду" | "среды" | "среде" | "ср" | "середа" | "середу" | "середи" | "середі"
+        | "mittwoch" | "mercredi" | "miércoles" | "miercoles" | "woensdag" => Weekday::Wed,
+        "thursday" | "thu" | "thur" | "thurs" | "четверг" | "четверга" | "четвергу" | "чт" | "четвер" | "donnerstag"
+        | "jeudi" | "jueves" | "donderdag" => Weekday::Thu,
+        "friday" | "fri" | "пятница" | "пятницу" | "пятницы" | "пятнице" | "пт" | "п'ятниця" | "п'ятницю" | "п'ятниці"
+        | "freitag" | "vendredi" | "viernes" | "vrijdag" => Weekday::Fri,
+        "saturday" | "sat" | "суббота" | "субботу" | "субботы" | "субботе" | "сб" | "субота" | "суботу" | "суботи"
+        | "суботі" | "samstag" | "sonnabend" | "samedi" | "sábado" | "sabado" | "zaterdag" => Weekday::Sat,
+        "sunday" | "sun" | "воскресенье" | "воскресенья" | "воскресенью" | "вс" | "неділя" | "неділю" | "неділі" | "нд"
+        | "sonntag" | "dimanche" | "domingo" | "zondag" => Weekday::Sun,
         _ => return None,
     })
 }
 
-/// Plural forms meaning "on Xs" ("mondays", "(по) понедельникам").
+/// Plural / adverbial forms meaning "on Xs" ("mondays", "(по) понедельникам", "montags").
 fn weekday_plural(s: &str) -> Option<Weekday> {
     Some(match s {
-        "mondays" | "понедельникам" => Weekday::Mon,
-        "tuesdays" | "вторникам" => Weekday::Tue,
-        "wednesdays" | "средам" => Weekday::Wed,
-        "thursdays" | "четвергам" => Weekday::Thu,
-        "fridays" | "пятницам" => Weekday::Fri,
-        "saturdays" | "субботам" => Weekday::Sat,
-        "sundays" | "воскресеньям" => Weekday::Sun,
+        "mondays" | "понедельникам" | "понеділках" | "montags" | "maandags" => Weekday::Mon,
+        "tuesdays" | "вторникам" | "вівторках" | "dienstags" | "dinsdags" => Weekday::Tue,
+        "wednesdays" | "средам" | "середах" | "mittwochs" | "woensdags" => Weekday::Wed,
+        "thursdays" | "четвергам" | "четвергах" | "donnerstags" | "donderdags" => Weekday::Thu,
+        "fridays" | "пятницам" | "п'ятницях" | "freitags" | "vrijdags" => Weekday::Fri,
+        "saturdays" | "субботам" | "суботах" | "samstags" | "zaterdags" => Weekday::Sat,
+        "sundays" | "воскресеньям" | "неділях" | "sonntags" | "zondags" => Weekday::Sun,
+        _ => return None,
+    })
+}
+
+/// Weekdays after a plural article: "los lunes", "tous les lundis".
+fn weekday_after_les(s: &str) -> Option<Weekday> {
+    Some(match s {
+        "lundis" | "lunes" => Weekday::Mon,
+        "mardis" | "martes" => Weekday::Tue,
+        "mercredis" | "miércoles" | "miercoles" => Weekday::Wed,
+        "jeudis" | "jueves" => Weekday::Thu,
+        "vendredis" | "viernes" => Weekday::Fri,
+        "samedis" | "sábados" | "sabados" => Weekday::Sat,
+        "dimanches" | "domingos" => Weekday::Sun,
+        _ => return None,
+    })
+}
+
+/// Ukrainian "every <weekday>" adverbs: "щопонеділка", "щоп'ятниці".
+fn uk_every_weekday(s: &str) -> Option<Weekday> {
+    Some(match s {
+        "щопонеділка" => Weekday::Mon,
+        "щовівторка" => Weekday::Tue,
+        "щосереди" => Weekday::Wed,
+        "щочетверга" => Weekday::Thu,
+        "щоп'ятниці" => Weekday::Fri,
+        "щосуботи" => Weekday::Sat,
+        "щонеділі" => Weekday::Sun,
         _ => return None,
     })
 }
@@ -364,22 +582,233 @@ fn weekday_plural(s: &str) -> Option<Weekday> {
 /// "next"-style (true) or "this"-style (false) modifiers before a weekday.
 fn weekday_modifier(s: &str) -> Option<bool> {
     match s {
-        "next" | "следующий" | "следующую" | "следующее" | "следующая" | "след" => Some(true),
-        "this" | "coming" | "этот" | "эту" | "это" | "эта" | "ближайший" | "ближайшую" | "ближайшее" | "ближайшая" => {
-            Some(false)
-        }
+        "next" | "следующий" | "следующую" | "следующее" | "следующая" | "след" | "наступний" | "наступного" | "наступну"
+        | "наступної" | "наступна" | "наступне" | "nächsten" | "nächster" | "nächste" | "nächstes" | "próximo" | "próxima"
+        | "proximo" | "proxima" | "volgende" => Some(true),
+        "this" | "coming" | "этот" | "эту" | "это" | "эта" | "ближайший" | "ближайшую" | "ближайшее" | "ближайшая" | "цей"
+        | "цього" | "цю" | "цієї" | "це" | "найближчий" | "найближчого" | "найближчу" | "найближчої" | "diesen"
+        | "dieser" | "diese" | "kommenden" | "kommender" | "kommende" | "ce" | "este" | "esta" | "komende"
+        | "aanstaande" | "deze" => Some(false),
         _ => None,
     }
 }
 
+/// "next" placed after the weekday: "lundi prochain", "lunes próximo".
+fn post_next(s: &str) -> bool {
+    matches!(s, "prochain" | "prochaine" | "próximo" | "próxima" | "proximo" | "proxima")
+}
+
 fn category_of(s: &str) -> Option<Category> {
     Some(match s {
-        "work" | "работа" => Category::Work,
-        "personal" | "личное" => Category::Personal,
-        "focus" | "фокус" => Category::Focus,
-        "health" | "sport" | "здоровье" | "спорт" => Category::Health,
-        "social" | "friends" | "встреча" | "друзья" => Category::Social,
-        "other" | "другое" => Category::Other,
+        "work" | "работа" | "робота" | "arbeit" | "job" | "travail" | "boulot" | "trabajo" | "werk" => Category::Work,
+        "personal" | "личное" | "особисте" | "приватне" | "persönlich" | "persoenlich" | "privat"
+        | "personnel" | "perso" | "privé" | "prive" | "persoonlijk" => Category::Personal,
+        "focus" | "фокус" | "fokus" | "concentration" | "enfoque" | "foco" | "concentración" => Category::Focus,
+        "health" | "sport" | "здоровье" | "спорт" | "здоров'я" | "gesundheit" | "santé" | "sante" | "salud"
+        | "deporte" | "gezondheid" => Category::Health,
+        "social" | "friends" | "встреча" | "друзья" | "друзі" | "зустріч" | "sozial" | "freunde" | "amis" | "amigos"
+        | "sociaal" | "vrienden" => Category::Social,
+        "other" | "другое" | "інше" | "sonstiges" | "andere" | "autre" | "autres" | "otro" | "otros" | "overig"
+        | "overige" | "anders" => Category::Other,
+        _ => return None,
+    })
+}
+
+/// Priority hashtags: "#high", "#urgent", "#важно", "#p2", "#niedrig".
+fn prio_tag(s: &str) -> Option<Priority> {
+    Some(match s {
+        "high" | "urgent" | "important" | "asap" | "p1" | "важно" | "срочно" | "высокий" | "терміново" | "важливо"
+        | "високий" | "hoch" | "dringend" | "wichtig" | "haute" | "haut" | "urgente" | "importante" | "alta" | "alto"
+        | "hoog" | "belangrijk" => Priority::High,
+        "medium" | "med" | "mid" | "p2" | "средний" | "середній" | "mittel" | "moyenne" | "moyen" | "media" | "medio"
+        | "gemiddeld" | "midden" => Priority::Medium,
+        "low" | "p3" | "низкий" | "низький" | "niedrig" | "basse" | "bas" | "baja" | "bajo" | "laag" => Priority::Low,
+        _ => return None,
+    })
+}
+
+/// How a priority word in the text is treated.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Pw {
+    /// Removed wherever it is: "срочно", "asap", "dringend".
+    Adverb,
+    /// Removed at the start or the end of the title only: "важно: купить
+    /// билеты", "Steuer wichtig". In the middle it is an ordinary word
+    /// ("Обсудить, что важно для клиента", "Was wichtig ist").
+    Edge,
+    /// Removed only at the end ("Call mom urgent", "réunion importante"); at
+    /// the start it sets the priority but stays ("Important meeting").
+    Adjective,
+}
+
+fn prio_word(s: &str) -> Option<Pw> {
+    match s {
+        "asap" | "срочно" | "терміново" | "dringend" => Some(Pw::Adverb),
+        "важно" | "важливо" | "wichtig" => Some(Pw::Edge),
+        "urgent" | "important" | "urgente" | "importante" | "belangrijk" => Some(Pw::Adjective),
+        _ => None,
+    }
+}
+
+/// The stronger of two priorities (independent of the enum's derive list).
+fn prio_max(a: Priority, b: Priority) -> Priority {
+    let rank = |p: Priority| match p {
+        Priority::None => 0,
+        Priority::Low => 1,
+        Priority::Medium => 2,
+        Priority::High => 3,
+    };
+    if rank(b) > rank(a) {
+        b
+    } else {
+        a
+    }
+}
+
+/// Units and counted nouns after a number: "в 5 км", "в 2 раза", "à 5 personnes".
+fn measure_word(s: &str) -> bool {
+    matches!(
+        s,
+        "km" | "kms" | "kg" | "kgs" | "lb" | "lbs" | "mi" | "mile" | "miles" | "meters" | "metres" | "percent"
+            | "people" | "persons" | "guests" | "км" | "кг" | "раз" | "раза" | "разів" | "рази" | "процентов"
+            | "процента" | "відсотків" | "этаж" | "этаже" | "поверсі" | "классе" | "класі" | "рублей" | "руб"
+            | "гривень" | "грн" | "штук" | "шт" | "человек" | "людей" | "осіб" | "prozent" | "personen" | "leute"
+            | "stück" | "euro" | "euros" | "personnes" | "personas" | "procent"
+    )
+}
+
+/// Nouns that are followed by a span of numbers rather than hours.
+fn item_noun(s: &str) -> bool {
+    matches!(
+        s,
+        "page" | "pages" | "pp" | "p" | "chapter" | "chapters" | "ch" | "lesson" | "lessons" | "exercise" | "exercises"
+            | "ex" | "task" | "tasks" | "item" | "items" | "row" | "rows" | "line" | "lines" | "verse" | "verses"
+            | "episode" | "episodes" | "ep" | "eps" | "slide" | "slides" | "question" | "questions" | "level"
+            | "levels" | "step" | "steps" | "units" | "unit" | "стр" | "страницы" | "страниц" | "главы" | "глава"
+            | "задачи" | "задания" | "упражнения" | "уроки" | "серии" | "сторінки" | "розділи" | "вправи" | "seite"
+            | "seiten" | "kapitel" | "aufgaben" | "übungen" | "folgen" | "chapitres" | "chapitre" | "exercices"
+            | "épisodes" | "página" | "páginas" | "capítulos" | "capítulo" | "ejercicios" | "pagina's" | "paginas"
+            | "hoofdstuk" | "hoofdstukken" | "opdrachten" | "afleveringen"
+    )
+}
+
+/// Words before a count of days ("на 3 дня", "за 2 дня", "через 3 дня").
+fn days_prep(s: &str) -> bool {
+    matches!(s, "на" | "за" | "через")
+}
+
+fn is_negation(s: &str) -> bool {
+    matches!(s, "not" | "no" | "не" | "ні" | "nicht" | "pas" | "niet")
+}
+
+/// Single-word relative days (without context checks).
+fn rel_day(s: &str) -> Option<i64> {
+    Some(match s {
+        "today" | "сегодня" | "сьогодні" | "heute" | "aujourd'hui" | "aujourdhui" | "hoy" | "vandaag" => 0,
+        "tomorrow" | "tmr" | "tmrw" | "tomorow" | "tommorow" | "завтра" | "morgen" | "demain" | "mañana" | "manana" => 1,
+        "yesterday" | "вчера" | "вчора" | "учора" | "gestern" | "ayer" | "gisteren" => -1,
+        "послезавтра" | "післязавтра" | "übermorgen" | "uebermorgen" | "overmorgen" => 2,
+        "позавчера" | "позавчора" | "vorgestern" | "anteayer" | "eergisteren" => -2,
+        _ => return None,
+    })
+}
+
+/// Dutch one-word "today/tomorrow + part of day": "vanavond", "morgenochtend".
+fn nl_day_pod(s: &str) -> Option<(i64, Pod)> {
+    Some(match s {
+        "vanochtend" | "vanmorgen" => (0, Pod::Morning),
+        "vanmiddag" => (0, Pod::Afternoon),
+        "vanavond" | "vannacht" => (0, Pod::Tonight),
+        "morgenochtend" | "morgenvroeg" => (1, Pod::Morning),
+        "morgenmiddag" => (1, Pod::Afternoon),
+        "morgenavond" => (1, Pod::Evening),
+        _ => return None,
+    })
+}
+
+/// Part-of-day nouns ("tomorrow morning", "demain soir", "morgen früh", "por la tarde").
+fn pod_noun(s: &str) -> Option<Pod> {
+    Some(match s {
+        "morning" | "früh" | "morgen" | "vormittag" | "matin" | "matinée" | "mañana" | "manana" | "ochtend" => {
+            Pod::Morning
+        }
+        "mittag" => Pod::Day,
+        "afternoon" | "nachmittag" | "tarde" | "middag" => Pod::Afternoon,
+        "evening" | "abend" | "soir" | "soirée" | "avond" => Pod::Evening,
+        "night" | "tonight" | "nacht" | "nuit" | "noche" => Pod::Tonight,
+        _ => return None,
+    })
+}
+
+/// Part-of-day adverbs that stand on their own ("вечером", "ввечері", "abends").
+fn pod_adverb(s: &str) -> Option<Pod> {
+    Some(match s {
+        "утром" | "вранці" | "зранку" | "morgens" | "vormittags" => Pod::Morning,
+        "днем" | "вдень" | "удень" | "mittags" => Pod::Day,
+        "nachmittags" => Pod::Afternoon,
+        "вечером" | "ввечері" | "увечері" | "abends" => Pod::Evening,
+        "ночью" | "вночі" | "уночі" | "nachts" => Pod::Night,
+        _ => return None,
+    })
+}
+
+/// Dutch "'s ochtends", "'s avonds" (the word after "'s").
+fn nl_s_pod(s: &str) -> Option<Pod> {
+    Some(match s {
+        "ochtends" | "morgens" => Pod::Morning,
+        "middags" => Pod::Afternoon,
+        "avonds" => Pod::Evening,
+        "nachts" => Pod::Night,
+        _ => return None,
+    })
+}
+
+/// Words that may follow a bare hour after a strict preposition without
+/// making it doubtful ("à 5 demain", "о 15 у понеділок").
+fn temporal_word(s: &str) -> bool {
+    rel_day(s).is_some()
+        || nl_day_pod(s).is_some()
+        || weekday_of(s).is_some()
+        || weekday_modifier(s).is_some()
+        || month_of(s).is_some()
+        || pod_noun(s).is_some()
+        || pod_adverb(s).is_some()
+        || hour_word(s).is_some()
+        || DATE_PREPS.contains(&s)
+        || DUR_PREPS.contains(&s)
+        || matches!(s, "this" | "next" | "every" | "each" | "in")
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Unit {
+    Day,
+    Week,
+    Month,
+    Year,
+}
+
+/// Unit words after a count in "in 3 days", "через 2 недели", "dans 3 jours" ...
+fn in_unit(s: &str) -> Option<Unit> {
+    Some(match s {
+        "day" | "days" | "день" | "дня" | "дней" | "сутки" | "дні" | "днів" | "tag" | "tage" | "tagen" | "jour" | "jours"
+        | "día" | "días" | "dia" | "dias" | "dag" | "dagen" => Unit::Day,
+        "week" | "weeks" | "неделю" | "недели" | "недель" | "неделя" | "тиждень" | "тижні" | "тижнів" | "woche"
+        | "wochen" | "semaine" | "semaines" | "semana" | "semanas" | "weken" => Unit::Week,
+        "month" | "months" | "месяц" | "месяца" | "месяцев" | "місяць" | "місяці" | "місяців" | "monat" | "monate"
+        | "monaten" | "mois" | "mes" | "meses" | "maand" | "maanden" => Unit::Month,
+        "year" | "years" | "год" | "года" | "лет" | "рік" | "роки" | "років" | "jahr" | "jahre" | "jahren" | "an" | "ans"
+        | "année" | "années" | "año" | "años" | "jaar" | "jaren" => Unit::Year,
+        _ => return None,
+    })
+}
+
+/// Units after "next" ("next week", "nächste Woche", "la semaine prochaine").
+fn next_unit_word(s: &str) -> Option<Unit> {
+    let s = s.strip_prefix("l'").unwrap_or(s);
+    Some(match s {
+        "week" | "неделе" | "тижня" | "тиждень" | "тижні" | "woche" | "semaine" | "semana" => Unit::Week,
+        "month" | "месяце" | "місяця" | "місяць" | "місяці" | "monat" | "mois" | "mes" | "maand" => Unit::Month,
+        "year" | "году" | "року" | "рік" | "році" | "jahr" | "année" | "an" | "año" | "jaar" => Unit::Year,
         _ => return None,
     })
 }
@@ -395,6 +824,9 @@ fn day_num(s: &str) -> Option<u32> {
         .or_else(|| s.strip_suffix("nd"))
         .or_else(|| s.strip_suffix("rd"))
         .or_else(|| s.strip_suffix("th"))
+        .or_else(|| s.strip_suffix("er"))
+        .or_else(|| s.strip_suffix("e"))
+        .or_else(|| s.strip_suffix("º"))
         .unwrap_or(s);
     if digits.len() > 2 {
         return None;
@@ -474,12 +906,15 @@ fn ampm(s: &str) -> Option<Mer> {
     }
 }
 
+/// One-word meridiem after an hour: Russian / Ukrainian "утра", "вечора",
+/// German "morgens", "abends".
 fn ru_mer(s: &str) -> Option<Mer> {
     match s {
-        "утра" => Some(Mer::Am),
+        "утра" | "ранку" | "morgens" | "früh" | "vormittags" => Some(Mer::Am),
         "дня" => Some(Mer::Day),
-        "вечера" => Some(Mer::Evening),
-        "ночи" => Some(Mer::Night),
+        "nachmittags" => Some(Mer::Pm),
+        "вечера" | "вечора" | "abends" => Some(Mer::Evening),
+        "ночи" | "ночі" | "nachts" => Some(Mer::Night),
         _ => None,
     }
 }
@@ -551,7 +986,10 @@ fn range_hours(t1: &Tl, t2: &Tl) -> Option<(u32, u32)> {
             (h1, lift(h1, t1.m, t2.raw, t2.m))
         }
         (None, None) => {
-            let h1 = if !t1.minutes && (1..=7).contains(&t1.raw) { t1.raw + 12 } else { t1.raw };
+            // "3-5" is the afternoon, but "von 6 bis 14 Uhr" / "van 7 tot 15" end on a
+            // 24-hour clock, so the start is the morning.
+            let day_end = t2.raw > 12 && v(t1.raw, t1.m) < v(t2.raw, t2.m);
+            let h1 = if !t1.minutes && !day_end && (1..=7).contains(&t1.raw) { t1.raw + 12 } else { t1.raw };
             (h1, lift(h1, t1.m, t2.raw, t2.m))
         }
     };
@@ -578,6 +1016,10 @@ enum Mk {
     Keep,
     /// Removed by title cleanup.
     Clean,
+    /// Priority marker ("!!", "p1", "urgent").
+    Prio,
+    /// "all day", "весь день", "ganztägig" …
+    AllDay,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -621,6 +1063,12 @@ struct P<'t> {
     repeat: Repeat,
     cat: Option<Category>,
     pod: Option<Pod>,
+    /// The date came from a bare weekday, so an explicit date may still replace
+    /// it ("Montag, 16. November", "Monday, Nov 16").
+    wd_date: bool,
+    prio: Priority,
+    /// "all day" was said outright.
+    all_day: bool,
 }
 
 impl<'t> P<'t> {
@@ -656,6 +1104,12 @@ impl<'t> P<'t> {
         self.free(i) && self.toks[i].kind == Tk::Punct && is_dash(&self.toks[i].low)
     }
 
+    /// A number glued to a slash ("3/12", "1/2") is a date or a fraction, never an hour.
+    fn after_slash(&self, i: usize) -> bool {
+        let slash = |k: usize| self.toks.get(k).is_some_and(|t| matches!(t.low.as_str(), "/" | "\\"));
+        (i > 0 && slash(i - 1) && self.adj(i - 1, i)) || (slash(i + 1) && self.adj(i, i + 1))
+    }
+
     fn adj(&self, a: usize, b: usize) -> bool {
         a < self.toks.len() && b < self.toks.len() && self.toks[a].e == self.toks[b].s
     }
@@ -689,7 +1143,10 @@ impl<'t> P<'t> {
 
     fn absorb(&mut self, i: usize, preps: &[&str]) {
         if let Some(p) = self.prev(i) {
-            if preps.contains(&p) {
+            // "Photo op tomorrow", "Concrete pour tomorrow": a Dutch / French
+            // preposition is only absorbed before a non-English date word.
+            let foreign = FOREIGN_DATE_PREPS.contains(&p) && en_date_word(&self.toks[i].low);
+            if preps.contains(&p) && !foreign {
                 self.used[i - 1] = Some(Mk::Prep);
             }
         }
@@ -713,8 +1170,9 @@ impl<'t> P<'t> {
     }
 
     fn run(&mut self) {
-        let matchers: [Matcher<'t>; 9] = [
+        let matchers: [Matcher<'t>; 10] = [
             P::m_cat,
+            P::m_allday,
             P::m_repeat,
             P::m_relative,
             P::m_weekday,
@@ -740,6 +1198,42 @@ impl<'t> P<'t> {
         }
     }
 
+    /// Marks the `n` tokens right before `i` as absorbed prepositions.
+    fn absorb_n(&mut self, i: usize, n: usize) {
+        for k in 1..=n.min(i) {
+            self.used[i - k] = Some(Mk::Prep);
+        }
+    }
+
+    /// The preposition in front of a time at `i`: (word, token count).
+    /// Spanish "a las" / "a la" / "desde las" count as one preposition.
+    fn time_prep(&self, i: usize, preps: &[&str]) -> Option<(&'t str, usize)> {
+        let p = self.prev(i)?;
+        if matches!(p, "las" | "la") {
+            let q = if i >= 2 { self.tok(i - 2) } else { None }?;
+            return matches!(q, "a" | "sobre" | "hacia" | "desde" | "hasta" | "de" | "entre" | "para").then_some((q, 2));
+        }
+        preps.contains(&p).then_some((p, 1))
+    }
+
+    /// After a bare hour that follows a strict preposition ("о", "à", "de") the
+    /// next token must not be an ordinary word: "о 5 задачах" and "à 5 personnes"
+    /// stay in the title, "о 15" and "à 5 demain" are times.
+    ///
+    /// Also accepted: the preposition opens the input ("о 15 нарада", "de 10 a 12
+    /// clase") or follows a date ("у п'ятницю о 10 футбол").
+    fn strict_ok(&self, i: usize, plen: usize, j: usize) -> bool {
+        let p = i.saturating_sub(plen);
+        if p == 0 || (p > 0 && matches!(self.used[p - 1], Some(Mk::Date | Mk::Repeat | Mk::Pod))) {
+            return true;
+        }
+        match self.toks.get(j) {
+            None => true,
+            Some(t) if t.kind != Tk::Word || !self.free(j) => true,
+            Some(t) => temporal_word(&t.low),
+        }
+    }
+
     // --- matchers ------------------------------------------------------------
 
     fn m_cat(&mut self, i: usize) -> Option<usize> {
@@ -756,6 +1250,33 @@ impl<'t> P<'t> {
         Some(1)
     }
 
+    /// "all day", "весь день", "цілий день", "ganztägig", "den ganzen Tag", "toute la journée",
+    /// "todo el día", "de hele dag": an all-day event; the words leave the title.
+    fn m_allday(&mut self, i: usize) -> Option<usize> {
+        let a = self.w(i)?;
+        let b = self.w(i + 1);
+        let c = self.w(i + 2);
+        let len = match a {
+            "allday" | "ganztägig" | "ganztaegig" | "ganztags" => 1,
+            "all" if self.dash(i + 1) && self.w(i + 2) == Some("day") => 3,
+            "all" | "whole" if b == Some("day") => 2,
+            "the" if b == Some("whole") && c == Some("day") => 3,
+            "весь" | "целый" | "цілий" | "увесь" if b == Some("день") => 2,
+            "den" if b == Some("ganzen") && c == Some("tag") => 3,
+            "toute" if b == Some("la") && matches!(c, Some("journée" | "journee")) => 3,
+            "todo" if b == Some("el") && matches!(c, Some("día" | "dia")) => 3,
+            "de" if b == Some("hele") && c == Some("dag") => 3,
+            "hele" if b == Some("dag") => 2,
+            _ => return None,
+        };
+        self.all_day = true;
+        self.mark(i, len, Mk::AllDay);
+        // "на весь день", "for the whole day", "für den ganzen Tag", "pour toute la journée",
+        // "durante todo el día", "voor de hele dag".
+        self.absorb(i, &["на", "for", "für", "fuer", "pour", "durant", "durante", "voor"]);
+        Some(len)
+    }
+
     fn m_repeat(&mut self, i: usize) -> Option<usize> {
         if !self.repeat.is_none() {
             return None;
@@ -768,34 +1289,67 @@ impl<'t> P<'t> {
         if let Some(len) = self.mon_to_fri(i, a) {
             self.repeat = Weekdays;
             self.mark(i, len, Mk::Repeat);
-            self.absorb(i, &["on", "from", "с", "со"]);
+            self.absorb(i, &["on", "from", "с", "со", "von", "du", "de", "van", "з", "із", "від"]);
             return Some(len);
         }
+        let two = |x: Option<&str>| matches!(x, Some("2" | "two" | "две" | "два" | "дві" | "zwei" | "deux" | "dos" | "twee"));
         let (rep, len, wd) = match a {
-            "daily" | "everyday" | "ежедневно" => (Daily, 1, None),
-            "weekdays" | "workdays" => (Weekdays, 1, None),
-            "weekly" | "еженедельно" => (Weekly, 1, None),
-            "biweekly" | "fortnightly" => (Biweekly, 1, None),
-            "monthly" | "ежемесячно" => (Monthly, 1, None),
-            "yearly" | "annually" | "ежегодно" => (Yearly, 1, None),
-            "every" | "each" | "каждый" | "каждую" | "каждое" | "каждые" => {
+            "daily" | "everyday" | "ежедневно" | "щодня" | "täglich" | "taeglich" | "quotidien" | "quotidiennement"
+            | "diariamente" | "dagelijks" => (Daily, 1, None),
+            "weekdays" | "workdays" | "werktags" | "doordeweeks" => (Weekdays, 1, None),
+            "weekly" | "еженедельно" | "щотижня" | "wöchentlich" | "woechentlich" | "hebdomadaire" | "semanal"
+            | "semanalmente" | "wekelijks" => (Weekly, 1, None),
+            "biweekly" | "fortnightly" | "zweiwöchentlich" | "tweewekelijks" => (Biweekly, 1, None),
+            "monthly" | "ежемесячно" | "щомісяця" | "monatlich" | "mensuel" | "mensuelle" | "mensuellement" | "mensual"
+            | "mensualmente" | "maandelijks" => (Monthly, 1, None),
+            "yearly" | "annually" | "ежегодно" | "щороку" | "jährlich" | "jaehrlich" | "annuel" | "annuelle"
+            | "annuellement" | "anual" | "anualmente" | "jaarlijks" => (Yearly, 1, None),
+            "every" | "each" | "каждый" | "каждую" | "каждое" | "каждые" | "кожен" | "кожний" | "кожного" | "кожну"
+            | "кожної" | "кожне" | "кожні" | "jeden" | "jede" | "jedes" | "jedem" | "chaque" | "cada" | "elke" | "elk"
+            | "iedere" | "ieder" => {
                 let (r, l, wd) = every_tail(b?, c)?;
                 (r, l + 1, wd)
             }
+            // tous les jours / toutes les semaines / tous les lundis / toutes les deux semaines
+            "tous" | "toutes" if b == Some("les") => match (c?, d) {
+                ("jours", _) => (Daily, 3, None),
+                ("semaines", _) => (Weekly, 3, None),
+                ("mois", _) => (Monthly, 3, None),
+                ("ans" | "années", _) => (Yearly, 3, None),
+                (x, Some("semaines")) if two(Some(x)) => (Biweekly, 4, None),
+                (x, _) => (Weekly, 3, Some(weekday_after_les(x)?)),
+            },
+            // todos los días / todas las semanas / todos los lunes
+            "todos" | "todas" if matches!(b, Some("los" | "las")) => match c? {
+                "días" | "dias" => (Daily, 3, None),
+                "semanas" => (Weekly, 3, None),
+                "meses" => (Monthly, 3, None),
+                "años" => (Yearly, 3, None),
+                x => (Weekly, 3, Some(weekday_after_les(x)?)),
+            },
+            // los lunes / les lundis
+            "los" | "les" => (Weekly, 2, Some(weekday_after_les(b?)?)),
+            "en" if b == Some("semaine") => (Weekdays, 2, None),
+            "entre" if b == Some("semana") => (Weekdays, 2, None),
+            "alle" if two(b) && c == Some("wochen") => (Biweekly, 3, None),
+            "om" if b == Some("de") && two(c) && d == Some("weken") => (Biweekly, 4, None),
             "по" => match (b?, c) {
-                ("будням", _) => (Weekdays, 2, None),
-                ("рабочим", Some("дням")) => (Weekdays, 3, None),
+                ("будням" | "буднях", _) => (Weekdays, 2, None),
+                ("рабочим", Some("дням")) | ("робочих", Some("днях")) => (Weekdays, 3, None),
                 (x, _) => (Weekly, 2, Some(weekday_plural(x)?)),
             },
-            "раз" if b == Some("в") => match (c?, d) {
+            "раз" if matches!(b, Some("в" | "на")) => match (c?, d) {
                 ("день" | "сутки", _) => (Daily, 3, None),
-                ("неделю", _) => (Weekly, 3, None),
-                ("месяц", _) => (Monthly, 3, None),
-                ("год", _) => (Yearly, 3, None),
-                ("две" | "2", Some("недели")) => (Biweekly, 4, None),
+                ("неделю" | "тиждень", _) => (Weekly, 3, None),
+                ("месяц" | "місяць", _) => (Monthly, 3, None),
+                ("год" | "рік", _) => (Yearly, 3, None),
+                ("две" | "2" | "два", Some("недели" | "тижні")) => (Biweekly, 4, None),
                 _ => return None,
             },
-            x => (Weekly, 1, Some(weekday_plural(x)?)),
+            x => match uk_every_weekday(x) {
+                Some(wd) => (Weekly, 1, Some(wd)),
+                None => (Weekly, 1, Some(weekday_plural(x)?)),
+            },
         };
         self.repeat = rep;
         if let Some(wd) = wd {
@@ -808,19 +1362,23 @@ impl<'t> P<'t> {
         Some(len)
     }
 
-    /// "mon-fri", "monday to friday", "пн–пт", "с понедельника по пятницу".
+    /// "mon-fri", "monday to friday", "пн–пт", "с понедельника по пятницу",
+    /// "von Montag bis Freitag", "du lundi au vendredi", "de lunes a viernes".
     fn mon_to_fri(&self, i: usize, a: &str) -> Option<usize> {
         if weekday_of(a)? != Weekday::Mon {
             return None;
         }
         let sep = self.dash(i + 1)
-            || matches!(self.w(i + 1), Some("to" | "through" | "thru" | "till" | "until" | "по" | "до"));
+            || matches!(
+                self.w(i + 1),
+                Some("to" | "through" | "thru" | "till" | "until" | "по" | "до" | "bis" | "au" | "à" | "a" | "tot" | "hasta")
+            );
         (sep && weekday_of(self.w(i + 2)?)? == Weekday::Fri).then_some(3)
     }
 
     fn m_relative(&mut self, i: usize) -> Option<usize> {
         let a = self.w(i)?;
-        if a == "in" || a == "через" {
+        if matches!(a, "in" | "через" | "dans" | "en" | "over" | "dentro") {
             return self.m_in(i);
         }
         if self.date.is_some() {
@@ -829,33 +1387,32 @@ impl<'t> P<'t> {
         let b = self.w(i + 1);
         let c = self.w(i + 2);
         let t = self.today;
-        let (date, len, pod) = match a {
-            "today" | "сегодня" => (Some(t), 1, None),
-            "tonight" => (Some(t), 1, Some(Pod::Tonight)),
-            "tomorrow" | "tmr" | "tmrw" | "tomorow" | "tommorow" | "завтра" => (add_days(t, 1), 1, None),
-            "yesterday" | "вчера" => (add_days(t, -1), 1, None),
-            "послезавтра" => (add_days(t, 2), 1, None),
-            "позавчера" => (add_days(t, -2), 1, None),
-            "day" if b == Some("after") && c == Some("tomorrow") => (add_days(t, 2), 3, None),
-            "next" => match b? {
-                "week" => match self.week_weekday(i + 2, &["on"]) {
-                    Some((wd, l)) => (weekday_next_week(t, wd), 2 + l, None),
-                    None => (next_monday(t), 2, None),
+        let (date, len, pod) = if let Some((n, pod)) = nl_day_pod(a) {
+            (add_days(t, n), 1, Some(pod))
+        } else if a == "tonight" {
+            (Some(t), 1, Some(Pod::Tonight))
+        } else if a == "day" && b == Some("after") && c == Some("tomorrow") {
+            (add_days(t, 2), 3, None)
+        } else if a == "pasado" && matches!(b, Some("mañana" | "manana")) {
+            (add_days(t, 2), 2, None)
+        } else if a == "après" && self.dash(i + 1) && c == Some("demain") {
+            (add_days(t, 2), 3, None)
+        } else if a == "avant" && self.dash(i + 1) && c == Some("hier") {
+            (add_days(t, -2), 3, None)
+        } else if let Some(n) = rel_day(a).filter(|_| self.rel_ok(i, a)) {
+            (add_days(t, n), 1, None)
+        } else if let Some((u, l)) = self.next_unit(i) {
+            match u {
+                Unit::Week => match self.week_weekday(i + l, WEEK_WD_PREPS) {
+                    Some((wd, l2)) => (weekday_next_week(t, wd), l + l2, None),
+                    None => (next_monday(t), l, None),
                 },
-                "month" => (first_next_month(t), 2, None),
-                "year" => (NaiveDate::from_ymd_opt(t.year() + 1, 1, 1), 2, None),
-                _ => return None,
-            },
-            "следующей" if b == Some("неделе") => match self.week_weekday(i + 2, &["в", "во"]) {
-                Some((wd, l)) => (weekday_next_week(t, wd), 2 + l, None),
-                None => (next_monday(t), 2, None),
-            },
-            "следующем" => match b? {
-                "месяце" => (first_next_month(t), 2, None),
-                "году" => (NaiveDate::from_ymd_opt(t.year() + 1, 1, 1), 2, None),
-                _ => return None,
-            },
-            _ => return None,
+                Unit::Month => (first_next_month(t), l, None),
+                Unit::Year => (NaiveDate::from_ymd_opt(t.year() + 1, 1, 1), l, None),
+                Unit::Day => return None,
+            }
+        } else {
+            return None;
         };
         self.date = Some(date?);
         if pod.is_some() && self.pod.is_none() {
@@ -866,6 +1423,64 @@ impl<'t> P<'t> {
         Some(len)
     }
 
+    /// German "morgen" and Spanish "mañana" also mean "morning": not after an
+    /// article ("am Morgen", "la mañana") or another day word ("heute Morgen").
+    fn rel_ok(&self, i: usize, a: &str) -> bool {
+        let prev = if i > 0 { Some(self.toks[i - 1].low.as_str()) } else { None };
+        match a {
+            "morgen" => !matches!(
+                prev,
+                Some("am" | "jeden" | "guten" | "heute" | "gestern" | "den" | "der" | "diesen" | "jedem" | "vom" | "einen")
+            ),
+            "mañana" | "manana" => {
+                !matches!(prev, Some("la" | "por" | "esta" | "cada" | "de" | "toda" | "en" | "las" | "una"))
+            }
+            _ => true,
+        }
+    }
+
+    /// "next week" style phrases at `j`: "next week", "на следующей неделе"
+    /// (from "следующей"), "nächste Woche", "la semaine prochaine" (from
+    /// "semaine"), "la semana que viene", "volgende maand", "наступного року".
+    fn next_unit(&self, j: usize) -> Option<(Unit, usize)> {
+        let a = self.w(j)?;
+        let b = self.w(j + 1);
+        let pre = matches!(
+            a,
+            "next"
+                | "следующей"
+                | "следующем"
+                | "следующий"
+                | "наступного"
+                | "наступний"
+                | "наступному"
+                | "наступної"
+                | "nächste"
+                | "nächster"
+                | "nächsten"
+                | "nächstes"
+                | "kommende"
+                | "kommenden"
+                | "prochaine"
+                | "prochain"
+                | "próxima"
+                | "próximo"
+                | "proxima"
+                | "proximo"
+                | "volgende"
+                | "volgend"
+                | "komende"
+        );
+        if pre {
+            return Some((next_unit_word(b?)?, 2));
+        }
+        let u = next_unit_word(a)?;
+        if post_next(b?) {
+            return Some((u, 2));
+        }
+        (b == Some("que") && self.w(j + 2) == Some("viene")).then_some((u, 3))
+    }
+
     /// An optional preposition plus a plain weekday at `j` ("on tuesday", "в пятницу").
     fn week_weekday(&self, j: usize, preps: &[&str]) -> Option<(Weekday, usize)> {
         let skip = usize::from(self.w(j).is_some_and(|x| preps.contains(&x)));
@@ -873,30 +1488,42 @@ impl<'t> P<'t> {
         Some((wd, skip + 1))
     }
 
-    /// "next week" / "на следующей неделе" right at `j`: its token count.
+    /// "next week" / "на следующей неделе" / "nächste Woche" right at `j`: its token count.
     fn next_week_at(&self, j: usize) -> Option<usize> {
-        match (self.w(j)?, self.w(j + 1), self.w(j + 2)) {
-            ("next", Some("week"), _) => Some(2),
-            ("на", Some("следующей"), Some("неделе")) => Some(3),
-            ("следующей", Some("неделе"), _) => Some(2),
+        // "на следующей неделе", "de la semaine prochaine", "in der nächsten Woche"
+        let mut skip = usize::from(matches!(self.w(j), Some("на" | "in" | "у" | "в" | "de" | "op")));
+        if matches!(self.w(j + skip), Some("la" | "el" | "der" | "the")) {
+            skip += 1;
+        }
+        match self.next_unit(j + skip) {
+            Some((Unit::Week, l)) => Some(skip + l),
             _ => None,
         }
     }
 
-    /// "in 3 days", "in a week", "через 2 недели", "через неделю".
+    /// "in 3 days", "in a week", "через 2 недели", "через неделю", "in 3 Tagen",
+    /// "dans 3 jours", "en 3 días", "dentro de 3 días", "over 3 dagen", "через 3 дні".
     /// Relative *times* ("in 2 hours", "через час") are left in the title untouched.
     fn m_in(&mut self, i: usize) -> Option<usize> {
-        let ru = self.w(i)? == "через";
+        let p = self.w(i)?;
+        let ru = p == "через";
+        let over = p == "over";
         let mut j = i + 1;
+        if p == "dentro" {
+            if self.w(j) != Some("de") {
+                return None;
+            }
+            j += 1;
+        }
         let next = self.w(j)?;
-        if parse_dur_word(next).is_some() {
-            self.mark(i, 2, Mk::Keep);
-            return Some(2);
+        if !over && parse_dur_word(next).is_some() {
+            self.mark(i, j + 1 - i, Mk::Keep);
+            return Some(j + 1 - i);
         }
         let n = if let Some(n) = count_word(next) {
             j += 1;
             n
-        } else if !ru && (next == "a" || next == "an") {
+        } else if p == "in" && (next == "a" || next == "an") {
             j += 1;
             1
         } else if ru {
@@ -907,16 +1534,29 @@ impl<'t> P<'t> {
         let unit = self.w(j)?;
         let len = j + 1 - i;
         let t = self.today;
-        let date = match unit {
-            "day" | "days" | "день" | "дня" | "дней" | "сутки" => add_days(t, n as i64),
-            "week" | "weeks" | "неделю" | "недели" | "недель" | "неделя" => add_days(t, 7 * n as i64),
-            "month" | "months" | "месяц" | "месяца" | "месяцев" => t.checked_add_months(Months::new(n)),
-            "year" | "years" | "год" | "года" | "лет" => t.checked_add_months(Months::new(n.saturating_mul(12))),
-            u if dur_unit(u).is_some() => {
-                self.mark(i, len, Mk::Keep);
-                return Some(len);
+        let u = match in_unit(unit) {
+            // English "over 3 days" is a span, not a date: only Dutch units count.
+            Some(_)
+                if over
+                    && !(matches!(unit, "dag" | "dagen" | "weken" | "maand" | "maanden" | "jaar" | "jaren")
+                        || (unit == "week" && matches!(next, "een" | "één" | "1"))) =>
+            {
+                return None
             }
-            _ => return None,
+            Some(u) => u,
+            None => {
+                if dur_unit(unit).is_some() && (!over || matches!(unit, "uur" | "minuten" | "minuut")) {
+                    self.mark(i, len, Mk::Keep);
+                    return Some(len);
+                }
+                return None;
+            }
+        };
+        let date = match u {
+            Unit::Day => add_days(t, n as i64),
+            Unit::Week => add_days(t, 7 * n as i64),
+            Unit::Month => t.checked_add_months(Months::new(n)),
+            Unit::Year => t.checked_add_months(Months::new(n.saturating_mul(12))),
         };
         if self.date.is_some() {
             return None;
@@ -931,30 +1571,51 @@ impl<'t> P<'t> {
             return None;
         }
         let a = self.w(i)?;
-        let (next, len, wd) = match weekday_modifier(a) {
+        if a == "mardi" && self.w(i + 1) == Some("gras") {
+            return None;
+        }
+        let (mut next, mut len, wd) = match weekday_modifier(a) {
             Some(nx) => (nx, 2, weekday_of(self.w(i + 1)?)?),
             None => (false, 1, weekday_of(a)?),
         };
+        // "lundi prochain", "lunes próximo", "el lunes que viene"
+        if !next {
+            if self.w(i + len).is_some_and(post_next) {
+                next = true;
+                len += 1;
+            } else if self.w(i + len) == Some("que") && self.w(i + len + 1) == Some("viene") {
+                next = true;
+                len += 2;
+            }
+        }
         let mut d = self.coming(wd);
-        let mut len = len;
         if next {
             d = add_days(d, 7)?;
         } else if let Some(l) = self.next_week_at(i + len) {
-            // "tuesday next week", "в пятницу на следующей неделе"
+            // "tuesday next week", "в пятницу на следующей неделе", "Montag nächste Woche"
             d = weekday_next_week(self.today, wd)?;
             len += l;
         }
         self.date = Some(d);
+        self.wd_date = !next && len == 1;
         self.mark(i, len, Mk::Date);
         self.absorb(i, DATE_PREPS);
         Some(len)
     }
 
     fn m_date(&mut self, i: usize) -> Option<usize> {
-        if self.date.is_some() {
-            return None;
-        }
         let a = self.w(i)?;
+        if self.date.is_some() {
+            if !self.wd_date {
+                return None;
+            }
+            let (date, len) = self.date_at(i, a)?;
+            self.date = Some(date);
+            self.wd_date = false;
+            self.mark(i, len, Mk::Date);
+            self.absorb_date_preps(i);
+            return Some(len);
+        }
         if let Some(date) = self.day_of_month_at(i, a) {
             // "on the 15th", "monthly on the 1st", "every month 15th"
             self.date = Some(date);
@@ -969,9 +1630,10 @@ impl<'t> P<'t> {
         Some(len)
     }
 
-    /// "on", "by" etc. before a date, also across an article: "on the 12th of november".
+    /// "on", "by" etc. before a date, also across an article: "on the 12th of november",
+    /// "am 16. November", "le 16 novembre", "el 16 de noviembre".
     fn absorb_date_preps(&mut self, i: usize) {
-        if self.prev(i) == Some("the") {
+        if self.prev(i).is_some_and(|p| ARTICLES.contains(&p)) {
             self.used[i - 1] = Some(Mk::Prep);
             self.absorb(i - 1, DATE_PREPS);
         } else {
@@ -1015,7 +1677,8 @@ impl<'t> P<'t> {
         if let Some(y) = year(self.w(j)) {
             return (Some(y), j + 1);
         }
-        if self.tok(j) == Some(",") {
+        // "Dec 3, 2027", "16 de noviembre de 2027"
+        if self.tok(j) == Some(",") || self.w(j) == Some("de") {
             if let Some(y) = year(self.w(j + 1)) {
                 return (Some(y), j + 2);
             }
@@ -1047,10 +1710,11 @@ impl<'t> P<'t> {
             return match parts.as_slice() {
                 [d, m] if d.len() <= 2 && m.len() <= 2 => {
                     let (d, m) = (int(d)?, int(m)?);
-                    let after_time_prep = self.prev(i).is_some_and(|p| TIME_PREPS.contains(&p));
+                    let after_time_prep = self.time_prep(i, TIME_PREPS).is_some();
                     let next_blocks = self
                         .w(i + 1)
-                        .is_some_and(|x| ampm(x).is_some() || ru_mer(x).is_some() || dur_unit(x).is_some())
+                        .is_some_and(|x| ampm(x).is_some() || dur_unit(x).is_some() || hour_word(x).is_some())
+                        || self.mer_phrase(i + 1).is_some()
                         || self.dotted_mer(i + 1).is_some();
                     if (after_time_prep && d <= 23 && m <= 59) || next_blocks || !valid_dm(d, m) {
                         return None;
@@ -1068,10 +1732,13 @@ impl<'t> P<'t> {
                 _ => None,
             };
         }
-        // 12 nov / 12th of november / 1 января [2027]
+        // 12 nov / 12th of november / 1 января [2027] / 16. November / 16 de noviembre de 2027
         if let Some(d) = day_num(a) {
             let mut j = i + 1;
-            if self.w(j) == Some("of") {
+            if self.tok(j) == Some(".") && self.adj(i, j) {
+                j += 1;
+            }
+            if matches!(self.w(j), Some("of" | "de")) {
                 j += 1;
             }
             let m = self.w(j).and_then(month_of)?;
@@ -1079,8 +1746,9 @@ impl<'t> P<'t> {
             let (y, j) = self.year_at(j);
             return Some((self.ymd(y, m, d)?, j - i));
         }
-        // nov 12 / November 12th / Dec 3, 2027
-        if let Some(m) = month_of(a) {
+        // nov 12 / November 12th / Dec 3, 2027. Month-first is an English (and
+        // Russian) habit; "Bruno Mars 2 tickets" must not become March 2.
+        if let Some(m) = month_of(a).filter(|_| month_first_ok(a)) {
             let j = self.skip_abbr_dot(i + 1);
             let d = day_num(self.w(j)?)?;
             let (y, j) = self.year_at(j + 1);
@@ -1089,11 +1757,28 @@ impl<'t> P<'t> {
         None
     }
 
+    /// A part-of-day noun at `j` (also French "après-midi", written as three tokens).
+    fn pod_noun_at(&self, j: usize) -> Option<(Pod, usize)> {
+        let a = self.w(j)?;
+        if matches!(a, "après" | "apres" | "l'après" | "l'apres") && self.dash(j + 1) && self.w(j + 2) == Some("midi") {
+            return Some((Pod::Afternoon, 3));
+        }
+        Some((pod_noun(a.strip_prefix("l'").unwrap_or(a))?, 1))
+    }
+
     fn m_pod(&mut self, i: usize) -> Option<usize> {
         if self.pod.is_some() {
             return None;
         }
+        // Dutch "'s ochtends", "'s avonds"
+        if self.tok(i) == Some("'") && self.w(i + 1) == Some("s") {
+            let pod = nl_s_pod(self.w(i + 2)?)?;
+            self.pod = Some(pod);
+            self.mark(i, 3, Mk::Pod);
+            return Some(3);
+        }
         let a = self.w(i)?;
+        let b = self.w(i + 1);
         let en = |s: &str| match s {
             "morning" => Some(Pod::Morning),
             "afternoon" => Some(Pod::Afternoon),
@@ -1101,15 +1786,36 @@ impl<'t> P<'t> {
             "night" | "tonight" => Some(Pod::Tonight),
             _ => None,
         };
-        let (pod, len) = match a {
-            "утром" => (Pod::Morning, 1),
-            "днем" => (Pod::Day, 1),
-            "вечером" => (Pod::Evening, 1),
-            "ночью" => (Pod::Night, 1),
-            "this" => (en(self.w(i + 1)?)?, 2),
-            "in" if self.w(i + 1) == Some("the") => (en(self.w(i + 2)?)?, 3),
-            x if self.ctx(i) => (en(x)?, 1),
-            _ => return None,
+        let (pod, len) = if let Some(p) = pod_adverb(a) {
+            (p, 1)
+        } else {
+            match a {
+                "this" => (en(b?)?, 2),
+                "in" if b == Some("the") => (en(self.w(i + 2)?)?, 3),
+                // in der Nacht, in de avond
+                "in" if matches!(b, Some("der" | "de")) => {
+                    let (p, l) = self.pod_noun_at(i + 2)?;
+                    (p, 2 + l)
+                }
+                // am Morgen, am Abend
+                "am" if matches!(b, Some("morgen" | "vormittag" | "mittag" | "nachmittag" | "abend")) => {
+                    (pod_noun(b?)?, 2)
+                }
+                // ce soir, cet après-midi, esta tarde, le matin, la noche
+                "ce" | "cet" | "esta" | "este" | "le" | "la" => {
+                    let (p, l) = self.pod_noun_at(i + 1)?;
+                    (p, 1 + l)
+                }
+                // dans la soirée, por la mañana, en la tarde
+                "dans" | "por" | "en" => {
+                    let k = i + 1 + usize::from(matches!(b, Some("la" | "le")));
+                    let (p, l) = self.pod_noun_at(k)?;
+                    (p, k - i + l)
+                }
+                x if x.starts_with("l'") => self.pod_noun_at(i)?,
+                _ if self.ctx(i) => self.pod_noun_at(i)?,
+                _ => return None,
+            }
         };
         self.pod = Some(pod);
         self.mark(i, len, Mk::Pod);
@@ -1123,17 +1829,74 @@ impl<'t> P<'t> {
         let a = self.w(i)?;
         let fixed = |raw, mer| Some(Tl { raw, m: 0, minutes: false, mer: Some(mer), strong: true, len: 1 });
         match a {
-            "noon" | "midday" | "полдень" => return fixed(12, Mer::Pm),
-            "midnight" | "полночь" => return fixed(12, Mer::Am),
+            "noon" | "midday" | "полдень" | "mediodía" | "mediodia" | "опівдні" => return fixed(12, Mer::Pm),
+            // "MIDI keyboard" is not lunch time: only "à midi", "demain midi".
+            "midi" if allow_weak => return fixed(12, Mer::Pm),
+            "midnight" | "полночь" | "minuit" | "medianoche" | "mitternacht" | "middernacht" | "опівночі" => {
+                return fixed(12, Mer::Am)
+            }
             _ => {}
         }
-        let (raw, m, sep, suffix) = if a == "час" && prep {
+        // "half past 5", "quarter to 9", "um halb 5"
+        if let Some((raw, m, l)) = self.fraction_clock(i, a, prep || allow_weak) {
+            let mut j = i + l;
+            if self.w(j) == Some("uhr") {
+                j += 1;
+            }
+            let mut mer = None;
+            if let Some(mm) = self.w(j).and_then(ampm) {
+                mer = Some(mm);
+                j += 1;
+            } else if let Some((mm, l2)) = self.dotted_mer(j).or_else(|| self.mer_phrase(j)) {
+                mer = Some(mm);
+                j += l2;
+            }
+            if let Some(mm) = mer {
+                apply_mer(raw, mm)?;
+            }
+            // `minutes: false`, so a bare "halb 5" gets the usual afternoon guess (16:30).
+            return Some(Tl { raw, m, minutes: false, mer, strong: true, len: j - i });
+        }
+        // "15h", "15h30", "9u30", "15uhr". Without a preposition or a date in front,
+        // a small "2h" stays a duration.
+        if let Some((h, mut m, mut has_m, glued)) = hclock(a) {
+            let mut j = i + 1;
+            // "à 8h et demie", "8h et quart"
+            if !has_m && (prep || allow_weak) && self.w(j) == Some("et") {
+                if let Some(add) = match self.w(j + 1) {
+                    Some("demie") => Some(30),
+                    Some("quart") => Some(15),
+                    _ => None,
+                } {
+                    m = add;
+                    has_m = true;
+                    j += 2;
+                }
+            }
+            let mut mer = None;
+            if let Some((mm, l)) = self.mer_phrase(j) {
+                mer = Some(mm);
+                j += l;
+            }
+            let ok = prep || glued || mer.is_some() || h >= 13 || (has_m && h >= 6) || (allow_weak && h >= 6);
+            if !ok || h > 24 || m > 59 {
+                return None;
+            }
+            if let Some(mm) = mer {
+                apply_mer(h, mm)?;
+            }
+            return Some(Tl { raw: h, m, minutes: has_m, mer, strong: true, len: j - i });
+        }
+        // Spanish "a la una" (one o'clock).
+        let una = a == "una" && self.prev(i) == Some("la");
+        let (raw, m0, sep, suffix) = if (a == "час" && prep) || una {
             (1, 0, None, "")
         } else if let Some(n) = self.word_hour(i, a) {
             (n, 0, None, "")
         } else {
             split_clock(a)?
         };
+        let mut m = m0;
         let mut j = i + 1;
         let mut mer = match suffix {
             "" => None,
@@ -1148,7 +1911,8 @@ impl<'t> P<'t> {
             }
             s => Some(ampm(s)?),
         };
-        let mer_next = self.w(j).is_some_and(|x| ampm(x).is_some()) || self.dotted_mer(j).is_some();
+        let mer_next = self.w(j).is_some_and(|x| ampm(x).is_some() || hour_word(x) == Some(Hw::Strong))
+            || self.dotted_mer(j).is_some();
         if sep == Some('.') && mer.is_none() && !prep && !mer_next && valid_dm(raw, m) {
             return None; // dd.mm date, not a time
         }
@@ -1162,8 +1926,8 @@ impl<'t> P<'t> {
             } else if raw == 12 && sep.is_none() {
                 // "12 noon", "12 midnight"
                 let word = match self.w(j) {
-                    Some("noon" | "midday" | "полдень") => Some(Mer::Pm),
-                    Some("midnight" | "полночь") => Some(Mer::Am),
+                    Some("noon" | "midday" | "полдень" | "midi") => Some(Mer::Pm),
+                    Some("midnight" | "полночь" | "minuit") => Some(Mer::Am),
                     _ => None,
                 };
                 if word.is_some() {
@@ -1173,12 +1937,29 @@ impl<'t> P<'t> {
             }
         }
         let mut ru_hour = false;
-        let mut oclock = false;
+        let mut oclock = una;
+        let mut extra_minutes = false;
         if mer.is_none() {
             match self.w(j) {
-                Some("час" | "часа" | "часов") if a != "час" => {
-                    ru_hour = true;
+                Some(x) if a != "час" && hour_word(x).is_some() => {
+                    // "15 Uhr", "о 15 годині" always; "в 3 часа", "à 3 heures" after a
+                    // preposition; "15 heures" (13+) is never a duration.
+                    if hour_word(x) == Some(Hw::Strong) || (13..=24).contains(&raw) {
+                        oclock = true;
+                    } else {
+                        ru_hour = true;
+                    }
                     j += 1;
+                    // "15 Uhr 30", "15 h 30"
+                    if sep.is_none() && matches!(x, "uhr" | "h" | "heure" | "heures" | "uur") {
+                        if let Some(mm) = self.w(j).filter(|s| s.len() == 2).and_then(int).filter(|n| *n < 60) {
+                            if !self.w(j + 1).is_some_and(|y| dur_unit(y).is_some()) {
+                                m = mm;
+                                extra_minutes = true;
+                                j += 1;
+                            }
+                        }
+                    }
                 }
                 Some("o'clock" | "oclock") => {
                     oclock = true;
@@ -1187,23 +1968,45 @@ impl<'t> P<'t> {
                 _ => {}
             }
         }
-        if mer.is_none() {
-            if let Some(mm) = self.w(j).and_then(ru_mer) {
-                mer = Some(mm);
-                j += 1;
+        // "a las 8 y media", "à 8 heures et demie", "a las 5 y cuarto". The hour
+        // keeps the usual afternoon guess ("a las 5 y media" = 17:30).
+        let mut frac = false;
+        if sep.is_none() && !extra_minutes && (prep || oclock) && matches!(self.w(j), Some("y" | "et")) {
+            let add = match self.w(j + 1) {
+                Some("media" | "demie") => Some(30),
+                Some("cuarto" | "quart") => Some(15),
+                _ => None,
+            };
+            if let Some(add) = add {
+                m = add;
+                frac = true;
+                j += 2;
             }
         }
-        let minutes = sep.is_some();
-        let strong = minutes || mer.is_some() || oclock;
+        if mer.is_none() {
+            if let Some((mm, l)) = self.mer_phrase(j) {
+                mer = Some(mm);
+                j += l;
+            }
+        }
+        let minutes = sep.is_some() || extra_minutes;
+        let strong = minutes || mer.is_some() || oclock || (frac && !ru_hour);
         if !strong {
             if !allow_weak || (ru_hour && !prep) {
                 return None;
             }
-            if !ru_hour && self.w(j).is_some_and(|x| dur_unit(x).is_some() || month_of(x).is_some()) {
+            // "в 5 км", "at 5 km pace", "в 10 %", "в 2 раза": a quantity, not an hour.
+            let unit_next = self.w(j).is_some_and(|x| dur_unit(x).is_some() || month_of(x).is_some() || measure_word(x));
+            if !ru_hour && (unit_next || self.tok(j) == Some("%")) {
                 return None;
             }
         }
         if m > 59 || raw > 24 {
+            return None;
+        }
+        // "дня" is both "p.m." and "days": "в 3 дня" is 15:00, but "Поездка на
+        // 3 дня" and "Командировка 3 дня" are three days.
+        if mer == Some(Mer::Day) && !minutes && (!(prep || allow_weak) || self.prev(i).is_some_and(days_prep)) {
             return None;
         }
         if let Some(mm) = mer {
@@ -1212,17 +2015,72 @@ impl<'t> P<'t> {
         Some(Tl { raw, m, minutes, mer, strong, len: j - i })
     }
 
-    /// A spelled-out hour ("два", "five") followed by a word that makes it a time:
-    /// "в два часа дня", "в пять вечера", "five pm", "three o'clock".
+    /// Clock times spelled with fractions: English "half past 5" (5:30),
+    /// "quarter past 5" (5:15), "quarter to 5" (4:45) and German "halb 5"
+    /// (4:30, only after a preposition or a date). Returns (hour, minute, tokens).
+    ///
+    /// Dutch "om half 3" (2:30) is left alone on purpose: English speakers read
+    /// "half 3" as 3:30, and a wrong hour is worse than none.
+    fn fraction_clock(&self, i: usize, a: &str, prep: bool) -> Option<(u32, u32, usize)> {
+        let hour = |j: usize| -> Option<u32> {
+            let w = self.w(j)?;
+            int(w).or_else(|| count_word(w)).filter(|n| (1..=12).contains(n))
+        };
+        let before = |h: u32| if h == 1 { 12 } else { h - 1 };
+        match (a, self.w(i + 1)) {
+            ("half", Some("past")) => Some((hour(i + 2)?, 30, 3)),
+            ("quarter", Some("past" | "after")) => Some((hour(i + 2)?, 15, 3)),
+            ("quarter", Some("to" | "till")) => Some((before(hour(i + 2)?), 45, 3)),
+            ("halb", _) if prep => Some((before(hour(i + 1)?), 30, 2)),
+            _ => None,
+        }
+    }
+
+    /// Meridiem phrases after an hour: "утра", "вечора", "abends", "de la tarde",
+    /// "du soir", "de l'après-midi", "'s avonds".
+    fn mer_phrase(&self, j: usize) -> Option<(Mer, usize)> {
+        if self.tok(j) == Some("'") && self.w(j + 1) == Some("s") {
+            let m = match self.w(j + 2)? {
+                "ochtends" | "morgens" => Mer::Am,
+                "middags" => Mer::Pm,
+                "avonds" => Mer::Evening,
+                "nachts" => Mer::Night,
+                _ => return None,
+            };
+            return Some((m, 3));
+        }
+        let a = self.w(j)?;
+        if let Some(m) = ru_mer(a) {
+            return Some((m, 1));
+        }
+        match (a, self.w(j + 1)) {
+            ("de", Some("la")) => {
+                let m = match self.w(j + 2)? {
+                    "mañana" | "manana" | "madrugada" => Mer::Am,
+                    "tarde" => Mer::Pm,
+                    "noche" => Mer::Night,
+                    _ => return None,
+                };
+                Some((m, 3))
+            }
+            ("du", Some("matin")) => Some((Mer::Am, 2)),
+            ("du", Some("soir")) => Some((Mer::Evening, 2)),
+            ("de", Some("l'après" | "l'apres")) if self.dash(j + 2) && self.w(j + 3) == Some("midi") => Some((Mer::Pm, 4)),
+            _ => None,
+        }
+    }
+
+    /// A spelled-out hour ("два", "five", "drei") followed by a word that makes it a time:
+    /// "в два часа дня", "в пять вечера", "five pm", "three o'clock", "um drei Uhr".
     fn word_hour(&self, i: usize, a: &str) -> Option<u32> {
         if a.bytes().any(|b| b.is_ascii_digit()) {
             return None;
         }
         let n = count_word(a).filter(|n| (1..=12).contains(n))?;
-        let next = self.w(i + 1)?;
-        let hint = matches!(next, "час" | "часа" | "часов" | "o'clock" | "oclock")
-            || ampm(next).is_some()
-            || ru_mer(next).is_some()
+        let hint = self
+            .w(i + 1)
+            .is_some_and(|next| matches!(next, "o'clock" | "oclock") || ampm(next).is_some() || hour_word(next).is_some())
+            || self.mer_phrase(i + 1).is_some()
             || self.dotted_mer(i + 1).is_some();
         hint.then_some(n)
     }
@@ -1246,21 +2104,56 @@ impl<'t> P<'t> {
         if self.start.is_some() {
             return None;
         }
-        let prev = self.prev(i);
-        let prep = prev.is_some_and(|p| RANGE_PREPS.contains(&p));
-        let between = matches!(prev, Some("between" | "между"));
-        let t1 = self.time_lit(i, true, true)?;
-        let j = i + t1.len;
-        let sep = self.dash(j)
-            || matches!(self.w(j), Some("to" | "till" | "until" | "til" | "thru" | "through" | "до"))
-            || (between && matches!(self.w(j), Some("and" | "и")));
-        if !sep {
+        if self.after_slash(i) {
             return None;
         }
-        let t2 = self.time_lit(j + 1, true, true)?;
-        let bare_ok =
-            !t1.strong && !t2.strong && (6..=23).contains(&t1.raw) && (1..=24).contains(&t2.raw) && t2.raw != t1.raw;
-        if !(prep || self.ctx(i) || t1.strong || t2.strong || bare_ok) {
+        let (pw, plen) = self.time_prep(i, RANGE_PREPS).unwrap_or(("", 0));
+        let prep = plen > 0;
+        let between = BETWEEN.contains(&pw);
+        let t1 = self.time_lit(i, true, true)?;
+        let j = i + t1.len;
+        let old_sep =
+            self.dash(j) || matches!(self.w(j), Some("to" | "till" | "until" | "til" | "thru" | "through" | "до"));
+        // "von 10 bis 12", "de 10h à 12h", "de 10 a 12", "desde las 10 hasta las 12", "van 10 tot 12"
+        let new_sep = matches!(self.w(j), Some("bis" | "à" | "a" | "hasta" | "tot" | "jusqu'à" | "jusqu'a"));
+        let and_sep = between && self.w(j).is_some_and(|x| AND.contains(&x));
+        if !(old_sep || new_sep || and_sep) {
+            return None;
+        }
+        let mut k = j + 1;
+        if matches!(self.w(k), Some("las" | "la")) {
+            k += 1;
+        }
+        let t2 = self.time_lit(k, true, true)?;
+        // "Поездка на 2-3 дня" is a number of days ("дня" = "p.m." or "days").
+        let day_mer = |t: &Tl| t.mer == Some(Mer::Day) && !t.minutes;
+        if (day_mer(&t1) || day_mer(&t2)) && (!(prep || self.ctx(i)) || self.prev(i).is_some_and(days_prep)) {
+            return None;
+        }
+        let strong = t1.strong || t2.strong;
+        let bare_ok = old_sep
+            && !strong
+            && (6..=23).contains(&t1.raw)
+            && (1..=24).contains(&t2.raw)
+            && t2.raw != t1.raw;
+        if !(prep || self.ctx(i) || strong || bare_ok) {
+            return None;
+        }
+        // "Read pages 10 to 20", "Kapitel 10-12": a span of items, not hours.
+        if !(prep || self.ctx(i) || strong) && self.prev(i).is_some_and(item_noun) {
+            return None;
+        }
+        if new_sep && !(prep || strong) {
+            return None;
+        }
+        // The one-letter "a" / "à" also joins ordinary words ("el 3/12 a las 6:45"):
+        // without an opening "de" / "desde" the start itself must look like a time.
+        if matches!(self.w(j), Some("a" | "à")) && !(prep || self.ctx(i) || t1.strong) {
+            return None;
+        }
+        // "groupe de 3-4 personnes", "grupos de 3 a 4 personas", "Rent van 3-4 days"
+        let doubtful = STRICT_PREPS.contains(&pw) || (t1.raw < 6 && SOFT_RANGE_PREPS.contains(&pw));
+        if !strong && doubtful && !self.strict_ok(i, plen, k + t2.len) {
             return None;
         }
         let (h1, h2) = range_hours(&t1, &t2)?;
@@ -1275,9 +2168,9 @@ impl<'t> P<'t> {
             self.end = Some(e);
             self.dur = Some(diff as u32);
         }
-        let len = t1.len + 1 + t2.len;
+        let len = k + t2.len - i;
         self.mark(i, len, Mk::Time);
-        self.absorb(i, RANGE_PREPS);
+        self.absorb_n(i, plen);
         Some(len)
     }
 
@@ -1285,10 +2178,16 @@ impl<'t> P<'t> {
         if self.start.is_some() {
             return None;
         }
-        let prev = self.prev(i);
-        let prep = prev.is_some_and(|p| TIME_PREPS.contains(&p));
-        let en_at = prev.is_some_and(|p| EN_AT.contains(&p));
+        if self.after_slash(i) {
+            return None;
+        }
+        let (pw, plen) = self.time_prep(i, TIME_PREPS).unwrap_or(("", 0));
+        let prep = plen > 0;
+        let en_at = EN_AT.contains(&pw);
         let t = self.time_lit(i, prep || self.ctx(i), prep)?;
+        if !t.strong && STRICT_PREPS.contains(&pw) && !self.strict_ok(i, plen, i + t.len) {
+            return None;
+        }
         let (h, soft) = match t.mer {
             Some(mm) => (apply_mer(t.raw, mm)?, false),
             None => {
@@ -1302,7 +2201,7 @@ impl<'t> P<'t> {
         self.start = Some(NaiveTime::from_hms_opt(h, t.m, 0)?);
         self.soft_hour = if soft { Some(t.raw) } else { None };
         self.mark(i, t.len, Mk::Time);
-        self.absorb(i, TIME_PREPS);
+        self.absorb_n(i, plen);
         Some(t.len)
     }
 
@@ -1334,6 +2233,25 @@ impl<'t> P<'t> {
         (self.w(j + 1).and_then(dur_unit) == Some(1)).then_some((n, 2))
     }
 
+    /// Half-hour phrases at `i`: "half an hour", "halbe Stunde", "demi-heure",
+    /// "media hora", "half uur", and the Dutch "kwartier" (15 minutes).
+    fn half_at(&self, i: usize) -> Option<(u32, usize)> {
+        let a = self.w(i)?;
+        let b = self.w(i + 1);
+        match a {
+            "half" => match (b, self.w(i + 2)) {
+                (Some("an" | "a"), Some("hour")) => Some((30, 3)),
+                (Some("hour" | "uur"), _) => Some((30, 2)),
+                _ => None,
+            },
+            "halbe" if b == Some("stunde") => Some((30, 2)),
+            "media" if b == Some("hora") => Some((30, 2)),
+            "demi" if self.dash(i + 1) && self.w(i + 2) == Some("heure") => Some((30, 3)),
+            "kwartier" => Some((15, 1)),
+            _ => None,
+        }
+    }
+
     fn dur_at(&self, i: usize, a: &str) -> Option<(u32, usize)> {
         if let Some(m) = parse_dur_word(a) {
             // "1h 30m": a whole-hours word followed by a minutes part.
@@ -1345,26 +2263,36 @@ impl<'t> P<'t> {
                 if let Some((m2, l)) = self.minutes_tail(i + 1) {
                     return Some((m + m2, 1 + l));
                 }
+                // "2h et demie", "1h y media"
+                if self.w(i + 1).is_some_and(|x| AND.contains(&x))
+                    && matches!(self.w(i + 2), Some("media" | "demie" | "half"))
+                {
+                    return Some((m + 30, 3));
+                }
             }
             return Some((m, 1));
         }
+        if let Some(r) = self.half_at(i) {
+            return Some(r);
+        }
         let b = self.w(i + 1);
         match a {
-            "полчаса" => return Some((30, 1)),
+            "полчаса" | "півгодини" => return Some((30, 1)),
             "час" => return Some((60, 1)),
-            "полтора" if matches!(b, Some("часа" | "час")) => return Some((90, 2)),
-            "half" => {
-                return match (b, self.w(i + 2)) {
-                    (Some("an" | "a"), Some("hour")) => Some((30, 3)),
-                    (Some("hour"), _) => Some((30, 2)),
-                    _ => None,
+            "полтора" | "півтори" if matches!(b, Some("часа" | "час" | "години" | "год")) => return Some((90, 2)),
+            "anderthalb" if matches!(b, Some("stunden" | "stunde" | "std")) => return Some((90, 2)),
+            "anderhalf" if b == Some("uur") => return Some((90, 2)),
+            "a" | "an" | "ein" | "eine" | "un" | "une" | "una" | "een" | "één" => {
+                // "eine halbe Stunde", "une demi-heure", "een half uur", "a half hour"
+                if let Some((m, l)) = self.half_at(i + 1) {
+                    return Some((m, l + 1));
                 }
-            }
-            "a" | "an" => {
-                return match b {
-                    Some("hour") => Some((60, 2)),
-                    Some("minute") => Some((1, 2)),
-                    _ => None,
+                if matches!(a, "a" | "an") {
+                    return match b {
+                        Some("hour") => Some((60, 2)),
+                        Some("minute") => Some((1, 2)),
+                        _ => None,
+                    };
                 }
             }
             _ => {}
@@ -1377,12 +2305,114 @@ impl<'t> P<'t> {
             if let Some((m2, l)) = self.minutes_tail(i + 2) {
                 total += m2 as f64;
                 len = 2 + l;
+            } else if self.w(i + 2).is_some_and(|x| AND.contains(&x))
+                && matches!(self.w(i + 3), Some("media" | "demie" | "half"))
+            {
+                // "una hora y media", "une heure et demie"
+                total += 30.0;
+                len = 4;
             }
         }
         if !total.is_finite() || total < 0.0 {
             return None;
         }
         Some((total.round() as u32, len))
+    }
+
+    /// Priority markers, read after dates and times are known.
+    ///
+    /// * "!!" = medium, "!!!" (or more) = high, as a separate token ("Wow!!" is left alone).
+    /// * "p1" / "p2" / "p3" and priority hashtags anywhere.
+    /// * Adverbs ("срочно", "asap", "dringend") anywhere; adjectives ("urgent",
+    ///   "importante") only at the end of the remaining title or before punctuation.
+    ///   A leading adjective ("Important meeting") sets the priority but stays in the title.
+    /// * A negation in front ("не срочно", "not urgent") means low priority.
+    fn m_priority(&mut self) {
+        let toks: &'t [Tok] = self.toks;
+        let n = toks.len();
+        let mut best = Priority::None;
+        let mut k = 0;
+        while k < n {
+            if !(self.free(k) && toks[k].low == "!") {
+                k += 1;
+                continue;
+            }
+            let st = k;
+            let mut e = k + 1;
+            while e < n && self.free(e) && toks[e].low == "!" && toks[e - 1].e == toks[e].s {
+                e += 1;
+            }
+            // Glued to a word ("Wow!!") or to other sentence punctuation
+            // ("Really?!!", "!!!?") it is emphasis; brackets are fine ("(!!!)").
+            let glued_l = st > 0
+                && toks[st - 1].e == toks[st].s
+                && !matches!(toks[st - 1].low.as_str(), "(" | "[" | "\"" | "«" | "“" | "„");
+            let glued_r = e < n
+                && toks[e - 1].e == toks[e].s
+                && !matches!(toks[e].low.as_str(), ")" | "]" | "\"" | "»" | "”" | "," | ";" | ":" | ".");
+            if e - st >= 2 && !glued_l && !glued_r {
+                best = prio_max(best, if e - st == 2 { Priority::Medium } else { Priority::High });
+                self.mark(st, e - st, Mk::Prio);
+            }
+            k = e;
+        }
+        for (k, tok) in toks.iter().enumerate() {
+            if !self.free(k) {
+                continue;
+            }
+            let p = match tok.kind {
+                Tk::Hash => prio_tag(&tok.low),
+                Tk::Word => match tok.low.as_str() {
+                    "p1" => Some(Priority::High),
+                    "p2" => Some(Priority::Medium),
+                    "p3" => Some(Priority::Low),
+                    _ => None,
+                },
+                Tk::Punct => None,
+            };
+            if let Some(p) = p {
+                best = prio_max(best, p);
+                self.mark(k, 1, Mk::Prio);
+            }
+        }
+        let rem: Vec<usize> = (0..n).filter(|&k| !self.gone(k)).collect();
+        for (pos, &k) in rem.iter().enumerate() {
+            if !self.free(k) || toks[k].kind != Tk::Word {
+                continue;
+            }
+            let Some(class) = prio_word(&toks[k].low) else { continue };
+            let neg = pos > 0 && {
+                let q = rem[pos - 1];
+                self.free(q) && toks[q].kind == Tk::Word && is_negation(&toks[q].low)
+            };
+            let first = if neg { pos - 1 } else { pos };
+            let at_end = rem.get(pos + 1).is_none_or(|&x| {
+                toks[x].kind == Tk::Punct
+                    && !matches!(toks[x].low.as_str(), "(" | "[" | "\"" | "«" | "„" | "“" | "'" | "&" | "+" | "/")
+            });
+            let p = if neg { Priority::Low } else { Priority::High };
+            let remove = match class {
+                Pw::Adverb => true,
+                Pw::Edge => at_end || first == 0,
+                Pw::Adjective => at_end,
+            };
+            if remove {
+                best = prio_max(best, p);
+                for &x in &rem[first..=pos] {
+                    self.used[x] = Some(Mk::Prio);
+                }
+                // "Call mom urgent!", "Отчёт не срочно!": the "!" glued to the word goes with it.
+                let mut x = k + 1;
+                while x < n && self.free(x) && matches!(toks[x].low.as_str(), "!" | "?") && toks[x - 1].e == toks[x].s {
+                    self.used[x] = Some(Mk::Prio);
+                    x += 1;
+                }
+            } else if class == Pw::Adjective && first == 0 && !neg {
+                best = prio_max(best, p);
+                self.used[k] = Some(Mk::Keep);
+            }
+        }
+        self.prio = best;
     }
 
     // --- finishing -----------------------------------------------------------
@@ -1432,6 +2462,14 @@ impl<'t> P<'t> {
                 self.end = Some(s.overflowing_add_signed(Duration::minutes(d as i64)).0);
             }
         }
+        // "All day" said outright: no time, and today unless a day was given.
+        if self.all_day && kind == Kind::Event {
+            self.start = None;
+            self.end = None;
+            if self.date.is_none() {
+                self.date = Some(self.today);
+            }
+        }
         let title = self.title();
         let all_day = kind == Kind::Event && self.start.is_none() && (self.date.is_some() || !self.repeat.is_none());
         Parsed {
@@ -1444,6 +2482,7 @@ impl<'t> P<'t> {
             all_day,
             repeat: self.repeat,
             category: self.cat,
+            priority: self.prio,
         }
     }
 
@@ -1521,15 +2560,22 @@ impl<'t> P<'t> {
 fn every_tail(b: &str, c: Option<&str>) -> Option<(Repeat, usize, Option<Weekday>)> {
     use Repeat::{Biweekly, Daily, Monthly, Weekdays, Weekly, Yearly};
     Some(match (b, c) {
-        ("day" | "день", _) => (Daily, 1, None),
-        ("weekday" | "workday" | "weekdays", _) => (Weekdays, 1, None),
-        ("business" | "working" | "будний" | "рабочий", Some("day" | "день")) => (Weekdays, 2, None),
-        ("week" | "неделю", _) => (Weekly, 1, None),
-        ("month" | "месяц", _) => (Monthly, 1, None),
-        ("year" | "год", _) => (Yearly, 1, None),
+        ("día" | "dia", Some("laborable")) => (Weekdays, 2, None),
+        ("day" | "день" | "дня" | "tag" | "jour" | "día" | "dia" | "dag", _) => (Daily, 1, None),
+        ("weekday" | "workday" | "weekdays" | "werktag" | "werkdag", _) => (Weekdays, 1, None),
+        (
+            "business" | "working" | "будний" | "рабочий" | "робочий" | "робочого" | "буднього",
+            Some("day" | "день" | "дня"),
+        ) => (Weekdays, 2, None),
+        ("week" | "неделю" | "тижня" | "тиждень" | "woche" | "semaine" | "semana", _) => (Weekly, 1, None),
+        ("month" | "месяц" | "місяця" | "місяць" | "monat" | "mois" | "mes" | "maand", _) => (Monthly, 1, None),
+        ("year" | "год" | "року" | "рік" | "jahr" | "an" | "année" | "año" | "jaar", _) => (Yearly, 1, None),
         ("other" | "вторую", Some("week" | "неделю")) => (Biweekly, 2, None),
         ("other", Some(x)) => (Biweekly, 2, Some(weekday_of(x)?)),
-        ("2" | "two" | "две", Some("weeks" | "недели")) => (Biweekly, 2, None),
+        (
+            "2" | "two" | "две" | "два" | "дві" | "zwei" | "deux" | "dos" | "twee",
+            Some("weeks" | "недели" | "тижні" | "wochen" | "semaines" | "semanas" | "weken"),
+        ) => (Biweekly, 2, None),
         (x, _) => (Weekly, 1, Some(weekday_of(x)?)),
     })
 }
@@ -1554,6 +2600,50 @@ mod tests {
     }
     fn dt(y: i32, m: u32, day: u32, h: u32, min: u32) -> NaiveDateTime {
         d(y, m, day).and_time(t(h, min))
+    }
+
+    // --- "all day" -------------------------------------------------------------
+
+    #[test]
+    fn all_day_words_in_every_language() {
+        let tomorrow = d(2026, 11, 16);
+        for (input, title, date) in [
+            ("tomorrow all day conference", "conference", tomorrow),
+            ("all-day offsite tomorrow", "offsite", tomorrow),
+            ("Hackathon the whole day tomorrow", "Hackathon", tomorrow),
+            ("послезавтра весь день поход", "поход", d(2026, 11, 17)),
+            ("рыбалка на весь день завтра", "рыбалка", tomorrow),
+            ("завтра цілий день навчання", "навчання", tomorrow),
+            ("Workshop morgen ganztägig", "Workshop", tomorrow),
+            ("Messe den ganzen Tag morgen", "Messe", tomorrow),
+            ("séminaire toute la journée demain", "séminaire", tomorrow),
+            ("excursión mañana todo el día", "excursión", tomorrow),
+            ("cursus morgen de hele dag", "cursus", tomorrow),
+        ] {
+            let r = p(input);
+            assert_eq!(r.title, title, "{input}");
+            assert!(r.all_day, "{input}");
+            assert_eq!(r.date, Some(date), "{input}");
+            assert_eq!(r.start, None, "{input}");
+        }
+    }
+
+    #[test]
+    fn all_day_without_a_date_is_today() {
+        let r = p("all day conference");
+        assert_eq!(r.title, "conference");
+        assert!(r.all_day);
+        assert_eq!(r.date, Some(today()));
+        let (s, e, all) = resolve_event(&r, dt(2026, 11, 15, 21, 30), 60);
+        assert!(all);
+        assert_eq!((s, e), (dt(2026, 11, 15, 0, 0), dt(2026, 11, 16, 0, 0)));
+        // "All day" wins over a stray time.
+        let r = p("весь день 15:00 фестиваль");
+        assert!(r.all_day && r.start.is_none());
+        assert_eq!(r.title, "фестиваль");
+        // Not a phrase on its own: the words stay.
+        assert_eq!(p("all hands meeting").title, "all hands meeting");
+        assert_eq!(p("день рождения Маши").title, "день рождения Маши");
     }
 
     // --- required examples ---------------------------------------------------
@@ -2622,4 +3712,1469 @@ mod tests {
             assert!(b >= a, "{s:?}");
         }
     }
+
+    // --- priority ------------------------------------------------------------
+
+    use crate::model::Priority as Pr;
+
+    #[test]
+    fn prio_bangs() {
+        let r = p("fix prod !!!");
+        assert_eq!((r.priority, r.title.as_str(), r.kind.clone()), (Pr::High, "fix prod", Kind::Event));
+        let r = p("call bob !!");
+        assert_eq!((r.priority, r.title.as_str()), (Pr::Medium, "call bob"));
+        let r = p("ship it !!!!");
+        assert_eq!(r.priority, Pr::High);
+        assert_eq!(p("plain").priority, Pr::None);
+    }
+
+    #[test]
+    fn prio_leading_bangs_are_not_the_task_marker() {
+        let r = p("!!! fix prod");
+        assert_eq!((r.kind.clone(), r.priority, r.title.as_str()), (Kind::Event, Pr::High, "fix prod"));
+        let r = p("!! review");
+        assert_eq!((r.kind.clone(), r.priority, r.title.as_str()), (Kind::Event, Pr::Medium, "review"));
+        let r = p("! buy milk !!");
+        assert_eq!((r.kind.clone(), r.priority, r.title.as_str()), (Kind::Task, Pr::Medium, "buy milk"));
+        let r = p("!buy milk");
+        assert_eq!((r.kind.clone(), r.priority, r.title.as_str()), (Kind::Task, Pr::None, "buy milk"));
+        let r = p("!!");
+        assert_eq!((r.kind, r.priority, r.title.as_str()), (Kind::Event, Pr::Medium, ""));
+    }
+
+    #[test]
+    fn prio_bangs_glued_to_words_are_kept() {
+        for s in ["Wow!!", "Party!!!", "Go!! team"] {
+            let r = p(s);
+            assert_eq!((r.priority, r.title.as_str()), (Pr::None, s), "{s}");
+        }
+    }
+
+    #[test]
+    fn prio_p_levels() {
+        assert_eq!(p("Deploy p1").priority, Pr::High);
+        assert_eq!(p("Deploy p1").title, "Deploy");
+        assert_eq!(p("p2 refactor").priority, Pr::Medium);
+        assert_eq!(p("p2 refactor").title, "refactor");
+        assert_eq!(p("tidy desk P3").priority, Pr::Low);
+        // the highest marker wins
+        assert_eq!(p("x p3 !!!").priority, Pr::High);
+    }
+
+    #[test]
+    fn prio_hashtags() {
+        let cases = [
+            ("x #high", Pr::High),
+            ("x #urgent", Pr::High),
+            ("x #важно", Pr::High),
+            ("x #терміново", Pr::High),
+            ("x #wichtig", Pr::High),
+            ("x #urgente", Pr::High),
+            ("x #belangrijk", Pr::High),
+            ("x #medium", Pr::Medium),
+            ("x #mittel", Pr::Medium),
+            ("x #low", Pr::Low),
+            ("x #низкий", Pr::Low),
+            ("x #niedrig", Pr::Low),
+            ("x #laag", Pr::Low),
+        ];
+        for (s, pr) in cases {
+            let r = p(s);
+            assert_eq!((r.priority, r.title.as_str()), (pr, "x"), "{s}");
+        }
+        // categories and priorities together
+        let r = p("Report #work #high tomorrow");
+        assert_eq!((r.category, r.priority, r.title.as_str()), (Some(Category::Work), Pr::High, "Report"));
+        assert_eq!(p("Fix bug #123").priority, Pr::None);
+    }
+
+    #[test]
+    fn prio_adverbs_anywhere() {
+        let cases = [
+            ("позвонить срочно маме", "позвонить маме"),
+            ("срочно отчёт завтра", "отчёт"),
+            ("терміново подзвонити", "подзвонити"),
+            ("Fix the bug asap", "Fix the bug"),
+            ("ASAP send invoice", "send invoice"),
+            ("dringend Arzt anrufen", "Arzt anrufen"),
+            ("Steuer wichtig", "Steuer"),
+            ("важно: купить билеты", "купить билеты"),
+            ("важливо оплатити рахунок", "оплатити рахунок"),
+        ];
+        for (s, title) in cases {
+            let r = p(s);
+            assert_eq!((r.priority, r.title.as_str()), (Pr::High, title), "{s}");
+        }
+    }
+
+    #[test]
+    fn prio_adjectives_at_the_end_or_before_punctuation() {
+        let cases = [
+            ("Call mom urgent", "Call mom"),
+            ("urgent: fix prod", "fix prod"),
+            ("Call mom (urgent)", "Call mom"),
+            ("réunion importante", "réunion"),
+            ("reunión urgente mañana", "reunión"),
+            ("Bespreking belangrijk", "Bespreking"),
+            ("Deploy tomorrow 3pm important", "Deploy"),
+        ];
+        for (s, title) in cases {
+            let r = p(s);
+            assert_eq!((r.priority, r.title.as_str()), (Pr::High, title), "{s}");
+        }
+    }
+
+    #[test]
+    fn prio_adjectives_inside_titles() {
+        // Leading adjective: priority set, word kept.
+        let r = p("Important meeting with Bob");
+        assert_eq!((r.priority, r.title.as_str()), (Pr::High, "Important meeting with Bob"));
+        let r = p("!urgent thing");
+        assert_eq!((r.kind.clone(), r.priority, r.title.as_str()), (Kind::Task, Pr::High, "urgent thing"));
+        // In the middle: left alone.
+        for s in ["Write important email", "reunión importante con Ana", "The important thing tomorrow"] {
+            assert_eq!(p(s).priority, Pr::None, "{s}");
+        }
+        assert_eq!(p("The important thing tomorrow").title, "The important thing");
+        assert_eq!(p("Importance of sleep").priority, Pr::None);
+        assert_eq!(p("Urgently").priority, Pr::None);
+    }
+
+    #[test]
+    fn prio_negation_means_low() {
+        let r = p("не срочно позвонить");
+        assert_eq!((r.priority, r.title.as_str()), (Pr::Low, "позвонить"));
+        let r = p("Reply to Ann not urgent");
+        assert_eq!((r.priority, r.title.as_str()), (Pr::Low, "Reply to Ann"));
+        let r = p("Rechnung nicht dringend");
+        assert_eq!((r.priority, r.title.as_str()), (Pr::Low, "Rechnung"));
+        // A leading negated adjective is just text.
+        assert_eq!(p("not urgent call").priority, Pr::None);
+        assert_eq!(p("not urgent call").title, "not urgent call");
+    }
+
+    #[test]
+    fn prio_with_dates_and_times() {
+        let r = p("Ship release friday 10am !!!");
+        assert_eq!((r.date, r.start, r.priority, r.title.as_str()), (Some(d(2026, 11, 20)), Some(t(10, 0)), Pr::High, "Ship release"));
+        let r = p("todo pay rent tomorrow p2");
+        assert_eq!((r.kind, r.date, r.priority, r.title.as_str()), (Kind::Task, Some(d(2026, 11, 16)), Pr::Medium, "pay rent"));
+        let r = p("завтра в 15 созвон срочно");
+        assert_eq!((r.start, r.priority, r.title.as_str()), (Some(t(15, 0)), Pr::High, "созвон"));
+    }
+
+    // --- German --------------------------------------------------------------
+
+    #[test]
+    fn de_relative_days() {
+        let cases = [
+            ("Termin heute", 0),
+            ("Termin morgen", 1),
+            ("Party übermorgen", 2),
+            ("Anruf gestern", -1),
+            ("Anruf vorgestern", -2),
+        ];
+        for (s, n) in cases {
+            let r = p(s);
+            assert_eq!(r.date, add_days(today(), n), "{s}");
+            assert!(r.all_day, "{s}");
+        }
+        assert_eq!(p("Termin morgen").title, "Termin");
+        // "Morgen" as "morning"
+        assert_eq!(p("Guten Morgen Party").date, None);
+        assert_eq!(p("Guten Morgen Party").title, "Guten Morgen Party");
+        let r = p("heute Morgen joggen");
+        assert_eq!((r.date, r.start, r.title.as_str()), (Some(today()), Some(t(9, 0)), "joggen"));
+        let r = p("morgen früh joggen");
+        assert_eq!((r.date, r.start, r.title.as_str()), (Some(d(2026, 11, 16)), Some(t(9, 0)), "joggen"));
+        let r = p("heute Abend Kino");
+        assert_eq!((r.start, r.title.as_str()), (Some(t(19, 0)), "Kino"));
+    }
+
+    #[test]
+    fn de_weekdays() {
+        let r = p("Meeting am Montag");
+        assert_eq!((r.date, r.title.as_str()), (Some(d(2026, 11, 16)), "Meeting"));
+        assert_eq!(p("Freitag Bier").date, Some(d(2026, 11, 20)));
+        assert_eq!(p("x Sonntag").date, Some(today()));
+        let r = p("nächsten Montag Termin");
+        assert_eq!((r.date, r.title.as_str()), (Some(d(2026, 11, 23)), "Termin"));
+        assert_eq!(p("kommenden Mittwoch").date, Some(d(2026, 11, 18)));
+        let r = parse("Dienstag nächste Woche Review", d(2026, 11, 18));
+        assert_eq!((r.date, r.title.as_str()), (Some(d(2026, 11, 24)), "Review"));
+        let r = p("nächste Woche am Dienstag");
+        assert_eq!((r.date, r.title.as_str()), (Some(d(2026, 11, 17)), ""));
+        // Two-letter abbreviations are English words, not weekdays.
+        for s in ["Do laundry", "So tired", "Mi casa"] {
+            assert_eq!((p(s).date, p(s).title), (None, s.to_string()), "{s}");
+        }
+    }
+
+    #[test]
+    fn de_dates_and_times() {
+        let r = p("Arzt am 16. November um 9:30");
+        assert_eq!((r.date, r.start, r.title.as_str()), (Some(d(2026, 11, 16)), Some(t(9, 30)), "Arzt"));
+        let r = p("Montag, 16. November");
+        assert_eq!((r.date, r.title.as_str()), (Some(d(2026, 11, 16)), ""));
+        assert_eq!(p("x 3. März 2027").date, Some(d(2027, 3, 3)));
+        assert_eq!(p("x 24. Dezember").date, Some(d(2026, 12, 24)));
+        let r = p("Termin morgen um 15 Uhr");
+        assert_eq!((r.date, r.start, r.title.as_str()), (Some(d(2026, 11, 16)), Some(t(15, 0)), "Termin"));
+        assert_eq!(p("x 15:30 Uhr").start, Some(t(15, 30)));
+        assert_eq!(p("x um 15.30 Uhr").start, Some(t(15, 30)));
+        assert_eq!(p("x 15 Uhr 30").start, Some(t(15, 30)));
+        assert_eq!(p("x um 8 Uhr abends").start, Some(t(20, 0)));
+        assert_eq!(p("x um 6 Uhr früh").start, Some(t(6, 0)));
+        assert_eq!(p("x um drei Uhr").start, Some(t(15, 0)));
+        assert_eq!(p("x gegen 10").start, Some(t(10, 0)));
+    }
+
+    #[test]
+    fn de_ranges_and_durations() {
+        let r = p("von 10 bis 12 Uhr Workshop");
+        assert_eq!((r.start, r.end, r.title.as_str()), (Some(t(10, 0)), Some(t(12, 0)), "Workshop"));
+        let r = p("x 9-17 Uhr");
+        assert_eq!((r.start, r.end), (Some(t(9, 0)), Some(t(17, 0))));
+        let r = p("x zwischen 10 und 12");
+        assert_eq!((r.start, r.end), (Some(t(10, 0)), Some(t(12, 0))));
+        let cases = [
+            ("Meeting 1 Std", 60),
+            ("Meeting 1 Std.", 60),
+            ("Pause 30 Min", 30),
+            ("x 2 Stunden", 120),
+            ("x für 2 Stunden", 120),
+            ("x 1 Std 30 Min", 90),
+            ("x eine halbe Stunde", 30),
+            ("x anderthalb Stunden", 90),
+            ("x eine Stunde", 60),
+        ];
+        for (s, m) in cases {
+            let r = p(s);
+            assert_eq!((r.duration_min, r.start), (Some(m), None), "{s}");
+            assert!(!r.title.contains("Std") && !r.title.contains("Stund"), "{s}");
+        }
+        assert_eq!(p("Meeting 1 Std.").title, "Meeting");
+    }
+
+    #[test]
+    fn de_relative_and_repeats() {
+        let r = p("in 3 Tagen Zahnarzt");
+        assert_eq!((r.date, r.title.as_str()), (Some(d(2026, 11, 18)), "Zahnarzt"));
+        assert_eq!(p("x in einer Woche").date, Some(d(2026, 11, 22)));
+        assert_eq!(p("x in 2 Wochen").date, Some(d(2026, 11, 29)));
+        assert_eq!(p("x nächsten Monat").date, Some(d(2026, 12, 1)));
+        assert_eq!(p("x nächstes Jahr").date, Some(d(2027, 1, 1)));
+        // Relative times stay in the title.
+        assert_eq!(p("x in 2 Stunden").title, "x in 2 Stunden");
+        let cases = [
+            ("jeden Tag Yoga", Repeat::Daily),
+            ("täglich lesen", Repeat::Daily),
+            ("wöchentlich Sport", Repeat::Weekly),
+            ("jede Woche Sport", Repeat::Weekly),
+            ("monatlich Miete", Repeat::Monthly),
+            ("jährlich Steuer", Repeat::Yearly),
+            ("alle zwei Wochen Sport", Repeat::Biweekly),
+            ("werktags Sport", Repeat::Weekdays),
+        ];
+        for (s, rep) in cases {
+            let r = p(s);
+            assert_eq!(r.repeat, rep, "{s}");
+            assert_eq!(r.title.split(' ').count(), 1, "{s}");
+        }
+        let r = p("jeden Montag um 9 Team");
+        assert_eq!((r.repeat, r.date, r.start, r.title.as_str()), (Repeat::Weekly, Some(d(2026, 11, 16)), Some(t(9, 0)), "Team"));
+        let r = p("montags Yoga");
+        assert_eq!((r.repeat, r.date, r.title.as_str()), (Repeat::Weekly, Some(d(2026, 11, 16)), "Yoga"));
+        let r = p("von Montag bis Freitag 9-17 Uhr Arbeit");
+        assert_eq!((r.repeat, r.start, r.end, r.title.as_str()), (Repeat::Weekdays, Some(t(9, 0)), Some(t(17, 0)), "Arbeit"));
+    }
+
+    #[test]
+    fn de_tasks_and_categories() {
+        let r = p("Aufgabe Steuer machen morgen");
+        assert_eq!((r.kind, r.title.as_str(), r.date), (Kind::Task, "Steuer machen", Some(d(2026, 11, 16))));
+        assert_eq!(p("Aufgabe: Bericht").kind, Kind::Task);
+        assert_eq!(p("Aufgaben planen").kind, Kind::Event);
+        assert_eq!(p("Treffen #arbeit").category, Some(Category::Work));
+        assert_eq!(p("x #privat").category, Some(Category::Personal));
+        assert_eq!(p("x #gesundheit").category, Some(Category::Health));
+        assert_eq!(p("x #freunde").category, Some(Category::Social));
+        assert_eq!(p("x #sonstiges").category, Some(Category::Other));
+        assert_eq!(p("x #fokus").category, Some(Category::Focus));
+    }
+
+    // --- French --------------------------------------------------------------
+
+    #[test]
+    fn fr_relative_days() {
+        assert_eq!(p("appeler aujourd'hui").date, Some(today()));
+        assert_eq!(p("appeler aujourd'hui").title, "appeler");
+        assert_eq!(p("réunion demain").date, Some(d(2026, 11, 16)));
+        let r = p("fête après-demain");
+        assert_eq!((r.date, r.title.as_str()), (Some(d(2026, 11, 17)), "fête"));
+        assert_eq!(p("x avant-hier").date, Some(d(2026, 11, 13)));
+        let r = p("demain matin courir");
+        assert_eq!((r.date, r.start, r.title.as_str()), (Some(d(2026, 11, 16)), Some(t(9, 0)), "courir"));
+        let r = p("ce soir cinéma");
+        assert_eq!((r.start, r.title.as_str()), (Some(t(19, 0)), "cinéma"));
+        assert_eq!(p("x cet après-midi").start, Some(t(14, 0)));
+        assert_eq!(p("x dans la soirée").start, Some(t(19, 0)));
+        assert_eq!(p("x demain après-midi").start, Some(t(14, 0)));
+    }
+
+    #[test]
+    fn fr_weekdays_and_dates() {
+        let r = p("le lundi réunion");
+        assert_eq!((r.date, r.title.as_str()), (Some(d(2026, 11, 16)), "réunion"));
+        assert_eq!(p("x mercredi").date, Some(d(2026, 11, 18)));
+        assert_eq!(p("x lundi prochain").date, Some(d(2026, 11, 23)));
+        assert_eq!(p("x ce vendredi").date, Some(d(2026, 11, 20)));
+        let r = p("16 novembre anniversaire");
+        assert_eq!((r.date, r.title.as_str()), (Some(d(2026, 11, 16)), "anniversaire"));
+        assert_eq!(p("x le 1er décembre").date, Some(d(2026, 12, 1)));
+        assert_eq!(p("x le 1er décembre").title, "x");
+        assert_eq!(p("x 14 février 2027").date, Some(d(2027, 2, 14)));
+        assert_eq!(p("x 15 août").date, Some(d(2027, 8, 15)));
+        assert_eq!(p("x la semaine prochaine").date, Some(d(2026, 11, 16)));
+        assert_eq!(p("x la semaine prochaine").title, "x");
+        assert_eq!(p("x le mois prochain").date, Some(d(2026, 12, 1)));
+        assert_eq!(p("x l'année prochaine").date, Some(d(2027, 1, 1)));
+        assert_eq!(parse("x mardi de la semaine prochaine", d(2026, 11, 18)).date, Some(d(2026, 11, 24)));
+    }
+
+    #[test]
+    fn fr_times() {
+        let r = p("réunion demain à 15h");
+        assert_eq!((r.date, r.start, r.title.as_str()), (Some(d(2026, 11, 16)), Some(t(15, 0)), "réunion"));
+        assert_eq!(p("dîner à 20h30").start, Some(t(20, 30)));
+        assert_eq!(p("rdv 15h30").start, Some(t(15, 30)));
+        assert_eq!(p("rdv 16h").start, Some(t(16, 0)));
+        assert_eq!(p("x demain 9h").start, Some(t(9, 0)));
+        assert_eq!(p("x à 9h").start, Some(t(9, 0)));
+        assert_eq!(p("x à 15 h").start, Some(t(15, 0)));
+        assert_eq!(p("x à 15 h 30").start, Some(t(15, 30)));
+        assert_eq!(p("x à 15 heures").start, Some(t(15, 0)));
+        assert_eq!(p("x 8h du soir").start, Some(t(20, 0)));
+        assert_eq!(p("x à 8h du matin").start, Some(t(8, 0)));
+        assert_eq!(p("x à 3 heures de l'après-midi").start, Some(t(15, 0)));
+        assert_eq!(p("x à midi").start, Some(t(12, 0)));
+        assert_eq!(p("x à minuit").start, Some(t(0, 0)));
+        assert_eq!(p("x vers 18h").start, Some(t(18, 0)));
+        let r = p("de 10h à 12h atelier");
+        assert_eq!((r.start, r.end, r.title.as_str()), (Some(t(10, 0)), Some(t(12, 0)), "atelier"));
+        let r = p("x entre 10h et 12h");
+        assert_eq!((r.start, r.end), (Some(t(10, 0)), Some(t(12, 0))));
+    }
+
+    #[test]
+    fn fr_false_positives() {
+        let r = p("réunion à 5 personnes");
+        assert_eq!((r.start, r.title.as_str()), (None, "réunion à 5 personnes"));
+        assert_eq!(p("groupe de 3-4 personnes").start, None);
+        assert_eq!(p("MIDI keyboard practice").start, None);
+        assert_eq!(p("MIDI keyboard practice").title, "MIDI keyboard practice");
+        assert_eq!(p("Concrete pour tomorrow").title, "Concrete pour");
+        // Small "2h" without a preposition stays a duration (English "2h").
+        assert_eq!((p("x 2h").start, p("x 2h").duration_min), (None, Some(120)));
+    }
+
+    #[test]
+    fn fr_durations_repeats_tasks() {
+        assert_eq!(p("réunion 1 heure").duration_min, Some(60));
+        assert_eq!(p("x pendant 2 heures").duration_min, Some(120));
+        assert_eq!(p("x pendant 2 heures").title, "x");
+        assert_eq!(p("x 1 heure et demie").duration_min, Some(90));
+        assert_eq!(p("x une demi-heure").duration_min, Some(30));
+        assert_eq!(p("x 45 minutes").duration_min, Some(45));
+        let r = p("dans 3 jours dentiste");
+        assert_eq!((r.date, r.title.as_str()), (Some(d(2026, 11, 18)), "dentiste"));
+        assert_eq!(p("x dans une semaine").date, Some(d(2026, 11, 22)));
+        assert_eq!(p("x dans 2 heures").title, "x dans 2 heures");
+        let cases = [
+            ("tous les jours méditer", Repeat::Daily),
+            ("chaque jour méditer", Repeat::Daily),
+            ("toutes les semaines méditer", Repeat::Weekly),
+            ("chaque mois méditer", Repeat::Monthly),
+            ("tous les ans méditer", Repeat::Yearly),
+            ("toutes les deux semaines méditer", Repeat::Biweekly),
+            ("en semaine méditer", Repeat::Weekdays),
+        ];
+        for (s, rep) in cases {
+            let r = p(s);
+            assert_eq!((r.repeat, r.title.as_str()), (rep, "méditer"), "{s}");
+        }
+        let r = p("chaque lundi à 9h sport");
+        assert_eq!((r.repeat, r.date, r.start, r.title.as_str()), (Repeat::Weekly, Some(d(2026, 11, 16)), Some(t(9, 0)), "sport"));
+        assert_eq!(p("tous les lundis").repeat, Repeat::Weekly);
+        assert_eq!(p("x du lundi au vendredi").repeat, Repeat::Weekdays);
+        let r = p("tâche acheter du pain");
+        assert_eq!((r.kind, r.title.as_str()), (Kind::Task, "acheter du pain"));
+        assert_eq!(p("Tâche: rapport").kind, Kind::Task);
+        assert_eq!(p("x #travail").category, Some(Category::Work));
+        assert_eq!(p("x #santé").category, Some(Category::Health));
+        assert_eq!(p("x #amis").category, Some(Category::Social));
+        assert_eq!(p("x #perso").category, Some(Category::Personal));
+    }
+
+    // --- Spanish -------------------------------------------------------------
+
+    #[test]
+    fn es_relative_days() {
+        assert_eq!(p("cena hoy").date, Some(today()));
+        assert_eq!(p("reunión mañana").date, Some(d(2026, 11, 16)));
+        assert_eq!(p("fiesta pasado mañana").date, Some(d(2026, 11, 17)));
+        assert_eq!(p("fiesta pasado mañana").title, "fiesta");
+        assert_eq!(p("x ayer").date, Some(d(2026, 11, 14)));
+        assert_eq!(p("x anteayer").date, Some(d(2026, 11, 13)));
+        let r = p("mañana por la mañana correr");
+        assert_eq!((r.date, r.start, r.title.as_str()), (Some(d(2026, 11, 16)), Some(t(9, 0)), "correr"));
+        let r = p("correr por la mañana");
+        assert_eq!((r.date, r.start), (None, Some(t(9, 0))));
+        assert_eq!(p("x por la tarde").start, Some(t(14, 0)));
+        assert_eq!(p("x esta noche").start, Some(t(20, 0)));
+    }
+
+    #[test]
+    fn es_weekdays_and_dates() {
+        let r = p("el lunes reunión");
+        assert_eq!((r.date, r.title.as_str()), (Some(d(2026, 11, 16)), "reunión"));
+        assert_eq!(p("x miércoles").date, Some(d(2026, 11, 18)));
+        assert_eq!(p("x miercoles").date, Some(d(2026, 11, 18)));
+        assert_eq!(p("x sábado").date, Some(d(2026, 11, 21)));
+        assert_eq!(p("x el próximo lunes").date, Some(d(2026, 11, 23)));
+        assert_eq!(p("x el lunes que viene").date, Some(d(2026, 11, 23)));
+        let r = p("16 de noviembre de 2027 boda");
+        assert_eq!((r.date, r.title.as_str()), (Some(d(2027, 11, 16)), "boda"));
+        assert_eq!(p("x el 3 de diciembre").date, Some(d(2026, 12, 3)));
+        assert_eq!(p("x el 3 de diciembre").title, "x");
+        assert_eq!(p("x la próxima semana").date, Some(d(2026, 11, 16)));
+        assert_eq!(p("x la semana que viene").date, Some(d(2026, 11, 16)));
+        assert_eq!(p("x el mes que viene").date, Some(d(2026, 12, 1)));
+        let r = parse("reunión el martes de la semana que viene", d(2026, 11, 18));
+        assert_eq!((r.date, r.title.as_str()), (Some(d(2026, 11, 24)), "reunión"));
+    }
+
+    #[test]
+    fn es_times() {
+        let r = p("reunión mañana a las 15");
+        assert_eq!((r.date, r.start, r.title.as_str()), (Some(d(2026, 11, 16)), Some(t(15, 0)), "reunión"));
+        let r = p("cita a las 3 de la tarde");
+        assert_eq!((r.start, r.title.as_str()), (Some(t(15, 0)), "cita"));
+        assert_eq!(p("x a las 10 de la noche").start, Some(t(22, 0)));
+        assert_eq!(p("x a las 9 de la mañana").start, Some(t(9, 0)));
+        assert_eq!(p("x a las 9:30").start, Some(t(9, 30)));
+        assert_eq!(p("x a la una").start, Some(t(13, 0)));
+        assert_eq!(p("x tres de la tarde").start, Some(t(15, 0)));
+        assert_eq!(p("x a mediodía").start, Some(t(12, 0)));
+        let r = p("de 10 a 12 clase");
+        assert_eq!((r.start, r.end, r.title.as_str()), (Some(t(10, 0)), Some(t(12, 0)), "clase"));
+        let r = p("clase de 10 a 12");
+        assert_eq!((r.start, r.end, r.title.as_str()), (Some(t(10, 0)), Some(t(12, 0)), "clase"));
+        let r = p("x desde las 10 hasta las 12");
+        assert_eq!((r.start, r.end, r.title.as_str()), (Some(t(10, 0)), Some(t(12, 0)), "x"));
+        let r = p("x entre las 10 y las 12");
+        assert_eq!((r.start, r.end), (Some(t(10, 0)), Some(t(12, 0))));
+    }
+
+    #[test]
+    fn es_false_positives() {
+        for s in ["grupos de 3 a 4 personas", "Buy 2 apples a la carte", "Plan A tomorrow"] {
+            let r = p(s);
+            assert_eq!(r.start, None, "{s}");
+        }
+        assert_eq!(p("grupos de 3 a 4 personas").title, "grupos de 3 a 4 personas");
+        assert_eq!(p("Plan A tomorrow").title, "Plan A");
+        assert_eq!(p("El Paso trip tomorrow").title, "El Paso trip");
+        // "la mañana" is the morning, not tomorrow.
+        assert_eq!(p("la mañana").date, None);
+    }
+
+    #[test]
+    fn es_durations_repeats_tasks() {
+        assert_eq!(p("30 minutos de yoga").duration_min, Some(30));
+        assert_eq!(p("30 minutos de yoga").title, "yoga");
+        assert_eq!(p("x durante 2 horas").duration_min, Some(120));
+        assert_eq!(p("x una hora y media").duration_min, Some(90));
+        assert_eq!(p("x media hora").duration_min, Some(30));
+        let r = p("en 3 días médico");
+        assert_eq!((r.date, r.title.as_str()), (Some(d(2026, 11, 18)), "médico"));
+        assert_eq!(p("x dentro de 2 semanas").date, Some(d(2026, 11, 29)));
+        assert_eq!(p("x en una semana").date, Some(d(2026, 11, 22)));
+        let cases = [
+            ("cada día leer", Repeat::Daily),
+            ("todos los días leer", Repeat::Daily),
+            ("diariamente leer", Repeat::Daily),
+            ("cada semana leer", Repeat::Weekly),
+            ("semanal leer", Repeat::Weekly),
+            ("cada mes leer", Repeat::Monthly),
+            ("mensual leer", Repeat::Monthly),
+            ("cada año leer", Repeat::Yearly),
+            ("cada dos semanas leer", Repeat::Biweekly),
+            ("entre semana leer", Repeat::Weekdays),
+        ];
+        for (s, rep) in cases {
+            let r = p(s);
+            assert_eq!((r.repeat, r.title.as_str()), (rep, "leer"), "{s}");
+        }
+        let r = p("cada lunes gimnasio");
+        assert_eq!((r.repeat, r.date, r.title.as_str()), (Repeat::Weekly, Some(d(2026, 11, 16)), "gimnasio"));
+        let r = p("los martes yoga");
+        assert_eq!((r.repeat, r.date, r.title.as_str()), (Repeat::Weekly, Some(d(2026, 11, 17)), "yoga"));
+        assert_eq!(p("todos los viernes").date, Some(d(2026, 11, 20)));
+        assert_eq!(p("x de lunes a viernes").repeat, Repeat::Weekdays);
+        let r = p("tarea comprar leche");
+        assert_eq!((r.kind, r.title.as_str()), (Kind::Task, "comprar leche"));
+        assert_eq!(p("x #trabajo").category, Some(Category::Work));
+        assert_eq!(p("x #salud").category, Some(Category::Health));
+        assert_eq!(p("x #amigos").category, Some(Category::Social));
+        assert_eq!(p("x #otro").category, Some(Category::Other));
+    }
+
+    // --- Dutch ---------------------------------------------------------------
+
+    #[test]
+    fn nl_relative_days() {
+        assert_eq!(p("bellen vandaag").date, Some(today()));
+        assert_eq!(p("vergadering morgen").date, Some(d(2026, 11, 16)));
+        assert_eq!(p("feest overmorgen").date, Some(d(2026, 11, 17)));
+        assert_eq!(p("x gisteren").date, Some(d(2026, 11, 14)));
+        let r = p("vanavond film");
+        assert_eq!((r.date, r.start, r.title.as_str()), (Some(today()), Some(t(20, 0)), "film"));
+        let r = p("morgenochtend hardlopen");
+        assert_eq!((r.date, r.start, r.title.as_str()), (Some(d(2026, 11, 16)), Some(t(9, 0)), "hardlopen"));
+        let r = p("'s avonds om 8 eten");
+        assert_eq!((r.start, r.title.as_str()), (Some(t(20, 0)), "eten"));
+        assert_eq!(p("x 's middags").start, Some(t(14, 0)));
+    }
+
+    #[test]
+    fn nl_weekdays_dates_times() {
+        let r = p("op maandag overleg");
+        assert_eq!((r.date, r.title.as_str()), (Some(d(2026, 11, 16)), "overleg"));
+        assert_eq!(p("x volgende maandag").date, Some(d(2026, 11, 23)));
+        assert_eq!(p("x aanstaande vrijdag").date, Some(d(2026, 11, 20)));
+        assert_eq!(p("x volgende week").date, Some(d(2026, 11, 16)));
+        assert_eq!(p("x volgende maand").date, Some(d(2026, 12, 1)));
+        assert_eq!(p("x volgend jaar").date, Some(d(2027, 1, 1)));
+        let r = p("16 november verjaardag");
+        assert_eq!((r.date, r.title.as_str()), (Some(d(2026, 11, 16)), "verjaardag"));
+        assert_eq!(p("x 3 maart").date, Some(d(2027, 3, 3)));
+        let r = p("vergadering morgen om 15 uur");
+        assert_eq!((r.date, r.start, r.title.as_str()), (Some(d(2026, 11, 16)), Some(t(15, 0)), "vergadering"));
+        assert_eq!(p("om 15 vergadering").start, Some(t(15, 0)));
+        assert_eq!(p("om 3 uur lunch").start, Some(t(15, 0)));
+        assert_eq!(p("om 15u30 koffie").start, Some(t(15, 30)));
+        assert_eq!(p("om 15u30 koffie").title, "koffie");
+        assert_eq!(p("x om half 3").start, None);
+        let r = p("van 10 tot 12 workshop");
+        assert_eq!((r.start, r.end, r.title.as_str()), (Some(t(10, 0)), Some(t(12, 0)), "workshop"));
+        let r = p("x tussen 10 en 12");
+        assert_eq!((r.start, r.end), (Some(t(10, 0)), Some(t(12, 0))));
+    }
+
+    #[test]
+    fn nl_durations_repeats_tasks() {
+        assert_eq!(p("vergadering 1 uur").duration_min, Some(60));
+        assert_eq!(p("vergadering 1 uur").start, None);
+        assert_eq!(p("pauze 30 minuten").duration_min, Some(30));
+        assert_eq!(p("x een half uur").duration_min, Some(30));
+        assert_eq!(p("x anderhalf uur").duration_min, Some(90));
+        assert_eq!(p("x een kwartier").duration_min, Some(15));
+        assert_eq!(p("x gedurende 2 uur").duration_min, Some(120));
+        let r = p("over 3 dagen tandarts");
+        assert_eq!((r.date, r.title.as_str()), (Some(d(2026, 11, 18)), "tandarts"));
+        assert_eq!(p("x over een week").date, Some(d(2026, 11, 22)));
+        assert_eq!(p("x over 2 weken").date, Some(d(2026, 11, 29)));
+        // English "over 3 days" is a span.
+        assert_eq!(p("Conference over 3 days").date, None);
+        assert_eq!(p("Conference over 3 days").title, "Conference over 3 days");
+        let cases = [
+            ("elke dag lezen", Repeat::Daily),
+            ("dagelijks lezen", Repeat::Daily),
+            ("elke week lezen", Repeat::Weekly),
+            ("wekelijks lezen", Repeat::Weekly),
+            ("maandelijks lezen", Repeat::Monthly),
+            ("elk jaar lezen", Repeat::Yearly),
+            ("jaarlijks lezen", Repeat::Yearly),
+            ("om de twee weken lezen", Repeat::Biweekly),
+            ("doordeweeks lezen", Repeat::Weekdays),
+        ];
+        for (s, rep) in cases {
+            let r = p(s);
+            assert_eq!((r.repeat, r.title.as_str()), (rep, "lezen"), "{s}");
+        }
+        let r = p("elke maandag om 9 uur sport");
+        assert_eq!((r.repeat, r.date, r.start, r.title.as_str()), (Repeat::Weekly, Some(d(2026, 11, 16)), Some(t(9, 0)), "sport"));
+        assert_eq!(p("maandags zwemmen").repeat, Repeat::Weekly);
+        assert_eq!(p("x maandag tot vrijdag").repeat, Repeat::Weekdays);
+        let r = p("taak boodschappen doen");
+        assert_eq!((r.kind, r.title.as_str()), (Kind::Task, "boodschappen doen"));
+        assert_eq!(p("x #werk").category, Some(Category::Work));
+        assert_eq!(p("x #gezondheid").category, Some(Category::Health));
+        assert_eq!(p("x #vrienden").category, Some(Category::Social));
+        assert_eq!(p("x #persoonlijk").category, Some(Category::Personal));
+    }
+
+    #[test]
+    fn nl_false_positives() {
+        assert_eq!(p("Photo op tomorrow").title, "Photo op");
+        assert_eq!(p("Pick up van tomorrow").title, "Pick up van");
+        assert_eq!(p("Om mani padme").start, None);
+        assert_eq!(p("Elf costume tomorrow").title, "Elf costume");
+    }
+
+    // --- Ukrainian -----------------------------------------------------------
+
+    #[test]
+    fn uk_relative_days() {
+        assert_eq!(p("сьогодні кіно").date, Some(today()));
+        assert_eq!(p("сьогодні кіно").title, "кіно");
+        assert_eq!(p("завтра нарада").date, Some(d(2026, 11, 16)));
+        assert_eq!(p("післязавтра свято").date, Some(d(2026, 11, 17)));
+        assert_eq!(p("вчора").date, Some(d(2026, 11, 14)));
+        assert_eq!(p("учора").date, Some(d(2026, 11, 14)));
+        assert_eq!(p("позавчора").date, Some(d(2026, 11, 13)));
+        let r = p("сьогодні ввечері кіно");
+        assert_eq!((r.start, r.title.as_str()), (Some(t(19, 0)), "кіно"));
+        assert_eq!(p("вранці біг").start, Some(t(9, 0)));
+        assert_eq!(p("вночі о 2").start, Some(t(2, 0)));
+    }
+
+    #[test]
+    fn uk_weekdays_and_apostrophes() {
+        let r = p("дзвінок у понеділок");
+        assert_eq!((r.date, r.title.as_str()), (Some(d(2026, 11, 16)), "дзвінок"));
+        assert_eq!(p("в середу").date, Some(d(2026, 11, 18)));
+        assert_eq!(p("у четвер").date, Some(d(2026, 11, 19)));
+        assert_eq!(p("у суботу").date, Some(d(2026, 11, 21)));
+        assert_eq!(p("в неділю").date, Some(today()));
+        // Typewriter, typographic and modifier-letter apostrophes.
+        for s in ["у п'ятницю кава", "у п’ятницю кава", "у пʼятницю кава"] {
+            let r = p(s);
+            assert_eq!((r.date, r.title.as_str()), (Some(d(2026, 11, 20)), "кава"), "{s}");
+        }
+        assert_eq!(p("наступного понеділка").date, Some(d(2026, 11, 23)));
+        assert_eq!(p("наступну середу").date, Some(d(2026, 11, 25)));
+        assert_eq!(p("x наступного тижня").date, Some(d(2026, 11, 16)));
+        assert_eq!(p("x наступного місяця").date, Some(d(2026, 12, 1)));
+        assert_eq!(p("x наступного року").date, Some(d(2027, 1, 1)));
+        let r = parse("у п'ятницю наступного тижня", d(2026, 11, 18));
+        assert_eq!((r.date, r.title.as_str()), (Some(d(2026, 11, 27)), ""));
+    }
+
+    #[test]
+    fn uk_dates_and_times() {
+        let r = p("16 листопада день народження");
+        assert_eq!((r.date, r.title.as_str()), (Some(d(2026, 11, 16)), "день народження"));
+        assert_eq!(p("x 1 січня").date, Some(d(2027, 1, 1)));
+        assert_eq!(p("x 8 березня 2027").date, Some(d(2027, 3, 8)));
+        let r = p("нарада завтра о 15");
+        assert_eq!((r.date, r.start, r.title.as_str()), (Some(d(2026, 11, 16)), Some(t(15, 0)), "нарада"));
+        assert_eq!(p("о 15 нарада").start, Some(t(15, 0)));
+        assert_eq!(p("о 15 нарада").title, "нарада");
+        assert_eq!(p("зустріч о 15:30").start, Some(t(15, 30)));
+        assert_eq!(p("x об 11").start, Some(t(11, 0)));
+        assert_eq!(p("x о 9 ранку").start, Some(t(9, 0)));
+        assert_eq!(p("x о 7 вечора").start, Some(t(19, 0)));
+        assert_eq!(p("x о 3 дня").start, Some(t(15, 0)));
+        assert_eq!(p("x о 15 годині").start, Some(t(15, 0)));
+        assert_eq!(p("x о 15 годині").title, "x");
+        let r = p("у п'ятницю о 10 футбол");
+        assert_eq!((r.date, r.start, r.title.as_str()), (Some(d(2026, 11, 20)), Some(t(10, 0)), "футбол"));
+        let r = p("з 10 до 12 лекція");
+        assert_eq!((r.start, r.end, r.title.as_str()), (Some(t(10, 0)), Some(t(12, 0)), "лекція"));
+        let r = p("x між 10 та 12");
+        assert_eq!((r.start, r.end), (Some(t(10, 0)), Some(t(12, 0))));
+    }
+
+    #[test]
+    fn uk_ru_preposition_o_false_positives() {
+        for s in ["звіт о 5 задачах", "Книга о 3 мушкетёрах", "Разговор о 2 проектах"] {
+            let r = p(s);
+            assert_eq!((r.start, r.title.as_str()), (None, s), "{s}");
+        }
+    }
+
+    #[test]
+    fn uk_durations_repeats_tasks() {
+        assert_eq!(p("нарада 1 год").duration_min, Some(60));
+        assert_eq!(p("нарада 1 год").title, "нарада");
+        assert_eq!(p("перерва 30 хв").duration_min, Some(30));
+        assert_eq!(p("x 2 години").duration_min, Some(120));
+        assert_eq!(p("x 1,5 год").duration_min, Some(90));
+        assert_eq!(p("x 30хв").duration_min, Some(30));
+        assert_eq!(p("x півгодини").duration_min, Some(30));
+        assert_eq!(p("x півтори години").duration_min, Some(90));
+        assert_eq!(p("x на 2 години").duration_min, Some(120));
+        let r = p("через 3 дні вечеря");
+        assert_eq!((r.date, r.title.as_str()), (Some(d(2026, 11, 18)), "вечеря"));
+        assert_eq!(p("через тиждень").date, Some(d(2026, 11, 22)));
+        assert_eq!(p("через 2 тижні").date, Some(d(2026, 11, 29)));
+        assert_eq!(p("через місяць").date, Some(d(2026, 12, 15)));
+        assert_eq!(p("через 2 години подзвонити").title, "через 2 години подзвонити");
+        let cases = [
+            ("щодня зарядка", Repeat::Daily),
+            ("кожного дня зарядка", Repeat::Daily),
+            ("щотижня зарядка", Repeat::Weekly),
+            ("кожного тижня зарядка", Repeat::Weekly),
+            ("щомісяця зарядка", Repeat::Monthly),
+            ("щороку зарядка", Repeat::Yearly),
+            ("кожні два тижні зарядка", Repeat::Biweekly),
+            ("раз на тиждень зарядка", Repeat::Weekly),
+            ("по буднях зарядка", Repeat::Weekdays),
+        ];
+        for (s, rep) in cases {
+            let r = p(s);
+            assert_eq!((r.repeat, r.title.as_str()), (rep, "зарядка"), "{s}");
+        }
+        let r = p("кожного понеділка о 9 планування");
+        assert_eq!((r.repeat, r.date, r.start, r.title.as_str()), (Repeat::Weekly, Some(d(2026, 11, 16)), Some(t(9, 0)), "планування"));
+        assert_eq!(p("кожну середу").date, Some(d(2026, 11, 18)));
+        assert_eq!(p("по понеділках басейн").repeat, Repeat::Weekly);
+        let r = p("щоп'ятниці");
+        assert_eq!((r.repeat, r.date), (Repeat::Weekly, Some(d(2026, 11, 20))));
+        assert_eq!(p("x з понеділка по п'ятницю").repeat, Repeat::Weekdays);
+        let r = p("завдання купити хліб завтра");
+        assert_eq!((r.kind, r.title.as_str(), r.date), (Kind::Task, "купити хліб", Some(d(2026, 11, 16))));
+        assert_eq!(p("Завдання: звіт").kind, Kind::Task);
+        assert_eq!(p("x #робота").category, Some(Category::Work));
+        assert_eq!(p("x #здоров'я").category, Some(Category::Health));
+        assert_eq!(p("x #здоров’я").category, Some(Category::Health));
+        assert_eq!(p("x #друзі").category, Some(Category::Social));
+        assert_eq!(p("x #особисте").category, Some(Category::Personal));
+        assert_eq!(p("x #інше").category, Some(Category::Other));
+    }
+
+    // --- mixed / regressions -------------------------------------------------
+
+    #[test]
+    fn mixed_language_inputs() {
+        let r = p("Call Oma morgen um 15 Uhr #familie");
+        assert_eq!((r.date, r.start, r.title.as_str()), (Some(d(2026, 11, 16)), Some(t(15, 0)), "Call Oma #familie"));
+        let r = p("Standup demain 9:30 #work");
+        assert_eq!((r.date, r.start, r.category), (Some(d(2026, 11, 16)), Some(t(9, 30)), Some(Category::Work)));
+        let r = p("Встреча mañana a las 10");
+        assert_eq!((r.date, r.start, r.title.as_str()), (Some(d(2026, 11, 16)), Some(t(10, 0)), "Встреча"));
+    }
+
+    #[test]
+    fn english_titles_with_foreign_lookalikes() {
+        let cases = [
+            "La La Land tomorrow",
+            "Le Mans trip friday",
+            "I am tomorrow",
+            "Meeting with Jan tomorrow",
+            "Sam lunch tomorrow",
+            "Concert in Den Haag tomorrow",
+            "Team en route tomorrow",
+            "Breakfast de luxe tomorrow",
+            "Lunch in Paris tomorrow",
+        ];
+        for s in cases {
+            let r = p(s);
+            let want = if s.ends_with("friday") { d(2026, 11, 20) } else { d(2026, 11, 16) };
+            assert_eq!(r.date, Some(want), "{s}");
+            assert_eq!(r.title, s.rsplit_once(' ').unwrap().0, "{s}");
+            assert_eq!((r.start, r.repeat, r.priority), (None, Repeat::None, Pr::None), "{s}");
+        }
+        for s in ["Mars mission 12", "Jan meeting", "Ma birthday", "Mayo clinic visit", "Sept items list"] {
+            assert_eq!((p(s).date, p(s).title), (None, s.to_string()), "{s}");
+        }
+    }
+
+    #[test]
+    fn foreign_month_names_need_day_first() {
+        for s in ["Bruno Mars 2 tickets", "noviembre 12 fiesta", "mai 5", "Mardi Gras party", "Rent van 3-4 days"] {
+            let r = p(s);
+            assert_eq!((r.date, r.start, r.title.as_str()), (None, None, s), "{s}");
+        }
+        assert_eq!(p("x 2 mars").date, Some(d(2027, 3, 2)));
+        assert_eq!(p("x 5 mai").date, Some(d(2027, 5, 5)));
+        assert_eq!(p("x 12 de noviembre").date, Some(d(2027, 11, 12)));
+        // English and Russian month-first stay supported.
+        assert_eq!(p("Sept 5 party").date, Some(d(2027, 9, 5)));
+        assert_eq!(p("ноябрь 20").date, Some(d(2026, 11, 20)));
+        let r = p("Workshop von 10 bis 12 im Raum 3");
+        assert_eq!((r.start, r.end, r.title.as_str()), (Some(t(10, 0)), Some(t(12, 0)), "Workshop im Raum 3"));
+    }
+
+    #[test]
+    fn explicit_date_after_weekday_wins() {
+        let r = p("Monday, Nov 16 party");
+        assert_eq!((r.date, r.title.as_str()), (Some(d(2026, 11, 16)), "party"));
+        let r = p("friday 12.12");
+        assert_eq!(r.date, Some(d(2026, 12, 12)));
+        // A weekday with a modifier keeps its own date; a later date stays in the title.
+        let r = p("next friday 12 nov");
+        assert_eq!(r.date, Some(d(2026, 11, 27)));
+    }
+
+    #[test]
+    fn resolve_multilingual() {
+        let (s, e, all) = resolve_event(&p("Termin morgen 15 Uhr 2 Std"), dt(2026, 11, 15, 10, 0), 60);
+        assert!(!all);
+        assert_eq!((s, e), (dt(2026, 11, 16, 15, 0), dt(2026, 11, 16, 17, 0)));
+        let (s, e, _) = resolve_event(&p("de 22h à 2h fête"), dt(2026, 11, 15, 10, 0), 60);
+        assert_eq!((s, e), (dt(2026, 11, 15, 22, 0), dt(2026, 11, 16, 2, 0)));
+        let (s, e, all) = resolve_event(&p("16 листопада"), dt(2026, 11, 15, 10, 0), 60);
+        assert!(all);
+        assert_eq!((s, e), (dt(2026, 11, 16, 0, 0), dt(2026, 11, 17, 0, 0)));
+    }
+
+    #[test]
+    fn multilingual_fuzz_no_panic() {
+        const V: &[&str] = &[
+            "!", "!!", "!!!", "p1", "p2", "p3", "urgent", "important", "asap", "срочно", "важно", "не", "not", "nicht",
+            "терміново", "dringend", "wichtig", "urgente", "belangrijk", "#high", "#low", "#важно", "#здоров'я", "'",
+            "s", "avonds", "um", "Uhr", "uhr", "om", "uur", "à", "a", "las", "la", "le", "el", "de", "du", "soir",
+            "matin", "tarde", "noche", "mañana", "morgen", "früh", "abends", "heute", "demain", "hoy", "vandaag",
+            "сьогодні", "о", "об", "у", "п'ятницю", "пʼятницю", "понеділка", "наступного", "тижня", "nächste",
+            "Woche", "semaine", "prochaine", "semana", "que", "viene", "volgende", "week", "15h", "15h30", "9u30",
+            "15uhr", "1h", "h", "heures", "horas", "год", "годині", "хв", "Std", "Std.", "Min", "16.", "16", "November",
+            "novembre", "noviembre", "листопада", "après", "-", "demain", "midi", "minuit", "una", "jeden", "Tag",
+            "tous", "les", "jours", "cada", "todos", "los", "lunes", "elke", "dag", "щодня", "кожного", "раз", "на",
+            "in", "dans", "en", "over", "dentro", "через", "3", "drei", "trois", "tres", "drie", "три", "Tagen",
+            "jours", "días", "dagen", "дні", "von", "bis", "tot", "hasta", "zwischen", "und", "entre", "et", "y",
+            "tussen", "між", "та", "halbe", "Stunde", "demi", "heure", "media", "hora", "half", "kwartier", "eine",
+            "une", "een", "aufgabe", "tâche", "tarea", "taak", "завдання", "#arbeit", "#travail", "Montag", "lundi",
+            "maandag", ",", ".", ":", "(", ")", "12.11", "2026", "\u{2bc}", "’", "", " ",
+        ];
+        let mut st: u64 = 0xD1B5_4A32_D192_ED03;
+        let mut rnd = move || {
+            st ^= st << 13;
+            st ^= st >> 7;
+            st ^= st << 17;
+            st
+        };
+        let todays = [today(), d(2028, 2, 29), d(2026, 12, 31), NaiveDate::MAX, NaiveDate::MIN];
+        for it in 0..40_000usize {
+            let mut s = String::new();
+            for _ in 0..(rnd() % 10) {
+                let r = rnd();
+                if r % 11 == 0 {
+                    s.push(char::from_u32((rnd() % 0x3000) as u32).unwrap_or('x'));
+                } else {
+                    s.push_str(V[(r as usize / 11) % V.len()]);
+                }
+                if rnd() % 3 != 0 {
+                    s.push(' ');
+                }
+            }
+            let day = todays[it % todays.len()];
+            let r = parse(&s, day);
+            assert!(r.title.len() <= s.len(), "{s:?}");
+            let now = day.and_time(t((rnd() % 24) as u32, (rnd() % 60) as u32));
+            let (a, b, _) = resolve_event(&r, now, (rnd() % 3000) as u32);
+            assert!(b >= a, "{s:?}");
+        }
+    }
+
+    #[test]
+    fn random_unicode_never_panics() {
+        let mut st: u64 = 0x2545_F491_4F6C_DD1D;
+        let mut rnd = move || {
+            st ^= st << 13;
+            st ^= st >> 7;
+            st ^= st << 17;
+            st
+        };
+        // Bias towards characters the tokenizer treats specially.
+        const SPECIAL: &[char] = &['!', '#', '\'', '’', '\u{2bc}', '.', ':', ',', '-', '–', '@', '(', ')', ' ', '1', '9', 'h', 'u'];
+        for _ in 0..20_000 {
+            let len = (rnd() % 24) as usize;
+            let s: String = (0..len)
+                .map(|_| {
+                    let r = rnd();
+                    if r % 3 == 0 {
+                        SPECIAL[(r as usize / 3) % SPECIAL.len()]
+                    } else {
+                        char::from_u32((rnd() % 0x11_0000) as u32).unwrap_or('\u{fffd}')
+                    }
+                })
+                .collect();
+            let r = parse(&s, today());
+            let _ = resolve_event(&r, dt(2026, 11, 15, 12, 0), 60);
+        }
+    }
+
+    #[test]
+    fn number_words_all_languages() {
+        let durs = [
+            ("x zwei Stunden", 120),
+            ("x deux heures", 120),
+            ("x dos horas", 120),
+            ("x twee uur", 120),
+            ("x дві години", 120),
+            ("x drei Minuten", 3),
+            ("x une heure", 60),
+            ("x una hora", 60),
+            ("x een uur", 60),
+        ];
+        for (s, m) in durs {
+            assert_eq!((p(s).duration_min, p(s).title), (Some(m), "x".to_string()), "{s}");
+        }
+        let dates = [
+            ("x in zwei Tagen", 2),
+            ("x dans deux jours", 2),
+            ("x en dos días", 2),
+            ("x over twee dagen", 2),
+            ("x через два дні", 2),
+            ("x in fünf Tagen", 5),
+            ("x dans dix jours", 10),
+        ];
+        for (s, n) in dates {
+            assert_eq!(p(s).date, add_days(today(), n), "{s}");
+        }
+    }
+
+    #[test]
+    fn parts_of_day_all_languages() {
+        let cases = [
+            ("x heute Nacht", 20),
+            ("x am Morgen", 9),
+            ("x nachmittags", 14),
+            ("x abends", 19),
+            ("x le soir", 19),
+            ("x le matin", 9),
+            ("x l'après-midi", 14),
+            ("x esta tarde", 14),
+            ("x en la noche", 20),
+            ("x in de avond", 19),
+            ("x 's ochtends", 9),
+            ("x ввечері", 19),
+            ("x увечері", 19),
+            ("x зранку", 9),
+        ];
+        for (s, h) in cases {
+            let r = p(s);
+            assert_eq!((r.start, r.title.as_str()), (Some(t(h, 0)), "x"), "{s}");
+        }
+        // A part of day plus an hour: "abends um 8", "ввечері о 8", "'s avonds om 7".
+        assert_eq!(p("x abends um 8").start, Some(t(20, 0)));
+        assert_eq!(p("x ввечері о 8").start, Some(t(20, 0)));
+        assert_eq!(p("x 's avonds om 7").start, Some(t(19, 0)));
+        assert_eq!(p("x esta noche a las 9").start, Some(t(21, 0)));
+        // "tarde" on its own means "late".
+        assert_eq!(p("llegar tarde").start, None);
+    }
+
+    #[test]
+    fn compact_european_hours() {
+        // with a preposition or a date in front: always a time
+        assert_eq!(p("x à 2h").start, Some(t(14, 0)));
+        assert_eq!(p("x um 7h").start, Some(t(19, 0)));
+        assert_eq!(p("x demain 8h").start, Some(t(8, 0)));
+        // glued "uhr" / "uur" is unambiguous
+        assert_eq!(p("x 9uhr").start, Some(t(9, 0)));
+        assert_eq!(p("x 9uur").start, Some(t(9, 0)));
+        // with minutes from 6 o'clock, or 13+ on its own
+        assert_eq!(p("x 7h45").start, Some(t(7, 45)));
+        assert_eq!(p("x 18h").start, Some(t(18, 0)));
+        // otherwise a duration, as before
+        for (s, m) in [("x 1h30", 90), ("x 3h", 180), ("x 8h", 480)] {
+            let r = p(s);
+            assert_eq!((r.start, r.duration_min), (None, Some(m)), "{s}");
+        }
+        assert_eq!(p("x 25h").start, None);
+        assert_eq!(p("x 15h75").start, None);
+    }
+
+    #[test]
+    fn hour_words_after_13_are_times() {
+        assert_eq!(p("x 15 heures").start, Some(t(15, 0)));
+        assert_eq!(p("x 15 uur").start, Some(t(15, 0)));
+        assert_eq!(p("x 17 часов").start, Some(t(17, 0)));
+        // small numbers stay durations without a preposition
+        assert_eq!(p("x 2 heures").duration_min, Some(120));
+        assert_eq!(p("x 2 uur").duration_min, Some(120));
+        assert_eq!(p("x 2 heures").start, None);
+    }
+
+    #[test]
+    fn spanish_preposition_pairs_are_absorbed() {
+        for s in ["x a las 15", "x sobre las 15", "x hacia las 15", "x desde las 15"] {
+            let r = p(s);
+            assert_eq!((r.start, r.title.as_str()), (Some(t(15, 0)), "x"), "{s}");
+        }
+        // "las" alone is not a preposition
+        assert_eq!(p("las 15 velas").start, None);
+        assert_eq!(p("las 15 velas").title, "las 15 velas");
+    }
+
+    #[test]
+    fn strict_prepositions_at_start_or_after_date() {
+        assert_eq!(p("à 5 cours de yoga").start, Some(t(17, 0)));
+        assert_eq!(p("demain à 5 cours").start, Some(t(17, 0)));
+        assert_eq!(p("cours de yoga à 5 élèves").start, None);
+        let r = p("de 9 a 13 turno");
+        assert_eq!((r.start, r.end), (Some(t(9, 0)), Some(t(13, 0))));
+        // a following date word confirms the time
+        let r = p("cours à 5 demain");
+        assert_eq!((r.start, r.date, r.title.as_str()), (Some(t(17, 0)), Some(d(2026, 11, 16)), "cours"));
+    }
+
+    #[test]
+    fn hashtag_tokenizer_handles_apostrophes() {
+        let r = p("Run #здоров'я tomorrow");
+        assert_eq!((r.category, r.title.as_str()), (Some(Category::Health), "Run"));
+        // An apostrophe that does not sit between letters ends the tag.
+        let r = p("#work's done");
+        assert_eq!(r.category, None);
+        assert_eq!(p("#work' done").category, Some(Category::Work));
+    }
+
+    #[test]
+    fn prio_and_title_cleanup_together() {
+        let r = p("Urgent: Meeting tomorrow at 3pm #work");
+        assert_eq!((r.priority, r.title.as_str(), r.category), (Pr::High, "Meeting", Some(Category::Work)));
+        let r = p("Deploy – asap – tomorrow");
+        assert_eq!((r.priority, r.title.as_str()), (Pr::High, "Deploy"));
+        let r = p("не важно");
+        assert_eq!((r.priority, r.title.as_str()), (Pr::Low, ""));
+        let r = p("urgent important");
+        assert_eq!((r.priority, r.title.as_str()), (Pr::High, "urgent"));
+    }
+
+    // --- adversarial round 2 ---------------------------------------------------
+
+    /// (title, date, start, end) in one tuple for compact table tests.
+    type Tdse = (String, Option<NaiveDate>, Option<NaiveTime>, Option<NaiveTime>);
+
+    fn tdse(s: &str) -> Tdse {
+        let r = p(s);
+        (r.title, r.date, r.start, r.end)
+    }
+
+    #[test]
+    fn adv2_english_titles_with_short_foreign_words() {
+        for s in [
+            "Meeting om Bob",
+            "Pay rent à Paris",
+            "Plan a trip",
+            "Call Dan",
+            "Lunch el Mono",
+            "Dinner at Le Bernardin",
+            "Watch El Camino",
+            "Read Le Monde",
+            "Concert la la land",
+            "Book van 3 days",
+            "Meeting van Dam",
+            "Meet van Gogh exhibit",
+            "Pour 2 drinks",
+            "Para 2 sailing",
+            "Am I late",
+            "Am 5 meeting",
+            "Meeting le 5",
+            "The Le Mans race",
+            "Hasta la vista",
+            "Watch over 3 days",
+            "Movie la vie en rose",
+            "Gym en route",
+            "Coffee y bagels",
+            "Project de 3 a 4 people",
+            "Rent a car voor 3 days",
+            "Buy une baguette",
+            "Elf movie night",
+            "Mar a Lago trip",
+            "Bruno Mars 2 tickets",
+            "May the force",
+            "Score 3-1 win",
+            "Team of 5 to 7 people",
+            "Chapters 3 to 5",
+            "Hello 7/11",
+            "Pay 1/2 rent",
+            "Shift 3-5",
+            "Halb Zeit",
+            "Pays half past due",
+        ] {
+            assert_eq!(tdse(s), (s.to_string(), None, None, None), "{s}");
+        }
+        for (s, title) in [
+            ("Lunch el Mono tomorrow", "Lunch el Mono"),
+            ("Visit El Paso tomorrow", "Visit El Paso"),
+            ("Lunch at Del Taco tomorrow", "Lunch at Del Taco"),
+            ("Del Taco tomorrow", "Del Taco"),
+            ("Avant-garde show tomorrow", "Avant-garde show"),
+            ("Sell van tomorrow", "Sell van"),
+            ("Pour concrete tomorrow", "Pour concrete"),
+        ] {
+            assert_eq!(tdse(s), (title.to_string(), Some(d(2026, 11, 16)), None, None), "{s}");
+        }
+        assert_eq!(tdse("Trip to Las Vegas on friday"), ("Trip to Las Vegas".into(), Some(d(2026, 11, 20)), None, None));
+        assert_eq!(tdse("Concert at La Scala at 8"), ("Concert at La Scala".into(), None, Some(t(8, 0)), None));
+        assert_eq!(tdse("Call Ana y Bob a las 5"), ("Call Ana y Bob".into(), None, Some(t(17, 0)), None));
+        assert_eq!(tdse("Ab workout at 5"), ("Ab workout".into(), None, Some(t(17, 0)), None));
+    }
+
+    #[test]
+    fn adv2_russian_titles_stay_put() {
+        for s in [
+            "Позвонить маме о 5 задачах",
+            "Встреча о проекте",
+            "Купить 2 хлеба",
+            "Сходить в магазин",
+            "Лекция у профессора",
+            "Заехать к маме",
+            "Фильм о любви",
+            "Встреча с де Голлем",
+            "Встреча с Ла Скала",
+            "Встреча et cetera",
+            "Купить en масло",
+            "Встреча с Колей",
+            "Встреча с 5 друзьями",
+            "Книга 1984",
+            "Купить 10 яиц",
+            "Пробежка 5 км",
+            "Отправить письмо до 18",
+            "Обсудить что важно для клиента",
+        ] {
+            let r = p(s);
+            assert_eq!((r.title.as_str(), r.date, r.start, r.priority), (s, None, None, Pr::None), "{s}");
+        }
+    }
+
+    #[test]
+    fn adv2_russian_day_counts_are_not_pm() {
+        // "дня" is both "p.m." ("в 3 дня") and "days" ("на 3 дня").
+        for s in ["Поездка на 3 дня", "Командировка 3 дня", "3 дня назад", "Поездка на 2-3 дня", "Отпуск на два дня"] {
+            assert_eq!(tdse(s), (s.to_string(), None, None, None), "{s}");
+        }
+        let r = p("Отпуск на 2 дня в пятницу");
+        assert_eq!((r.title.as_str(), r.date, r.start, r.all_day), ("Отпуск на 2 дня", Some(d(2026, 11, 20)), None, true));
+        // ... while the afternoon reading still works after a preposition or a date.
+        assert_eq!(tdse("в 3 дня обед"), ("обед".into(), None, Some(t(15, 0)), None));
+        assert_eq!(tdse("завтра в 3 дня"), ("".into(), Some(d(2026, 11, 16)), Some(t(15, 0)), None));
+        assert_eq!(tdse("около 3 дня обед"), ("обед".into(), None, Some(t(15, 0)), None));
+        assert_eq!(tdse("Обід о 3 дня"), ("Обід".into(), None, Some(t(15, 0)), None));
+        assert_eq!(tdse("Встреча в 2 часа дня"), ("Встреча".into(), None, Some(t(14, 0)), None));
+        assert_eq!(tdse("с 2 до 3 дня встреча"), ("встреча".into(), None, Some(t(14, 0)), Some(t(15, 0))));
+        assert_eq!(tdse("в 3:30 дня"), ("".into(), None, Some(t(15, 30)), None));
+    }
+
+    #[test]
+    fn adv2_quantities_after_time_prepositions() {
+        for s in ["Забег в 5 км", "Скидка в 10 %", "Урок в 10 классе", "Run at 5 km pace", "Купить в 2 раза больше"] {
+            assert_eq!(tdse(s), (s.to_string(), None, None, None), "{s}");
+        }
+        assert_eq!(tdse("Встреча в 5"), ("Встреча".into(), None, Some(t(17, 0)), None));
+        assert_eq!(tdse("Run at 5 tomorrow"), ("Run".into(), Some(d(2026, 11, 16)), Some(t(17, 0)), None));
+    }
+
+    #[test]
+    fn adv2_ranges_ending_on_a_24h_clock_start_in_the_morning() {
+        assert_eq!(tdse("Schicht von 6 bis 14 Uhr"), ("Schicht".into(), None, Some(t(6, 0)), Some(t(14, 0))));
+        assert_eq!(tdse("Dienst van 7 tot 15"), ("Dienst".into(), None, Some(t(7, 0)), Some(t(15, 0))));
+        assert_eq!(tdse("7 to 15 shift"), ("shift".into(), None, Some(t(7, 0)), Some(t(15, 0))));
+        assert_eq!(p("Schicht von 6 bis 14 Uhr").duration_min, Some(480));
+        // the afternoon guess stays for 12-hour ranges
+        assert_eq!(tdse("tomorrow 3-5 call"), ("call".into(), Some(d(2026, 11, 16)), Some(t(15, 0)), Some(t(17, 0))));
+        assert_eq!(tdse("from 2 to 4 tea"), ("tea".into(), None, Some(t(14, 0)), Some(t(16, 0))));
+        assert_eq!(tdse("1-3pm call"), ("call".into(), None, Some(t(13, 0)), Some(t(15, 0))));
+        assert_eq!(tdse("Turno de 8 a 16"), ("Turno".into(), None, Some(t(8, 0)), Some(t(16, 0))));
+        assert_eq!(tdse("Смена с 8 до 20"), ("Смена".into(), None, Some(t(8, 0)), Some(t(20, 0))));
+    }
+
+    #[test]
+    fn adv2_slash_numbers_are_not_hours() {
+        assert_eq!(tdse("Vuelo el 3/12 a las 6:45"), ("Vuelo el 3/12".into(), None, Some(t(6, 45)), None));
+        assert_eq!(tdse("Vol le 3/12 à 6h45"), ("Vol le 3/12".into(), None, Some(t(6, 45)), None));
+        assert_eq!(tdse("Anna tomorrow 12/1"), ("Anna 12/1".into(), Some(d(2026, 11, 16)), None, None));
+        assert_eq!(tdse("Pay 1/2 rent at 5"), ("Pay 1/2 rent".into(), None, Some(t(17, 0)), None));
+    }
+
+    #[test]
+    fn adv2_item_spans_are_not_time_ranges() {
+        for s in ["Read pages 10 to 20", "Read pages 10-20", "Kapitel 10-12 lesen", "Ejercicios 10 a 20", "Episodes 7-9"] {
+            assert_eq!(tdse(s), (s.to_string(), None, None, None), "{s}");
+        }
+        assert_eq!(tdse("Work 9-17"), ("Work".into(), None, Some(t(9, 0)), Some(t(17, 0))));
+        // an explicit preposition still makes it a time
+        assert_eq!(tdse("pages from 10 to 12"), ("pages".into(), None, Some(t(10, 0)), Some(t(12, 0))));
+    }
+
+    #[test]
+    fn adv2_fractional_clock_times() {
+        assert_eq!(tdse("Meeting at half past 5"), ("Meeting".into(), None, Some(t(17, 30)), None));
+        assert_eq!(tdse("Meeting half past five pm"), ("Meeting".into(), None, Some(t(17, 30)), None));
+        assert_eq!(tdse("Call at quarter to 9"), ("Call".into(), None, Some(t(8, 45)), None));
+        assert_eq!(tdse("Standup quarter past 10 tomorrow"), ("Standup".into(), Some(d(2026, 11, 16)), Some(t(10, 15)), None));
+        // German "halb 5" is 4:30 (the half hour *before* five)
+        assert_eq!(tdse("Kita abholen um halb 5"), ("Kita abholen".into(), None, Some(t(16, 30)), None));
+        assert_eq!(tdse("Frühstück morgens um halb 8"), ("Frühstück".into(), None, Some(t(7, 30)), None));
+        assert_eq!(tdse("Treffen um halb 12"), ("Treffen".into(), None, Some(t(11, 30)), None));
+        assert_eq!(tdse("morgen halb 3 Zahnarzt"), ("Zahnarzt".into(), Some(d(2026, 11, 16)), Some(t(14, 30)), None));
+        assert_eq!(tdse("um halb 1 Uhr Mittag"), ("Mittag".into(), None, Some(t(12, 30)), None));
+        // Spanish / French "y media", "et demie", "y cuarto"
+        assert_eq!(tdse("Tren mañana a las 8 y media"), ("Tren".into(), Some(d(2026, 11, 16)), Some(t(8, 30)), None));
+        assert_eq!(tdse("Llamada a las 5 y cuarto"), ("Llamada".into(), None, Some(t(17, 15)), None));
+        assert_eq!(tdse("a la una y media"), ("".into(), None, Some(t(13, 30)), None));
+        assert_eq!(tdse("Cours à 8 heures et demie"), ("Cours".into(), None, Some(t(8, 30)), None));
+        assert_eq!(tdse("Cours à 8h et demie"), ("Cours".into(), None, Some(t(8, 30)), None));
+        assert_eq!(tdse("demain 9h et quart réunion"), ("réunion".into(), Some(d(2026, 11, 16)), Some(t(9, 15)), None));
+        // durations with halves are untouched
+        assert_eq!(p("half an hour walk").duration_min, Some(30));
+        assert_eq!(p("Halbe Stunde Pause").duration_min, Some(30));
+        assert_eq!(p("una hora y media").duration_min, Some(90));
+        assert_eq!(p("Gym durante 1 hora y media").duration_min, Some(90));
+        let r = p("Film 2h et demie");
+        assert_eq!((r.title.as_str(), r.duration_min, r.start), ("Film", Some(150), None));
+        // Dutch "om half 3" (2:30) is deliberately left alone
+        assert_eq!(p("x om half 3").start, None);
+    }
+
+    #[test]
+    fn adv2_foreign_before_and_from() {
+        let fri = Some(d(2026, 11, 20));
+        assert_eq!(tdse("Payer le loyer avant vendredi"), ("Payer le loyer".into(), fri, None, None));
+        assert_eq!(tdse("Rendre le rapport avant le 3 décembre"), ("Rendre le rapport".into(), Some(d(2026, 12, 3)), None, None));
+        assert_eq!(tdse("Pagar antes del viernes"), ("Pagar".into(), fri, None, None));
+        assert_eq!(tdse("Pagar hasta el viernes"), ("Pagar".into(), fri, None, None));
+        let r = p("Tâche: payer le loyer avant vendredi");
+        assert_eq!((r.kind, r.title.as_str(), r.date), (Kind::Task, "payer le loyer", fri));
+        assert_eq!(tdse("Treffen ab 18 Uhr"), ("Treffen".into(), None, Some(t(18, 0)), None));
+        assert_eq!(tdse("Party ab 20"), ("Party".into(), None, Some(t(20, 0)), None));
+        assert_eq!(tdse("ab 5 Leute"), ("ab 5 Leute".into(), None, None, None));
+    }
+
+    #[test]
+    fn adv2_bangs_next_to_other_punctuation() {
+        for s in ["Really?!!", "What?!!!", "Hello world !!!?", "buy milk!!", "wow!!!", "!!task"] {
+            let r = p(s);
+            assert_eq!((r.title.as_str(), r.priority, r.kind), (s, Pr::None, Kind::Event), "{s}");
+        }
+        assert_eq!((p("Call mom (!!!)").title, p("Call mom (!!!)").priority), ("Call mom".to_string(), Pr::High));
+        assert_eq!((p("Call (!!) mom").title, p("Call (!!) mom").priority), ("Call mom".to_string(), Pr::Medium));
+        assert_eq!((p("buy milk !!.").title, p("buy milk !!.").priority), ("buy milk".to_string(), Pr::Medium));
+    }
+
+    #[test]
+    fn adv2_priority_words_take_their_bang() {
+        for (s, title, pr) in [
+            ("important!!!", "", Pr::High),
+            ("Call mom urgent!", "Call mom", Pr::High),
+            ("Call mom urgent!!", "Call mom", Pr::High),
+            ("mom urgent!?", "mom", Pr::High),
+            ("Отчёт не срочно!", "Отчёт", Pr::Low),
+            ("Steuer wichtig!", "Steuer", Pr::High),
+        ] {
+            let r = p(s);
+            assert_eq!((r.title.as_str(), r.priority), (title, pr), "{s}");
+        }
+    }
+
+    #[test]
+    fn adv2_edge_priority_words() {
+        // "важно" / "важливо" / "wichtig" count at the start or the end, not inside a sentence.
+        for s in ["Обсудить что важно для клиента", "Was wichtig ist besprechen", "Сказати що важливо для нас"] {
+            let r = p(s);
+            assert_eq!((r.title.as_str(), r.priority), (s, Pr::None), "{s}");
+        }
+        for (s, title, pr) in [
+            ("Это важно", "Это", Pr::High),
+            ("важно: купить билеты", "купить билеты", Pr::High),
+            ("важливо оплатити рахунок", "оплатити рахунок", Pr::High),
+            ("Termin wichtig morgen", "Termin", Pr::High),
+            ("не важно позвонить", "позвонить", Pr::Low),
+            ("Это не важно", "Это", Pr::Low),
+            ("nicht wichtig", "", Pr::Low),
+            // adverbs still count anywhere
+            ("Позвонить срочно маме", "Позвонить маме", Pr::High),
+        ] {
+            let r = p(s);
+            assert_eq!((r.title.as_str(), r.priority), (title, pr), "{s}");
+        }
+    }
+
+    #[test]
+    fn adv2_markdown_checklist_prefix() {
+        for (s, title) in [("- [ ] fix", "fix"), ("- [] fix tomorrow", "fix"), ("-  [ ] spaced", "spaced"), ("[ ] [ ] x", "x")] {
+            let r = p(s);
+            assert_eq!((r.kind, r.title.as_str()), (Kind::Task, title), "{s}");
+        }
+        assert_eq!(p("- [] fix tomorrow").date, Some(d(2026, 11, 16)));
+    }
+
+    #[test]
+    fn adv2_priority_and_task_markers_together() {
+        for (s, kind, title, pr) in [
+            ("! task !!", Kind::Task, "task", Pr::Medium),
+            ("!!!", Kind::Event, "", Pr::High),
+            ("!!", Kind::Event, "", Pr::Medium),
+            ("!", Kind::Task, "", Pr::None),
+            ("!!!!", Kind::Event, "", Pr::High),
+            ("!!!!!!!!!!", Kind::Event, "", Pr::High),
+            ("!!! !!!", Kind::Event, "", Pr::High),
+            ("! !!", Kind::Task, "", Pr::Medium),
+            ("! buy milk", Kind::Task, "buy milk", Pr::None),
+            ("! buy milk !!", Kind::Task, "buy milk", Pr::Medium),
+            ("! buy milk !!!", Kind::Task, "buy milk", Pr::High),
+            ("!! buy milk", Kind::Event, "buy milk", Pr::Medium),
+            ("!p1 fix bug", Kind::Task, "fix bug", Pr::High),
+            ("p1", Kind::Event, "", Pr::High),
+            ("p1 fix bug", Kind::Event, "fix bug", Pr::High),
+            ("fix bug p1", Kind::Event, "fix bug", Pr::High),
+            ("Call p1 Dan", Kind::Event, "Call Dan", Pr::High),
+            ("task fix bug p2", Kind::Task, "fix bug", Pr::Medium),
+            ("task: p1", Kind::Task, "", Pr::High),
+            ("task !!! fix server", Kind::Task, "fix server", Pr::High),
+            ("todo: !! fix", Kind::Task, "fix", Pr::Medium),
+            ("- !!! fix", Kind::Task, "fix", Pr::High),
+            ("[ ] !! buy milk", Kind::Task, "buy milk", Pr::Medium),
+            ("- [ ] p3 fix", Kind::Task, "fix", Pr::Low),
+            ("Fix bug #p2 !!!", Kind::Event, "Fix bug", Pr::High),
+            ("!! p3", Kind::Event, "", Pr::Medium),
+            ("задача !!! починить сервер", Kind::Task, "починить сервер", Pr::High),
+            ("Aufgabe: Steuer !!", Kind::Task, "Steuer", Pr::Medium),
+        ] {
+            let r = p(s);
+            assert_eq!((r.kind, r.title.as_str(), r.priority), (kind, title, pr), "{s}");
+        }
+        let r = p("! tomorrow call mom !!!");
+        assert_eq!((r.kind, r.title.as_str(), r.date, r.priority, r.all_day), (Kind::Task, "call mom", Some(d(2026, 11, 16)), Pr::High, false));
+        let r = p("Fix p1 server tomorrow at 5");
+        assert_eq!((r.title.as_str(), r.start, r.priority), ("Fix server", Some(t(17, 0)), Pr::High));
+    }
+
+    #[test]
+    fn adv2_native_speaker_phrases() {
+        let mon = Some(d(2026, 11, 16));
+        let tue = Some(d(2026, 11, 17));
+        let wed = Some(d(2026, 11, 18));
+        let fri = Some(d(2026, 11, 20));
+        let sat = Some(d(2026, 11, 21));
+        type Case<'a> = (&'a str, &'a str, Option<NaiveDate>, Option<NaiveTime>, Option<NaiveTime>);
+        let cases: &[Case] = &[
+            // German
+            ("Termin morgen um 15 Uhr", "Termin", mon, Some(t(15, 0)), None),
+            ("Zahnarzt am Freitag um 10", "Zahnarzt", fri, Some(t(10, 0)), None),
+            ("Meeting nächste Woche Dienstag", "Meeting", tue, None, None),
+            ("Geburtstag Oma am 3. Dezember", "Geburtstag Oma", Some(d(2026, 12, 3)), None, None),
+            ("Arzttermin 16.11. 9:30", "Arzttermin", mon, Some(t(9, 30)), None),
+            ("Präsentation übermorgen 14-15 Uhr", "Präsentation", tue, Some(t(14, 0)), Some(t(15, 0))),
+            ("Telefonat 30 Min um 9", "Telefonat", None, Some(t(9, 0)), Some(t(9, 30))),
+            ("Einkaufen heute Abend", "Einkaufen", Some(today()), Some(t(19, 0)), None),
+            // French
+            ("Rendez-vous chez le médecin demain à 10h", "Rendez-vous chez le médecin", mon, Some(t(10, 0)), None),
+            ("Déjeuner avec Marie vendredi à midi", "Déjeuner avec Marie", fri, Some(t(12, 0)), None),
+            ("Réunion lundi prochain 14h-15h30", "Réunion", Some(d(2026, 11, 23)), Some(t(14, 0)), Some(t(15, 30))),
+            ("Anniversaire de Paul le 3 décembre", "Anniversaire de Paul", Some(d(2026, 12, 3)), None, None),
+            ("Ciné à 20h30 samedi", "Ciné", sat, Some(t(20, 30)), None),
+            ("Faire les courses demain matin", "Faire les courses", mon, Some(t(9, 0)), None),
+            // Spanish
+            ("Cita con el dentista mañana a las 10", "Cita con el dentista", mon, Some(t(10, 0)), None),
+            ("Comida con Ana el viernes a las 2", "Comida con Ana", fri, Some(t(14, 0)), None),
+            ("Reunión el lunes de 9 a 11", "Reunión", mon, Some(t(9, 0)), Some(t(11, 0))),
+            ("Cumpleaños de mamá el 3 de diciembre", "Cumpleaños de mamá", Some(d(2026, 12, 3)), None, None),
+            ("Cena a las 9 de la noche", "Cena", None, Some(t(21, 0)), None),
+            ("Pagar el alquiler pasado mañana", "Pagar el alquiler", tue, None, None),
+            // Dutch
+            ("Afspraak bij de tandarts morgen om 10 uur", "Afspraak bij de tandarts", mon, Some(t(10, 0)), None),
+            ("Lunch met Sanne vrijdag om 12:30", "Lunch met Sanne", fri, Some(t(12, 30)), None),
+            ("Vergadering maandag van 9 tot 11", "Vergadering", mon, Some(t(9, 0)), Some(t(11, 0))),
+            ("Verjaardag oma op 3 december", "Verjaardag oma", Some(d(2026, 12, 3)), None, None),
+            ("Bellen met Piet morgenochtend", "Bellen met Piet", mon, Some(t(9, 0)), None),
+            // Ukrainian
+            ("Зустріч завтра о 10", "Зустріч", mon, Some(t(10, 0)), None),
+            ("Нарада у понеділок о 9:30", "Нарада", mon, Some(t(9, 30)), None),
+            ("Обід з Олею в п'ятницю о 13", "Обід з Олею", fri, Some(t(13, 0)), None),
+            ("Лікар післязавтра о 8 ранку", "Лікар", tue, Some(t(8, 0)), None),
+            ("Зустріч з 10 до 12 у середу", "Зустріч", wed, Some(t(10, 0)), Some(t(12, 0))),
+            // Russian
+            ("Тренировка в среду в 19:00", "Тренировка", wed, Some(t(19, 0)), None),
+            ("Созвон с Петей в пн в 11", "Созвон с Петей", mon, Some(t(11, 0)), None),
+            ("Поход в кино в пт вечером", "Поход в кино", fri, Some(t(19, 0)), None),
+            ("Обед у мамы в субботу", "Обед у мамы", sat, None, None),
+            ("Встреча на 2 часа в 15", "Встреча", None, Some(t(15, 0)), Some(t(17, 0))),
+        ];
+        for (s, title, date, start, end) in cases {
+            assert_eq!(tdse(s), (title.to_string(), *date, *start, *end), "{s}");
+        }
+    }
+
+    #[test]
+    fn adv2_fuzz_never_panics() {
+        let vocab: Vec<&str> = "! !! !!! p1 p2 p3 #high #p1 #работа ' 's - – : . , / ( ) [ ] @ a la las \
+            le el de del du en y et und и à am pm h 0 1 2 3 5 7 9 12 13 14 23 24 25 59 60 99 999 9999 \
+            0:00 24:00 12:60 1.5 1,5 1h30 15h 15h30 9u30 2026-11-20 31.02 29.02 12.11.2026 1st 31st nov \
+            ноября mei mai tomorrow завтра morgen mañana next every каждый tous les lundis los lunes in \
+            через dans over dentro days дня tagen week year an halb half past quarter to till um op van \
+            tot bis von ab avant antes hasta с до з по о в на за около midi noon midnight o'clock uhr \
+            uur heures часа годині утра вечера abends de la tarde du soir morning tonight вечером urgent \
+            important asap срочно важно wichtig не not nicht task todo задача [] сделать pages km % раза \
+            media cuarto demie quart Bob Встреча 🎉 é ʼ ’"
+            .split(' ')
+            .filter(|w| !w.is_empty())
+            .collect();
+        let dates = [today(), NaiveDate::MIN, NaiveDate::MAX, d(2024, 2, 29), d(2026, 12, 31)];
+        let mut st: u64 = 0x9E37_79B9_7F4A_7C15;
+        let mut rnd = move || {
+            st ^= st << 13;
+            st ^= st >> 7;
+            st ^= st << 17;
+            st
+        };
+        for it in 0..30_000 {
+            let mut s = String::new();
+            for _ in 0..(rnd() % 8) {
+                s.push_str(vocab[(rnd() % vocab.len() as u64) as usize]);
+                if rnd() % 4 != 0 {
+                    s.push(' ');
+                }
+            }
+            let day = dates[it % dates.len()];
+            let r = parse(&s, day);
+            assert_eq!(r.title, r.title.trim(), "{s:?}");
+            if let Some(now) = day.and_hms_opt(23, 30, 0) {
+                let (a, b, _) = resolve_event(&r, now, 60);
+                assert!(b >= a, "{s:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn event_only_parsing_keeps_task_words() {
+        let r = parse_event("task call bank fri !!", d(2026, 11, 16));
+        assert_eq!(r.kind, Kind::Event);
+        assert!(r.title.to_lowercase().starts_with("task call bank"), "{}", r.title);
+        assert!(r.all_day, "a dated event without a time is all-day");
+        let r = parse_event("сделать ремонт завтра", d(2026, 11, 16));
+        assert_eq!(r.kind, Kind::Event);
+        assert!(r.title.to_lowercase().starts_with("сделать ремонт"), "{}", r.title);
+    }
+
+    /// Every example shown in the quick-add hints must actually parse.
+    #[test]
+    fn hint_examples_parse_in_every_language() {
+        use crate::i18n::locale;
+        use crate::model::Lang;
+        let today = d(2026, 11, 16);
+        let quoted = |s: &str| -> Vec<String> {
+            let mut out = vec![];
+            let mut cur: Option<String> = None;
+            for ch in s.chars() {
+                match (ch, cur.as_mut()) {
+                    ('“' | '«' | '„' | '‘', None) => cur = Some(String::new()),
+                    ('”' | '»' | '“' | '’', Some(_)) => out.push(cur.take().unwrap()),
+                    (c, Some(buf)) => buf.push(c),
+                    _ => {}
+                }
+            }
+            out.into_iter().map(|x| x.trim_matches(|c: char| c.is_whitespace() || c == '\u{202F}').to_string()).collect()
+        };
+        for lang in Lang::ALL {
+            let tr = &locale(lang).tr;
+            for (hint, tasks) in [(tr.palette_hint, true), (tr.palette_hint_events, false)] {
+                let ex = quoted(hint);
+                assert_eq!(ex.len(), 3, "{lang:?}: {hint}");
+                for e in ex {
+                    let p = if tasks { parse(&e, today) } else { parse_event(&e, today) };
+                    assert!(
+                        p.date.is_some() || p.start.is_some() || p.repeat != Repeat::None,
+                        "{lang:?}: example '{e}' parses to nothing ({p:?})"
+                    );
+                }
+            }
+        }
+    }
+
 }

@@ -1,0 +1,121 @@
+/* Round 18 — the quick-add panel (src/quick_add.rs). Its own small page: the 330 KB app
+   stylesheet isn't loaded here. On a Mac the glass is native (an NSVisualEffectView under a
+   page that draws no background); Windows gets a solid panel. Light / dark follow Mono's
+   theme (data-theme), and the system's while that is Auto. Nothing here repeats or loops. */
+
+:root {
+  color-scheme: light dark;
+  --fg: rgba(0, 0, 0, .86);
+  --fg-2: rgba(0, 0, 0, .52);
+  --fg-3: rgba(0, 0, 0, .34);
+  --edge: rgba(255, 255, 255, .6);
+  --rule: rgba(0, 0, 0, .12);
+  --kbd: rgba(0, 0, 0, .06);
+  --solid: rgba(248, 248, 250, .98);
+}
+:root[data-theme="dark"] {
+  --fg: rgba(255, 255, 255, .92);
+  --fg-2: rgba(255, 255, 255, .58);
+  --fg-3: rgba(255, 255, 255, .36);
+  --edge: rgba(255, 255, 255, .14);
+  --rule: rgba(255, 255, 255, .14);
+  --kbd: rgba(255, 255, 255, .09);
+  --solid: rgba(36, 36, 40, .98);
+}
+@media (prefers-color-scheme: dark) {
+  :root[data-theme="system"] {
+    --fg: rgba(255, 255, 255, .92);
+    --fg-2: rgba(255, 255, 255, .58);
+    --fg-3: rgba(255, 255, 255, .36);
+    --edge: rgba(255, 255, 255, .14);
+    --rule: rgba(255, 255, 255, .14);
+    --kbd: rgba(255, 255, 255, .09);
+    --solid: rgba(36, 36, 40, .98);
+  }
+}
+
+html, body {
+  margin: 0;
+  height: 100%;
+  overflow: hidden;
+  background: transparent;
+  -webkit-user-select: none;
+  user-select: none;
+  cursor: default;
+}
+body {
+  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+  font-size: calc(13px * var(--ts, 1));
+  color: var(--fg);
+  -webkit-font-smoothing: antialiased;
+}
+#main { height: 100%; }
+
+.qa {
+  position: fixed;
+  inset: 0;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 7px;
+  padding: 13px 18px 12px;
+  border-radius: 16px;
+  /* A hairline of light along the glass's edge (the shape itself is the native view's). */
+  box-shadow: inset 0 0 0 .5px var(--edge);
+}
+html.windows .qa {
+  border-radius: 10px;
+  background: var(--solid);
+  box-shadow: inset 0 0 0 1px var(--rule);
+}
+
+.qa-field { display: flex; align-items: center; gap: 12px; min-width: 0; }
+.qa-ic { flex: none; display: flex; color: var(--fg-2); }
+#qa-input {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  outline: 0;
+  background: transparent;
+  color: var(--fg);
+  caret-color: var(--fg);
+  font: inherit;
+  font-size: calc(22px * var(--ts, 1));
+  line-height: 1.25;
+  letter-spacing: -.012em;
+  -webkit-user-select: text;
+  user-select: text;
+}
+#qa-input::placeholder { color: var(--fg-3); }
+
+.qa-line {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  min-height: calc(18px * var(--ts, 1));
+  padding-left: 32px;
+  white-space: nowrap;
+  color: var(--fg-2);
+}
+.qa-dot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--dl, #8a8a8f); }
+/* The calendar's colour for a dark panel (set beside --dl on the dot itself). */
+:root[data-theme="dark"] .qa-dot { background: var(--dd, #9c9ca0); }
+@media (prefers-color-scheme: dark) { :root[data-theme="system"] .qa-dot { background: var(--dd, #9c9ca0); } }
+.qa-task { flex: none; display: flex; color: var(--fg-2); }
+/* Short of room, the title gives way first: the day and the time are what you check. */
+.qa-title { flex: 0 3 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--fg); font-weight: 560; }
+.qa-chips { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; font-variant-numeric: tabular-nums; }
+.qa-hint { color: var(--fg-3); overflow: hidden; text-overflow: ellipsis; }
+.qa-kbd {
+  flex: none;
+  margin-left: auto;
+  padding: 1px 6px;
+  border-radius: 5px;
+  background: var(--kbd);
+  color: var(--fg-3);
+  font-size: calc(11px * var(--ts, 1));
+}

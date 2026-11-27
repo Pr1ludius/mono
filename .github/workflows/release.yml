@@ -1,0 +1,343 @@
+# Builds the desktop apps and publishes them on a GitHub Release.
+#
+#   git tag v0.2.0 && git push --tags      → builds, then a release "Mono 0.2.0" with the files
+#   Actions → Release → Run workflow       → builds only (the files are kept as run artifacts)
+#
+# Release files (stable names, so the website can link to …/releases/latest/download/<name>):
+#   Mono-macOS.dmg  Mono-macOS.zip  Mono-Windows-Setup.exe  Mono-Windows.zip  SHA256SUMS.txt
+# and, when the MONO_UPDATE_KEY secret is set, Mono-update-<version>.tar.gz: the signed update
+# folder for the apps' updater (the "update" job; docs/RELEASING.md, "How to ship an update").
+# See docs/RELEASING.md.
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  version:
+    name: Version
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.v.outputs.version }}
+      number: ${{ steps.v.outputs.number }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: v
+        name: Read the version from Cargo.toml
+        shell: bash
+        run: |
+          version=$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -n 1)
+          if [ -z "$version" ]; then echo "::error::No version in Cargo.toml"; exit 1; fi
+          # A tag must match the app's own version, or the release would be mislabelled.
+          if [ "$GITHUB_REF_TYPE" = "tag" ] && [ "$GITHUB_REF_NAME" != "v$version" ]; then
+            echo "::error::Tag $GITHUB_REF_NAME doesn't match version $version in Cargo.toml (expected v$version)."
+            exit 1
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "number=${version%%-*}" >> "$GITHUB_OUTPUT"
+
+  macos:
+    name: macOS app
+    needs: version
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin,x86_64-apple-darwin
+      - uses: Swatinem/rust-cache@v2
+      - name: Build Mono.app (Apple silicon + Intel)
+        env:
+          # The Dock tile plug-in (the dark icon while Mono is quit): fail rather than ship without.
+          MONO_REQUIRE_DOCKTILE: "1"
+          # The app's own version (Settings → About, the updater) and Info.plist's: the tag's.
+          MONO_VERSION: ${{ needs.version.outputs.version }}
+        run: ./build-desktop.sh --universal
+      - name: Check the bundle
+        run: |
+          lipo -info dist-desktop/Mono.app/Contents/MacOS/Mono
+          codesign --verify --deep --strict --verbose=2 dist-desktop/Mono.app
+          plutil -lint dist-desktop/Mono.app/Contents/Info.plist
+          # The Dock tile plug-in: universal, signed, and named in the app's Info.plist.
+          tile=dist-desktop/Mono.app/Contents/PlugIns/MonoDockTile.docktileplugin
+          for arch in arm64 x86_64; do lipo "$tile/Contents/MacOS/MonoDockTile" -verify_arch "$arch"; done
+          plutil -lint "$tile/Contents/Info.plist"
+          codesign --verify --strict --verbose=2 "$tile"
+          test "$(/usr/libexec/PlistBuddy -c 'Print :NSDockTilePlugIn' dist-desktop/Mono.app/Contents/Info.plist)" = MonoDockTile.docktileplugin
+      - name: Package .zip and .dmg
+        run: |
+          mkdir -p out dmg
+          # ditto keeps the bundle's signature and metadata intact.
+          ditto -c -k --sequesterRsrc --keepParent dist-desktop/Mono.app out/Mono-macOS.zip
+          ditto dist-desktop/Mono.app dmg/Mono.app
+          ln -s /Applications dmg/Applications
+          # hdiutil is occasionally "busy" on CI machines: try a few times.
+          for i in 1 2 3 4 5; do
+            hdiutil create -volname "Mono" -srcfolder dmg -fs HFS+ -format UDZO -ov out/Mono-macOS.dmg && break
+            if [ "$i" = 5 ]; then exit 1; fi
+            sleep 10
+          done
+          ls -l out
+      - uses: actions/upload-artifact@v4
+        with:
+          name: macos
+          path: out/*
+          if-no-files-found: error
+
+  windows:
+    name: Windows app
+    needs: version
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Build Mono.exe
+        shell: bash
+        env:
+          # build.rs embeds the icon and version with the SDK's rc.exe; fail rather than ship without.
+          MONO_REQUIRE_ICON: "1"
+          # The app's own version (Settings → About, the updater): the tag's.
+          MONO_VERSION: ${{ needs.version.outputs.version }}
+        # No RUSTFLAGS here or in the job: they would replace .cargo/config.toml's
+        # `+crt-static`, and Mono.exe would need VCRUNTIME140.dll again (checked next).
+        run: cargo build --locked --profile desktop --no-default-features --features desktop
+      - name: Check that Mono.exe needs no Visual C++ runtime DLL
+        shell: pwsh
+        run: |
+          # VCRUNTIME140.dll comes only with the Visual C++ Redistributable, not with Windows,
+          # and Mono doesn't ship it: the C runtime must be linked in (.cargo/config.toml).
+          $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
+          $dumpbin = & $vswhere -latest -products '*' -find 'VC\Tools\MSVC\**\bin\Hostx64\x64\dumpbin.exe' | Select-Object -First 1
+          if (-not $dumpbin) { Write-Output '::error::dumpbin.exe (MSVC build tools) not found'; exit 1 }
+          $deps = & $dumpbin /nologo /dependents target\desktop\mono.exe
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $deps
+          if ($deps -match 'vcruntime|msvcp') {
+            Write-Output '::error::Mono.exe imports the Visual C++ runtime DLLs (is +crt-static from .cargo/config.toml applied?)'
+            exit 1
+          }
+      - name: Make sure NSIS is there
+        shell: pwsh
+        run: |
+          if (-not (Get-Command makensis -ErrorAction SilentlyContinue)) {
+            $dir = Join-Path ${env:ProgramFiles(x86)} 'NSIS'
+            if (-not (Test-Path (Join-Path $dir 'makensis.exe'))) { choco install nsis -y --no-progress }
+            $dir | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding utf8
+          }
+      - name: Package .zip and installer
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          New-Item -ItemType Directory -Force -Path out, stage\Mono | Out-Null
+          Copy-Item target\desktop\mono.exe stage\Mono\Mono.exe
+          # The focus sounds' recordings (src/platform.rs, `ambient_file`).
+          New-Item -ItemType Directory -Force -Path stage\Mono\ambient | Out-Null
+          Copy-Item assets\sounds\ambient\*.m4a stage\Mono\ambient\
+          Copy-Item LICENSE stage\Mono\LICENSE.txt
+          # The Mono name and icon terms (GPL §7), next to the licence.
+          Copy-Item NOTICE.md stage\Mono\NOTICE.txt
+          Compress-Archive -Path stage\Mono -DestinationPath out\Mono-Windows.zip -Force
+          makensis /V3 /INPUTCHARSET UTF8 `
+            "/DVERSION=${{ needs.version.outputs.version }}" `
+            "/DVERSION_NUM=${{ needs.version.outputs.number }}" `
+            "/DSTAGE=$PWD\stage\Mono" `
+            "/DOUTFILE=$PWD\out\Mono-Windows-Setup.exe" `
+            packaging\windows\installer.nsi
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Get-ChildItem out
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows
+          path: out/*
+          if-no-files-found: error
+
+  # The update tool, built on a machine of its own: the signing key never shares a machine
+  # with a compiler, crates' build scripts or a toolchain action (docs/RELEASING.md, "The
+  # signing key").
+  update-tool:
+    name: Update tool
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Build mono-update
+        run: cargo build --release --locked --manifest-path tools/mono-update/Cargo.toml
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mono-update
+          path: tools/mono-update/target/release/mono-update
+          if-no-files-found: error
+
+  # The signed update folder (src/update.rs; docs/RELEASING.md, "How to ship an update"), made
+  # from the very files the two builds above packed: a cheap Linux job, nothing more on the
+  # macOS runner. Without the MONO_UPDATE_KEY secret it only says so. Only first-party
+  # actions here, no compiler: the one job that holds the key.
+  update:
+    name: Update files
+    needs: [version, macos, windows, update-tool]
+    runs-on: ubuntu-latest
+    outputs:
+      made: ${{ steps.make.outputs.made }}
+    steps:
+      - id: key
+        name: Is there an update signing key?
+        env:
+          MONO_UPDATE_KEY: ${{ secrets.MONO_UPDATE_KEY }}
+        run: |
+          if [ -n "$MONO_UPDATE_KEY" ]; then
+            echo "present=1" >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice::No MONO_UPDATE_KEY secret: no update files this time (docs/RELEASING.md, 'How to ship an update')."
+          fi
+      - uses: actions/checkout@v4
+        if: steps.key.outputs.present == '1'
+      - uses: actions/download-artifact@v4
+        if: steps.key.outputs.present == '1'
+        with:
+          name: macos
+          path: builds
+      - uses: actions/download-artifact@v4
+        if: steps.key.outputs.present == '1'
+        with:
+          name: windows
+          path: builds
+      - uses: actions/download-artifact@v4
+        if: steps.key.outputs.present == '1'
+        with:
+          name: mono-update
+          path: tool
+      - id: make
+        name: Make the signed update folder
+        if: steps.key.outputs.present == '1'
+        env:
+          MONO_UPDATE_KEY: ${{ secrets.MONO_UPDATE_KEY }}
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          tool=tool/mono-update
+          chmod +x "$tool"
+          # Exactly what users download: Mono.app from the .zip (ditto keeps the modes; the
+          # resource-fork folder __MACOSX lies beside it), the Windows folder from its .zip.
+          # unzip's exit code 1 is a warning only (e.g. a zip made on Windows with "\" in its
+          # names, which unzip turns into folders); the checks below look at the result.
+          unpack() {
+            unzip -q "$1" -d "$2" || { rc=$?; [ "$rc" -eq 1 ] || return "$rc"; echo "::warning::unzip warned about $1; checking what came out."; }
+          }
+          mkdir -p unpacked/macos unpacked/windows
+          unpack builds/Mono-macOS.zip unpacked/macos
+          unpack builds/Mono-Windows.zip unpacked/windows
+          for f in unpacked/macos/Mono.app/Contents/MacOS/Mono unpacked/windows/Mono/Mono.exe unpacked/windows/Mono/NOTICE.txt; do
+            if [ ! -f "$f" ]; then echo "::error::$f is missing after unzipping"; find unpacked -maxdepth 3; exit 1; fi
+          done
+          if ! ls unpacked/windows/Mono/ambient/*.m4a >/dev/null 2>&1; then echo "::error::the Windows zip has no ambient/*.m4a"; exit 1; fi
+          # Release notes in each language, if written: release-notes/<version>.json.
+          notes=()
+          if [ -f "release-notes/$VERSION.json" ]; then notes=(--notes "release-notes/$VERSION.json"); fi
+          "$tool" publish --version "$VERSION" "${notes[@]}" \
+            --macos unpacked/macos/Mono.app --windows unpacked/windows/Mono --out update
+          # The apps only trust the keys in src/links.rs: a release signed with another one
+          # would never be installed. Stop here rather than publish that.
+          pub=$("$tool" pubkey)
+          if ! grep -qF "\"$pub\"" src/links.rs; then
+            echo "::error file=src/links.rs::The MONO_UPDATE_KEY secret's public key ($pub) is not in UPDATE_KEYS in src/links.rs."
+            exit 1
+          fi
+          "$tool" verify --pubkey "$pub" --macos unpacked/macos/Mono.app --windows unpacked/windows/Mono update
+          mkdir -p out
+          tar -czf "out/Mono-update-$VERSION.tar.gz" -C update .
+          ls -l out
+          echo "made=1" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@v4
+        if: steps.key.outputs.present == '1'
+        with:
+          name: update
+          path: out/*
+          if-no-files-found: error
+
+  release:
+    name: Publish the release
+    if: github.ref_type == 'tag'
+    needs: [version, macos, windows, update]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: out
+          merge-multiple: true
+      - name: Checksums
+        working-directory: out
+        run: sha256sum Mono-* > SHA256SUMS.txt && cat SHA256SUMS.txt
+      - name: Create or update the release
+        working-directory: out
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          files=(Mono-macOS.dmg Mono-macOS.zip Mono-Windows-Setup.exe Mono-Windows.zip SHA256SUMS.txt)
+          # The signed update folder, when the update job made one.
+          if [ -f "Mono-update-$VERSION.tar.gz" ]; then files+=("Mono-update-$VERSION.tar.gz"); fi
+          # "0.3.0-beta.1" is a pre-release: …/releases/latest keeps pointing at the last stable one.
+          extra=()
+          case "$VERSION" in *-*) extra=(--prerelease) ;; esac
+          if gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release upload "$GITHUB_REF_NAME" "${files[@]}" --repo "$GITHUB_REPOSITORY" --clobber
+          else
+            gh release create "$GITHUB_REF_NAME" "${files[@]}" --repo "$GITHUB_REPOSITORY" \
+              --title "Mono $VERSION" --generate-notes --verify-tag "${extra[@]}"
+          fi
+
+  # TO BE CONFIGURED (docs/RELEASING.md, "Uploading to Cloudflare"): the update folder goes to
+  # R2 after the GitHub release is out (a Cloudflare hiccup never holds the release back, and
+  # no app installs a version whose downloads aren't published yet), only for a tag of a
+  # stable version — never "0.3.0-beta.1": every friend's Mono reads that folder — and only
+  # once the CLOUDFLARE_API_TOKEN secret exists. Set the CLOUDFLARE_ACCOUNT_ID secret and the
+  # repository variables MONO_R2_BUCKET (the bucket) and MONO_R2_PREFIX (the folder in it that
+  # `UPDATES` in src/links.rs points at, e.g. "mono") first.
+  upload:
+    name: Upload the update (to be configured)
+    if: github.ref_type == 'tag' && needs.update.outputs.made == '1' && !contains(needs.version.outputs.version, '-')
+    needs: [version, update, release]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: update
+          path: out
+      - name: Upload to Cloudflare R2 (to be configured)
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          BUCKET: ${{ vars.MONO_R2_BUCKET }}
+          PREFIX: ${{ vars.MONO_R2_PREFIX }}
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          if [ -z "$CLOUDFLARE_API_TOKEN" ]; then
+            echo "::notice::No CLOUDFLARE_API_TOKEN secret: upload Mono-update-$VERSION.tar.gz by hand (docs/RELEASING.md)."
+            exit 0
+          fi
+          if [ -z "$BUCKET" ] || [ -z "$CLOUDFLARE_ACCOUNT_ID" ]; then
+            echo "::error::Set the CLOUDFLARE_ACCOUNT_ID secret and the MONO_R2_BUCKET variable (docs/RELEASING.md)."
+            exit 1
+          fi
+          mkdir update && tar -xzf "out/Mono-update-$VERSION.tar.gz" -C update
+          put() { npx --yes wrangler@4 r2 object put "$BUCKET/${PREFIX:+$PREFIX/}$1" --file "update/$1" --remote --content-type "$2" --cache-control "$3"; }
+          # The files first (named by their content: never change, cache them for good), the
+          # manifest last, so an app never sees a manifest whose files aren't there yet. The
+          # two small files are cached only briefly: they change together with each release.
+          for f in update/files/*.gz; do put "files/$(basename "$f")" application/gzip "public, max-age=31536000, immutable"; done
+          put stable/latest.json.sig text/plain "public, max-age=60"
+          put stable/latest.json application/json "public, max-age=60"

@@ -1,25 +1,33 @@
-//! iCalendar (RFC 5545) import and export.
+//! iCalendar (RFC 5545) import and export, plus vCalendar 1.0 import.
 //!
 //! Lets users move events in and out of Google Calendar, Apple Calendar and
-//! anything else that speaks `.ics`. Only `VEVENT`s are handled; everything
-//! else (`VTODO`, `VALARM`, `VTIMEZONE`, …) is skipped safely.
+//! anything else that speaks `.ics` / `.vcs`. `VEVENT`s become events (each
+//! alarm becomes one of the event's reminders), `VTODO`s become tasks; everything
+//! else (`VJOURNAL`, `VTIMEZONE`, …) is skipped safely. A moved or cancelled single
+//! occurrence of a repeating event (a VEVENT with the series' UID and a RECURRENCE-ID)
+//! becomes an exdate of the series plus, unless cancelled, an event of its own.
 //!
 //! Times are kept as naive local times, matching the data model:
 //! * `DTSTART;VALUE=DATE:20261120` → all-day event,
-//! * `DTSTART;TZID=Europe/Moscow:20261120T100000` → taken as local wall time,
-//! * `DTSTART:20261120T070000Z` → converted from UTC with [`chrono::Local`],
+//! * `DTSTART;TZID=Europe/Moscow:20261120T100000` → converted from that zone to the app's clock
+//!   (IANA names, also behind a vendor prefix; Windows / Outlook names such as
+//!   `W. Europe Standard Time`; a city in an Outlook display name such as
+//!   `(UTC+01:00) Amsterdam, Berlin…`; else a `GMT+03:00` / `(UTC+03:00)` offset). EXDATE and
+//!   RECURRENCE-ID are converted the same way, so they still match their occurrences; an
+//!   unknown TZID is read as local wall time,
+//! * `DTSTART:20261120T070000Z` → converted from UTC to the app's clock (Settings time zone, else [`chrono::Local`]),
 //! * `DTSTART:20261120T100000` (floating) → local wall time.
 //!
 //! The importer never panics on malformed input; anything it cannot make
 //! sense of is skipped.
 
-use std::collections::HashSet;
+use std::collections::HashMap;
 
-use chrono::{
-    Datelike, Duration, Local, NaiveDate, NaiveDateTime, NaiveTime, TimeZone, Utc, Weekday,
-};
+use chrono::{Datelike, Duration, NaiveDate, NaiveDateTime, NaiveTime, Utc, Weekday};
+#[cfg(test)]
+use chrono::{Local, TimeZone};
 
-use crate::model::{Category, Data, Event, Repeat};
+use crate::model::{Data, Event, Priority, Repeat, Task};
 
 const PRODID: &str = "-//Mono//Calendar//EN";
 /// Maximum length of a physical line in octets, excluding the CRLF.
@@ -53,13 +61,18 @@ fn export_ics_at(data: &Data, stamp_utc: NaiveDateTime) -> String {
         push_folded(&mut out, line);
     }
     for ev in &data.events {
-        write_event(&mut out, ev, &stamp);
+        // Public holidays are computed by Mono, not the user's own data: leave them out.
+        if data.calendar(ev.calendar).is_some_and(crate::holiday_cal::is_holidays) {
+            continue;
+        }
+        let cal = data.calendar(ev.calendar).map(|c| crate::i18n::calendar_name(data.settings.lang, c)).unwrap_or_default();
+        write_event(&mut out, ev, &cal, &stamp);
     }
     push_folded(&mut out, "END:VCALENDAR");
     out
 }
 
-fn write_event(out: &mut String, ev: &Event, stamp: &str) {
+fn write_event(out: &mut String, ev: &Event, calendar: &str, stamp: &str) {
     push_folded(out, "BEGIN:VEVENT");
     push_folded(out, &format!("UID:{}@mono", ev.id));
     push_folded(out, &format!("DTSTAMP:{stamp}"));
@@ -95,13 +108,24 @@ fn write_event(out: &mut String, ev: &Event, stamp: &str) {
     if !ev.location.is_empty() {
         push_folded(out, &format!("LOCATION:{}", escape_text(&ev.location)));
     }
-    push_folded(out, &format!("CATEGORIES:{}", category_name(ev.category)));
+    if !calendar.is_empty() {
+        push_folded(out, &format!("CATEGORIES:{}", escape_text(calendar)));
+    }
+    if let Some(p) = priority_value(ev.priority) {
+        push_folded(out, &format!("PRIORITY:{p}"));
+    }
 
     if let Some(rule) = rrule_for(ev.repeat) {
         let mut line = format!("RRULE:{rule}");
         if let Some(until) = ev.repeat_until {
+            // UNTIL takes DTSTART's value type (RFC 5545 §3.3.10): a date for all-day events,
+            // else a local (floating, like DTSTART) date-time at the end of that day.
             line.push_str(";UNTIL=");
-            line.push_str(&fmt_date(until));
+            if ev.all_day {
+                line.push_str(&fmt_date(until));
+            } else {
+                line.push_str(&fmt_datetime(until.and_hms_opt(23, 59, 59).unwrap_or(until.and_time(NaiveTime::MIN))));
+            }
         }
         push_folded(out, &line);
 
@@ -121,7 +145,24 @@ fn write_event(out: &mut String, ev: &Event, stamp: &str) {
             }
         }
     }
+    for min in ev.reminders() {
+        push_folded(out, "BEGIN:VALARM");
+        push_folded(out, "ACTION:DISPLAY");
+        push_folded(out, &format!("DESCRIPTION:{}", escape_text(&ev.title)));
+        push_folded(out, &format!("TRIGGER:-PT{min}M"));
+        push_folded(out, "END:VALARM");
+    }
     push_folded(out, "END:VEVENT");
+}
+
+/// RFC 5545 PRIORITY for an importance (1 = highest, 9 = lowest).
+fn priority_value(p: Priority) -> Option<u8> {
+    match p {
+        Priority::None => None,
+        Priority::High => Some(1),
+        Priority::Medium => Some(5),
+        Priority::Low => Some(9),
+    }
 }
 
 fn rrule_for(repeat: Repeat) -> Option<&'static str> {
@@ -133,17 +174,6 @@ fn rrule_for(repeat: Repeat) -> Option<&'static str> {
         Repeat::Biweekly => Some("FREQ=WEEKLY;INTERVAL=2"),
         Repeat::Monthly => Some("FREQ=MONTHLY"),
         Repeat::Yearly => Some("FREQ=YEARLY"),
-    }
-}
-
-fn category_name(c: Category) -> &'static str {
-    match c {
-        Category::Work => "work",
-        Category::Personal => "personal",
-        Category::Focus => "focus",
-        Category::Health => "health",
-        Category::Social => "social",
-        Category::Other => "other",
     }
 }
 
@@ -198,22 +228,26 @@ fn push_folded(out: &mut String, line: &str) {
 // Import
 // ---------------------------------------------------------------------------
 
-/// Parses VEVENTs and appends them to data (ids via data.new_id()). Returns number of events imported.
-/// Skip events that already exist with the same title+start (avoid duplicate import).
-pub fn import_ics(text: &str, data: &mut Data) -> usize {
-    let mut imported = 0usize;
+/// Parses an iCalendar (2.0) or vCalendar (1.0) document.
+///
+/// Returns the calendar name (`X-WR-CALNAME`, first one wins), every usable
+/// `VEVENT` as an [`Event`] and every `VTODO` as a [`Task`] — all with id 0 and
+/// calendar 0. Several `VCALENDAR` blocks in one file are read one after
+/// another. Tasks without a `CREATED`/`DTSTAMP` get the current local time.
+#[cfg_attr(not(test), allow(dead_code))]
+pub fn parse_ics(text: &str) -> (Option<String>, Vec<Event>, Vec<Task>) {
+    parse_ics_at(text, crate::platform::now())
+}
+
+/// [`parse_ics`] with an explicit "now" (fallback creation time of tasks).
+pub fn parse_ics_at(text: &str, now: NaiveDateTime) -> (Option<String>, Vec<Event>, Vec<Task>) {
+    let mut out = Parsed { name: None, vevents: Vec::new(), tasks: Vec::new(), now };
     // Component nesting, e.g. ["VCALENDAR", "VEVENT", "VALARM"].
     let mut stack: Vec<String> = Vec::new();
-    // Index in `stack` of the VEVENT being collected.
-    let mut event_level: Option<usize> = None;
-    let mut props: Vec<Prop> = Vec::new();
-    // (title, start) of every known event, so duplicate detection stays
-    // O(1) per event even for very large files.
-    let mut seen: HashSet<(String, NaiveDateTime)> = data
-        .events
-        .iter()
-        .map(|e| (e.title.clone(), e.start))
-        .collect();
+    // The VEVENT / VTODO being collected.
+    let mut cur: Option<Item> = None;
+    // VERSION:1.0 of the enclosing VCALENDAR (changes PRIORITY's meaning).
+    let mut vcal1 = false;
 
     for line in unfold(text) {
         let Some(prop) = parse_line(&line) else {
@@ -222,23 +256,25 @@ pub fn import_ics(text: &str, data: &mut Data) -> usize {
         match prop.name.as_str() {
             "BEGIN" => {
                 let comp = prop.value.trim().to_ascii_uppercase();
-                if comp == "VEVENT" {
-                    if let Some(level) = event_level {
-                        // VEVENTs never nest: the previous one is missing its
-                        // END line. Finish it and start the new one, instead
-                        // of swallowing every following event.
-                        stack.truncate(level);
-                        event_level = None;
-                        imported += commit_event(&props, data, &mut seen);
-                        props.clear();
+                let is_item = comp == "VEVENT" || comp == "VTODO";
+                if is_item {
+                    if let Some(item) = cur.take() {
+                        // Events / to-dos never nest: the previous one is
+                        // missing its END line. Finish it and start the new
+                        // one, instead of swallowing every following item.
+                        stack.truncate(item.level);
+                        out.finish(item, vcal1);
                     }
                 }
-                if event_level.is_none()
-                    && comp == "VEVENT"
-                    && stack.iter().all(|c| c == "VCALENDAR")
-                {
-                    event_level = Some(stack.len());
-                    props.clear();
+                if comp == "VCALENDAR" && stack.is_empty() {
+                    vcal1 = false;
+                }
+                match cur.as_mut() {
+                    None if is_item && stack.iter().all(|c| c == "VCALENDAR") => {
+                        cur = Some(Item { todo: comp == "VTODO", level: stack.len(), props: Vec::new(), alarms: Vec::new() });
+                    }
+                    Some(item) if comp == "VALARM" && stack.len() == item.level + 1 => item.alarms.push(Vec::new()),
+                    _ => {}
                 }
                 stack.push(comp);
             }
@@ -248,45 +284,140 @@ pub fn import_ics(text: &str, data: &mut Data) -> usize {
                     continue; // stray END: ignore
                 };
                 stack.truncate(pos);
-                if let Some(level) = event_level {
-                    if pos <= level {
-                        // The event (or something enclosing it) was closed.
-                        event_level = None;
-                        imported += commit_event(&props, data, &mut seen);
-                        props.clear();
+                if cur.as_ref().is_some_and(|item| pos <= item.level) {
+                    // The item (or something enclosing it) was closed.
+                    if let Some(item) = cur.take() {
+                        out.finish(item, vcal1);
                     }
                 }
             }
-            _ => {
-                if let Some(level) = event_level {
-                    // Only direct properties of the VEVENT, not of a nested VALARM.
-                    if stack.len() == level + 1 {
-                        props.push(prop);
+            _ => match cur.as_mut() {
+                // Direct properties of the item, not of a nested component…
+                Some(item) if stack.len() == item.level + 1 => item.props.push(prop),
+                // …except the TRIGGER etc. of a VALARM directly inside it.
+                Some(item) if stack.len() == item.level + 2 && stack.last().is_some_and(|c| c == "VALARM") => {
+                    if let Some(alarm) = item.alarms.last_mut() {
+                        alarm.push(prop);
                     }
                 }
-            }
+                Some(_) => {}
+                None if stack.len() == 1 && stack[0] == "VCALENDAR" => match prop.name.as_str() {
+                    "X-WR-CALNAME" if out.name.is_none() => {
+                        let name = prop_text(&prop).trim().to_string();
+                        if !name.is_empty() {
+                            out.name = Some(name);
+                        }
+                    }
+                    "VERSION" => vcal1 = prop.value.trim() == "1.0",
+                    _ => {}
+                },
+                None => {}
+            },
         }
     }
-    // An unterminated VEVENT at EOF is treated as truncated and dropped.
-    imported
+    // An unterminated item at EOF is treated as truncated and dropped.
+    (out.name, resolve_overrides(out.vevents), out.tasks)
 }
 
-/// Builds the event from `props` and appends it unless an event with the
-/// same title and start already exists. Returns 1 if it was added.
-fn commit_event(
-    props: &[Prop],
-    data: &mut Data,
-    seen: &mut HashSet<(String, NaiveDateTime)>,
-) -> usize {
-    let Some(ev) = build_event(props) else {
-        return 0;
-    };
-    if !seen.insert((ev.title.clone(), ev.start)) {
-        return 0;
+/// A VEVENT as read, before single-occurrence overrides are matched to their series.
+struct Vevent {
+    uid: Option<String>,
+    /// RECURRENCE-ID: this VEVENT replaces the occurrence of series `uid` on this (local) date.
+    rid: Option<NaiveDate>,
+    /// STATUS:CANCELLED.
+    cancelled: bool,
+    /// None when it has no usable DTSTART.
+    event: Option<Event>,
+}
+
+/// One-off changes to a repeating event (Google, Outlook, iCloud and timetable systems
+/// export a moved or cancelled single class as its own VEVENT with the series' UID and a
+/// RECURRENCE-ID): the series skips that date (an exdate) and the changed occurrence becomes
+/// an event of its own, unless it was cancelled. Overrides may come before or after their
+/// series, and in any VCALENDAR block of the file. An override whose series isn't in the file
+/// (e.g. a single invited occurrence) is kept on its own; a cancelled event is dropped.
+fn resolve_overrides(vevents: Vec<Vevent>) -> Vec<Event> {
+    // (uid, date) of every override: its series skips that date.
+    let mut skip: HashMap<&str, Vec<NaiveDate>> = HashMap::new();
+    for v in &vevents {
+        if let (Some(uid), Some(rid)) = (v.uid.as_deref(), v.rid) {
+            skip.entry(uid).or_default().push(rid);
+        }
     }
-    let id = data.new_id();
-    data.events.push(Event { id, ..ev });
-    1
+    // A RANGE=THISANDFUTURE override is read as a change of that one occurrence only.
+    let mut out = Vec::with_capacity(vevents.len());
+    for v in &vevents {
+        let Some(e) = v.event.as_ref() else { continue };
+        if v.cancelled {
+            continue;
+        }
+        let mut e = e.clone();
+        if v.rid.is_some() {
+            // The changed occurrence itself: a single event.
+            e.repeat = Repeat::None;
+            e.repeat_until = None;
+            e.exdates.clear();
+            out.push(e);
+            continue;
+        }
+        if let Some(dates) = v.uid.as_deref().and_then(|u| skip.get(u)) {
+            if e.repeat == Repeat::None {
+                // Not repeating (here): an override of its only occurrence replaces it.
+                if dates.contains(&e.start.date()) {
+                    continue;
+                }
+            } else {
+                e.exdates.extend(dates.iter().copied());
+                e.exdates.sort();
+                e.exdates.dedup();
+            }
+        }
+        out.push(e);
+    }
+    out
+}
+
+/// Adds the events of `text` to `data` (calendar 0), skipping duplicates.
+/// Returns the number of events added. Only the tests still use this.
+#[cfg(test)]
+pub fn import_ics(text: &str, data: &mut Data) -> usize {
+    let (_, events, _) = parse_ics(text);
+    let src = crate::import::Source { name: String::new(), file: String::new(), events, tasks: Vec::new(), kind: None };
+    crate::import::apply(data, &src, 0).0
+}
+
+/// A VEVENT / VTODO being collected.
+struct Item {
+    todo: bool,
+    /// Index in the component stack.
+    level: usize,
+    props: Vec<Prop>,
+    /// Properties of each VALARM directly inside the item.
+    alarms: Vec<Vec<Prop>>,
+}
+
+/// What [`parse_ics_at`] has found so far.
+struct Parsed {
+    name: Option<String>,
+    vevents: Vec<Vevent>,
+    tasks: Vec<Task>,
+    now: NaiveDateTime,
+}
+
+impl Parsed {
+    fn finish(&mut self, item: Item, vcal1: bool) {
+        if item.todo {
+            self.tasks.extend(build_task(&item.props, vcal1, self.now));
+            return;
+        }
+        let first = |name: &str| item.props.iter().find(|p| p.name == name);
+        let uid = first("UID").map(|p| p.value.trim().to_string()).filter(|u| !u.is_empty());
+        // Read like DTSTART (TZID / UTC / VALUE=DATE): the same local date as the occurrence.
+        let rid = first("RECURRENCE-ID").and_then(parse_prop_dt).map(Dt::date);
+        let cancelled = item.props.iter().any(|p| p.name == "STATUS" && p.value.trim().eq_ignore_ascii_case("CANCELLED"));
+        let event = build_event(&item.props, &item.alarms, vcal1);
+        self.vevents.push(Vevent { uid, rid, cancelled, event });
+    }
 }
 
 /// One content line: `NAME;PARAM=VALUE;...:value`.
@@ -308,19 +439,35 @@ impl Prop {
             .map(|(_, v)| v.as_str())
     }
 
+    /// A vCalendar 1.0 bare parameter such as `;QUOTED-PRINTABLE`, or the
+    /// value of `ENCODING=`.
+    fn is_quoted_printable(&self) -> bool {
+        self.params.iter().any(|(k, v)| {
+            k == "QUOTED-PRINTABLE" || (k == "ENCODING" && v.trim().eq_ignore_ascii_case("QUOTED-PRINTABLE"))
+        })
+    }
+
     fn is_date_valued(&self) -> bool {
         self.param("VALUE")
             .is_some_and(|v| v.trim().eq_ignore_ascii_case("DATE"))
     }
 }
 
-/// Splits text into logical lines: handles CRLF / LF / CR and unfolds lines
-/// that continue with a leading space or tab.
+/// Splits text into logical lines: handles CRLF / LF / CR, unfolds lines
+/// that continue with a leading space or tab, and joins vCalendar
+/// quoted-printable values whose line ends with a soft break (`=`).
 fn unfold(text: &str) -> Vec<String> {
     let text = text.strip_prefix('\u{feff}').unwrap_or(text);
     let normalized = text.replace("\r\n", "\n").replace('\r', "\n");
     let mut lines: Vec<String> = Vec::new();
     for raw in normalized.split('\n') {
+        if let Some(last) = lines.last_mut() {
+            if last.ends_with('=') && is_qp_line(last) {
+                last.pop();
+                last.push_str(raw);
+                continue;
+            }
+        }
         let continuation = raw.strip_prefix(' ').or_else(|| raw.strip_prefix('\t'));
         if let Some(rest) = continuation {
             match lines.last_mut() {
@@ -337,6 +484,13 @@ fn unfold(text: &str) -> Vec<String> {
         lines.push(raw.to_string());
     }
     lines
+}
+
+/// Whether the parameters of `line` (before the value) ask for
+/// quoted-printable encoding.
+fn is_qp_line(line: &str) -> bool {
+    let head = line.split(':').next().unwrap_or("");
+    head.len() < line.len() && head.to_ascii_uppercase().contains("QUOTED-PRINTABLE")
 }
 
 fn parse_line(line: &str) -> Option<Prop> {
@@ -364,7 +518,11 @@ fn parse_line(line: &str) -> Option<Prop> {
     }
     let params = segments
         .filter_map(|seg| {
-            let (k, v) = seg.split_once('=')?;
+            let Some((k, v)) = seg.split_once('=') else {
+                // vCalendar 1.0 allows bare values: `SUMMARY;QUOTED-PRINTABLE:…`.
+                let k = seg.trim().to_ascii_uppercase();
+                return (!k.is_empty()).then(|| (k, String::new()));
+            };
             let k = k.trim().to_ascii_uppercase();
             let v: String = v.chars().filter(|c| *c != '"').collect();
             Some((k, v))
@@ -397,27 +555,6 @@ fn split_outside_quotes(s: &str, sep: char) -> Vec<&str> {
     parts
 }
 
-/// Splits an escaped TEXT list on commas that are not escaped.
-fn split_unescaped_commas(s: &str) -> Vec<String> {
-    let mut parts = Vec::new();
-    let mut cur = String::new();
-    let mut chars = s.chars();
-    while let Some(c) = chars.next() {
-        match c {
-            '\\' => {
-                cur.push('\\');
-                if let Some(n) = chars.next() {
-                    cur.push(n);
-                }
-            }
-            ',' => parts.push(std::mem::take(&mut cur)),
-            c => cur.push(c),
-        }
-    }
-    parts.push(cur);
-    parts
-}
-
 /// Unescapes a TEXT value: `\n`/`\N` → newline, `\,` `\;` `\\` → literal.
 fn unescape_text(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
@@ -432,6 +569,43 @@ fn unescape_text(s: &str) -> String {
         } else {
             out.push(c);
         }
+    }
+    out
+}
+
+/// The decoded TEXT value of a property: quoted-printable (vCalendar 1.0,
+/// honouring `CHARSET=`) or RFC 5545 backslash escapes.
+fn prop_text(p: &Prop) -> String {
+    if p.is_quoted_printable() {
+        let bytes = decode_quoted_printable(&p.value);
+        let text = crate::import::decode_charset(&bytes, p.param("CHARSET"));
+        text.replace("\r\n", "\n").replace('\r', "\n")
+    } else {
+        unescape_text(&p.value)
+    }
+}
+
+/// Decodes `=XX` escapes; a malformed escape is kept literally and a
+/// trailing `=` (soft line break) is dropped.
+fn decode_quoted_printable(s: &str) -> Vec<u8> {
+    let b = s.as_bytes();
+    let mut out = Vec::with_capacity(b.len());
+    let mut i = 0;
+    while i < b.len() {
+        if b[i] == b'=' {
+            let hex = |c: u8| (c as char).to_digit(16);
+            match (b.get(i + 1).copied().and_then(hex), b.get(i + 2).copied().and_then(hex)) {
+                (Some(h), Some(l)) => {
+                    out.push((h * 16 + l) as u8);
+                    i += 3;
+                    continue;
+                }
+                _ if i + 1 == b.len() => break,
+                _ => {}
+            }
+        }
+        out.push(b[i]);
+        i += 1;
     }
     out
 }
@@ -452,8 +626,9 @@ impl Dt {
     }
 }
 
+/// UTC (`…Z`) times land on the app's clock: the time zone chosen in Settings, else the system's.
 fn utc_to_local(utc: NaiveDateTime) -> NaiveDateTime {
-    Local.from_utc_datetime(&utc).naive_local()
+    crate::platform::utc_to_clock(utc)
 }
 
 fn parse_date8(s: &str) -> Option<NaiveDate> {
@@ -523,7 +698,229 @@ fn parse_dt(value: &str, force_date: bool, to_local: bool) -> Option<Dt> {
 }
 
 fn parse_prop_dt(p: &Prop) -> Option<Dt> {
-    parse_dt_value(&p.value, p.is_date_valued())
+    parse_dt_in(&p.value, p.is_date_valued(), zone_of(p))
+}
+
+/// Like [`parse_dt_value`]; a floating DATE-TIME given in a known `zone` (its TZID) lands on
+/// the app's clock, like a UTC one does.
+fn parse_dt_in(value: &str, force_date: bool, zone: Option<Zone>) -> Option<Dt> {
+    let dt = parse_dt_value(value, force_date)?;
+    let utc = value.trim().ends_with(['Z', 'z']);
+    Some(match (dt, zone) {
+        (Dt::DateTime(wall), Some(z)) if !utc => Dt::DateTime(zoned_to_local(wall, z)),
+        _ => dt,
+    })
+}
+
+/// The time zone of a TZID parameter.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Zone {
+    Tz(chrono_tz::Tz),
+    /// Seconds east of UTC (a name that only gives an offset, e.g. "GMT+03:00").
+    Fixed(i32),
+}
+
+fn zone_of(p: &Prop) -> Option<Zone> {
+    p.param("TZID").and_then(zone_named)
+}
+
+/// A wall time in `zone` on the app's clock. A time skipped by a daylight-saving jump counts
+/// as the moment right after it.
+fn zoned_to_local(wall: NaiveDateTime, zone: Zone) -> NaiveDateTime {
+    use chrono::TimeZone;
+    let utc = match zone {
+        Zone::Tz(tz) => tz
+            .from_local_datetime(&wall)
+            .earliest()
+            .or_else(|| tz.from_local_datetime(&(wall + Duration::hours(1))).earliest())
+            .map(|d| d.naive_utc()),
+        Zone::Fixed(secs) => wall.checked_sub_signed(Duration::seconds(i64::from(secs))),
+    };
+    utc.map(utc_to_local).unwrap_or(wall)
+}
+
+/// An IANA zone by name (exact, else ignoring case).
+fn iana(name: &str) -> Option<chrono_tz::Tz> {
+    name.parse::<chrono_tz::Tz>()
+        .ok()
+        .or_else(|| chrono_tz::TZ_VARIANTS.iter().find(|t| t.name().eq_ignore_ascii_case(name)).copied())
+}
+
+/// Reads a TZID: IANA ("Europe/Berlin", "/mozilla.org/20050126_1/Europe/Berlin"), a Windows
+/// name ("W. Europe Standard Time"), a city in a display name ("(UTC+01:00) Amsterdam, Berlin",
+/// "GMT+03:00; Moscow"), else just the offset such a name gives. None = unknown.
+fn zone_named(raw: &str) -> Option<Zone> {
+    // A big feed names the same few zones thousands of times: look each one up once.
+    thread_local! {
+        static SEEN: std::cell::RefCell<HashMap<String, Option<Zone>>> = std::cell::RefCell::new(HashMap::new());
+    }
+    if let Some(z) = SEEN.with(|m| m.borrow().get(raw).copied()) {
+        return z;
+    }
+    let z = lookup_zone(raw);
+    SEEN.with(|m| {
+        let mut m = m.borrow_mut();
+        if m.len() < 512 {
+            m.insert(raw.to_string(), z);
+        }
+    });
+    z
+}
+
+fn lookup_zone(raw: &str) -> Option<Zone> {
+    let name = raw.trim().trim_matches('"').trim();
+    if name.is_empty() {
+        return None;
+    }
+    if let Some(tz) = iana(name) {
+        return Some(Zone::Tz(tz));
+    }
+    let mut rest = name;
+    while let Some(i) = rest.find('/') {
+        rest = &rest[i + 1..];
+        if let Some(tz) = iana(rest) {
+            return Some(Zone::Tz(tz));
+        }
+    }
+    if let Some(tz) = windows_zone(name).and_then(iana) {
+        return Some(Zone::Tz(tz));
+    }
+    if let Some(tz) = city_zone(name) {
+        return Some(Zone::Tz(tz));
+    }
+    fixed_offset(name).map(Zone::Fixed)
+}
+
+/// Windows time zone names (Outlook, Exchange, Teams) → IANA, the common ones.
+fn windows_zone(name: &str) -> Option<&'static str> {
+    const MAP: &[(&str, &str)] = &[
+        ("UTC", "UTC"),
+        ("Coordinated Universal Time", "UTC"),
+        ("GMT Standard Time", "Europe/London"),
+        ("Greenwich Standard Time", "Atlantic/Reykjavik"),
+        ("W. Europe Standard Time", "Europe/Berlin"),
+        ("Central Europe Standard Time", "Europe/Budapest"),
+        ("Central European Standard Time", "Europe/Warsaw"),
+        ("Romance Standard Time", "Europe/Paris"),
+        ("E. Europe Standard Time", "Europe/Chisinau"),
+        ("FLE Standard Time", "Europe/Kiev"),
+        ("GTB Standard Time", "Europe/Bucharest"),
+        ("Kaliningrad Standard Time", "Europe/Kaliningrad"),
+        ("Russian Standard Time", "Europe/Moscow"),
+        ("Belarus Standard Time", "Europe/Minsk"),
+        ("Volgograd Standard Time", "Europe/Volgograd"),
+        ("Russia Time Zone 3", "Europe/Samara"),
+        ("Ekaterinburg Standard Time", "Asia/Yekaterinburg"),
+        ("Omsk Standard Time", "Asia/Omsk"),
+        ("N. Central Asia Standard Time", "Asia/Novosibirsk"),
+        ("North Asia Standard Time", "Asia/Krasnoyarsk"),
+        ("North Asia East Standard Time", "Asia/Irkutsk"),
+        ("Yakutsk Standard Time", "Asia/Yakutsk"),
+        ("Vladivostok Standard Time", "Asia/Vladivostok"),
+        ("Magadan Standard Time", "Asia/Magadan"),
+        ("Turkey Standard Time", "Europe/Istanbul"),
+        ("Israel Standard Time", "Asia/Jerusalem"),
+        ("Georgian Standard Time", "Asia/Tbilisi"),
+        ("Caucasus Standard Time", "Asia/Yerevan"),
+        ("Azerbaijan Standard Time", "Asia/Baku"),
+        ("Arabian Standard Time", "Asia/Dubai"),
+        ("Arab Standard Time", "Asia/Riyadh"),
+        ("Iran Standard Time", "Asia/Tehran"),
+        ("West Asia Standard Time", "Asia/Tashkent"),
+        ("Central Asia Standard Time", "Asia/Almaty"),
+        ("Pakistan Standard Time", "Asia/Karachi"),
+        ("India Standard Time", "Asia/Kolkata"),
+        ("SE Asia Standard Time", "Asia/Bangkok"),
+        ("China Standard Time", "Asia/Shanghai"),
+        ("Singapore Standard Time", "Asia/Singapore"),
+        ("Taipei Standard Time", "Asia/Taipei"),
+        ("Tokyo Standard Time", "Asia/Tokyo"),
+        ("Korea Standard Time", "Asia/Seoul"),
+        ("AUS Eastern Standard Time", "Australia/Sydney"),
+        ("E. Australia Standard Time", "Australia/Brisbane"),
+        ("Cen. Australia Standard Time", "Australia/Adelaide"),
+        ("W. Australia Standard Time", "Australia/Perth"),
+        ("New Zealand Standard Time", "Pacific/Auckland"),
+        ("Egypt Standard Time", "Africa/Cairo"),
+        ("South Africa Standard Time", "Africa/Johannesburg"),
+        ("Morocco Standard Time", "Africa/Casablanca"),
+        ("W. Central Africa Standard Time", "Africa/Lagos"),
+        ("E. Africa Standard Time", "Africa/Nairobi"),
+        ("Eastern Standard Time", "America/New_York"),
+        ("Central Standard Time", "America/Chicago"),
+        ("Mountain Standard Time", "America/Denver"),
+        ("US Mountain Standard Time", "America/Phoenix"),
+        ("Pacific Standard Time", "America/Los_Angeles"),
+        ("Alaskan Standard Time", "America/Anchorage"),
+        ("Hawaiian Standard Time", "Pacific/Honolulu"),
+        ("Atlantic Standard Time", "America/Halifax"),
+        ("Newfoundland Standard Time", "America/St_Johns"),
+        ("Canada Central Standard Time", "America/Regina"),
+        ("Central Standard Time (Mexico)", "America/Mexico_City"),
+        ("SA Pacific Standard Time", "America/Bogota"),
+        ("SA Western Standard Time", "America/La_Paz"),
+        ("Pacific SA Standard Time", "America/Santiago"),
+        ("Argentina Standard Time", "America/Argentina/Buenos_Aires"),
+        ("E. South America Standard Time", "America/Sao_Paulo"),
+    ];
+    MAP.iter().find(|(w, _)| w.eq_ignore_ascii_case(name)).map(|(_, z)| *z)
+}
+
+/// A zone named by a city in a display name: "(UTC+01:00) Amsterdam, Berlin, Bern",
+/// "GMT+03:00; Moscow", "(UTC-05:00) Eastern Time (US & Canada)".
+fn city_zone(name: &str) -> Option<chrono_tz::Tz> {
+    const REGIONS: &[(&str, &str)] = &[
+        ("Eastern Time", "America/New_York"),
+        ("Central Time", "America/Chicago"),
+        ("Mountain Time", "America/Denver"),
+        ("Pacific Time", "America/Los_Angeles"),
+        ("Atlantic Time", "America/Halifax"),
+    ];
+    for part in name.split([',', ';', '(', ')', '&']) {
+        let part = part.trim();
+        if part.is_empty() || part.len() < 3 {
+            continue;
+        }
+        if let Some((_, z)) = REGIONS.iter().find(|(r, _)| r.eq_ignore_ascii_case(part)) {
+            return iana(z);
+        }
+        let city = chrono_tz::TZ_VARIANTS.iter().find(|t| {
+            t.name().contains('/') && t.name().rsplit('/').next().is_some_and(|c| c.replace('_', " ").eq_ignore_ascii_case(part))
+        });
+        if let Some(tz) = city {
+            return Some(*tz);
+        }
+    }
+    None
+}
+
+/// The offset in "GMT+03:00", "(UTC-05:30) …", "UTC+3", "(UTC) Coordinated Universal Time".
+fn fixed_offset(name: &str) -> Option<i32> {
+    let up = name.to_ascii_uppercase();
+    for tag in ["UTC", "GMT"] {
+        let Some(i) = up.find(tag) else { continue };
+        let rest = &up[i + tag.len()..];
+        let (sign, digits) = if let Some(r) = rest.strip_prefix('+') {
+            (1, r)
+        } else if let Some(r) = rest.strip_prefix('-').or_else(|| rest.strip_prefix('\u{2212}')) {
+            (-1, r)
+        } else if rest.is_empty() || rest.starts_with([')', ' ', ';']) {
+            return Some(0);
+        } else {
+            continue;
+        };
+        let num: String = digits.chars().take_while(|c| c.is_ascii_digit() || *c == ':').collect();
+        let (h, m) = match num.split_once(':') {
+            Some((h, m)) => (h.parse::<i32>().ok()?, m.get(..2).unwrap_or("0").parse::<i32>().unwrap_or(0)),
+            None if num.len() > 2 => (num.get(..num.len() - 2)?.parse().ok()?, num.get(num.len() - 2..)?.parse().ok()?),
+            None => (num.parse().ok()?, 0),
+        };
+        if h > 14 || m > 59 {
+            return None;
+        }
+        return Some(sign * (h * 3600 + m * 60));
+    }
+    None
 }
 
 /// Parses a DURATION such as `PT1H30M`, `P1D`, `P2W`, `P1DT12H`.
@@ -571,31 +968,6 @@ fn parse_duration(s: &str) -> Option<Duration> {
         return None;
     }
     Some(Duration::seconds(total))
-}
-
-fn map_category(name: &str) -> Category {
-    match name.trim().to_lowercase().as_str() {
-        "work" => Category::Work,
-        "personal" | "home" => Category::Personal,
-        "focus" => Category::Focus,
-        "health" | "sport" => Category::Health,
-        "social" | "friends" => Category::Social,
-        _ => Category::Other,
-    }
-}
-
-/// Picks the first recognised category; unknown names give `Other`, no
-/// categories at all give the default (`Work`).
-fn pick_category(names: &[String]) -> Category {
-    let names: Vec<&String> = names.iter().filter(|n| !n.trim().is_empty()).collect();
-    if names.is_empty() {
-        return Category::default();
-    }
-    names
-        .iter()
-        .map(|n| map_category(n))
-        .find(|c| *c != Category::Other)
-        .unwrap_or(Category::Other)
 }
 
 fn parse_weekday(s: &str) -> Option<Weekday> {
@@ -901,8 +1273,9 @@ fn add(dt: NaiveDateTime, d: Duration) -> NaiveDateTime {
     dt.checked_add_signed(d).unwrap_or(dt)
 }
 
-/// Builds an event (with id 0) from the properties of one VEVENT.
-fn build_event(props: &[Prop]) -> Option<Event> {
+/// Builds an event (with id 0, calendar 0) from the properties of one
+/// VEVENT and of the VALARMs directly inside it.
+fn build_event(props: &[Prop], alarms: &[Vec<Prop>], vcal1: bool) -> Option<Event> {
     let mut title: Option<String> = None;
     let mut notes: Option<String> = None;
     let mut location: Option<String> = None;
@@ -911,20 +1284,35 @@ fn build_event(props: &[Prop]) -> Option<Event> {
     let mut dtstart_raw: Option<Dt> = None;
     let mut dtend: Option<Dt> = None;
     let mut duration: Option<Duration> = None;
-    let mut rrule: Option<&str> = None;
+    let mut rrule: Option<String> = None;
     let mut exdates: Vec<NaiveDate> = Vec::new();
-    let mut categories: Vec<String> = Vec::new();
+    let mut priority: Option<Priority> = None;
+    // vCalendar 1.0 DALARM / AALARM run time.
+    let mut vcal_alarm: Option<Dt> = None;
+    let timed = props
+        .iter()
+        .find(|p| p.name == "DTSTART")
+        .and_then(|p| parse_dt(&p.value, p.is_date_valued(), false))
+        .is_some_and(|d| matches!(d, Dt::DateTime(_)));
 
     for p in props {
         match p.name.as_str() {
             "SUMMARY" => {
-                title.get_or_insert_with(|| unescape_text(&p.value));
+                title.get_or_insert_with(|| prop_text(p));
             }
             "DESCRIPTION" => {
-                notes.get_or_insert_with(|| unescape_text(&p.value));
+                notes.get_or_insert_with(|| prop_text(p));
             }
             "LOCATION" => {
-                location.get_or_insert_with(|| unescape_text(&p.value));
+                location.get_or_insert_with(|| prop_text(p));
+            }
+            "PRIORITY" => {
+                priority = priority.or_else(|| parse_priority(&p.value, vcal1));
+            }
+            "DALARM" | "AALARM" => {
+                if vcal_alarm.is_none() {
+                    vcal_alarm = p.value.split(';').next().and_then(|v| parse_dt_value(v, false));
+                }
             }
             "DTSTART" => {
                 if dtstart.is_none() {
@@ -943,31 +1331,29 @@ fn build_event(props: &[Prop]) -> Option<Event> {
                 }
             }
             "RRULE" => {
-                rrule.get_or_insert(p.value.as_str());
+                if rrule.is_none() {
+                    rrule = if p.value.contains('=') {
+                        Some(p.value.clone())
+                    } else {
+                        vcal_rrule(&p.value)
+                    };
+                }
             }
             "EXDATE" => {
                 let force_date = p.is_date_valued();
+                // A timed series skips the dates its occurrences have on the app's clock
+                // (TZID converted like DTSTART); an all-day one, the dates as written.
+                let zone = if timed { zone_of(p) } else { None };
                 exdates.extend(
                     p.value
-                        .split(',')
-                        .filter_map(|v| parse_dt_value(v, force_date))
+                        // vCalendar 1.0 separates the dates with ';'.
+                        .split([',', ';'])
+                        .filter_map(|v| parse_dt_in(v, force_date, zone))
                         .map(Dt::date),
                 );
             }
-            "CATEGORIES" => {
-                categories.extend(
-                    split_unescaped_commas(&p.value)
-                        .iter()
-                        .map(|c| unescape_text(c)),
-                );
-            }
-            "STATUS" => {
-                if p.value.trim().eq_ignore_ascii_case("CANCELLED") {
-                    return None;
-                }
-            }
-            // An override of a single occurrence of another series.
-            "RECURRENCE-ID" => return None,
+            // STATUS:CANCELLED and RECURRENCE-ID (an override of one occurrence of a series)
+            // are handled by `resolve_overrides`.
             _ => {}
         }
     }
@@ -1007,10 +1393,7 @@ fn build_event(props: &[Prop]) -> Option<Event> {
     }
 
     let raw_start = dtstart_raw.map(Dt::date).unwrap_or(start.date());
-    let info = match rrule {
-        Some(r) => analyze_rrule(r, raw_start),
-        None => analyze_rrule("", raw_start),
-    };
+    let info = analyze_rrule(rrule.as_deref().unwrap_or(""), raw_start);
     let repeat = info.repeat;
     let mut repeat_until = info.until;
     if info.until_from_count {
@@ -1041,6 +1424,17 @@ fn build_event(props: &[Prop]) -> Option<Event> {
     } else {
         title
     };
+    // Every alarm becomes a reminder (closest to the start first, at most five).
+    let mut all: Vec<u32> = alarms
+        .iter()
+        .filter_map(|a| alarm_minutes(a, start))
+        .chain(vcal_alarm.and_then(|at| minutes_before(start, at)))
+        .collect();
+    all.sort_unstable();
+    all.dedup();
+    all.truncate(crate::model::MAX_REMINDERS);
+    let reminder = all.first().copied();
+    let more_reminders: Vec<u32> = all.into_iter().skip(1).collect();
 
     Some(Event {
         id: 0,
@@ -1050,11 +1444,154 @@ fn build_event(props: &[Prop]) -> Option<Event> {
         start,
         end,
         all_day,
-        category: pick_category(&categories),
+        calendar: 0,
         repeat,
         repeat_until,
         exdates,
         task: None,
+        priority: priority.unwrap_or_default(),
+        reminder,
+        more_reminders,
+    })
+}
+
+/// Longest reminder Mono keeps (four weeks).
+const MAX_REMINDER_MIN: i64 = 4 * 7 * 24 * 60;
+
+/// Minutes from `at` until `start` (None when `at` is after the start).
+fn minutes_before(start: NaiveDateTime, at: Dt) -> Option<u32> {
+    let at = match at {
+        Dt::Date(d) => d.and_time(NaiveTime::MIN),
+        Dt::DateTime(dt) => dt,
+    };
+    let min = start.signed_duration_since(at).num_minutes();
+    (0..=MAX_REMINDER_MIN).contains(&min).then_some(min as u32)
+}
+
+/// Minutes before the start at which a VALARM fires. Only triggers relative
+/// to the start (`-PT15M`, `PT0S`) or absolute ones (`VALUE=DATE-TIME`)
+/// before it are understood.
+fn alarm_minutes(alarm: &[Prop], start: NaiveDateTime) -> Option<u32> {
+    let trigger = alarm.iter().find(|p| p.name == "TRIGGER")?;
+    if trigger.param("VALUE").is_some_and(|v| v.trim().eq_ignore_ascii_case("DATE-TIME")) {
+        return minutes_before(start, parse_dt_value(&trigger.value, false)?);
+    }
+    if trigger.param("RELATED").is_some_and(|v| v.trim().eq_ignore_ascii_case("END")) {
+        return None;
+    }
+    let v = trigger.value.trim();
+    let (before, rest) = match v.strip_prefix('-') {
+        Some(rest) => (true, rest),
+        None => (false, v.strip_prefix('+').unwrap_or(v)),
+    };
+    let Some(d) = parse_duration(rest) else {
+        // Some clients write the absolute time without VALUE=DATE-TIME.
+        return minutes_before(start, parse_dt_value(v, false)?);
+    };
+    let min = d.num_minutes();
+    if before || min == 0 {
+        (min <= MAX_REMINDER_MIN).then_some(min as u32)
+    } else {
+        None
+    }
+}
+
+/// Maps PRIORITY onto Mono's importance. RFC 5545: 1–4 high, 5 medium,
+/// 6–9 low, 0 undefined. vCalendar 1.0 (phones): 1 high, 2 normal, 3+ low.
+fn parse_priority(v: &str, vcal1: bool) -> Option<Priority> {
+    let n: u32 = v.trim().parse().ok()?;
+    Some(match (n, vcal1) {
+        (0, _) => Priority::None,
+        (1, true) => Priority::High,
+        (2, true) => Priority::Medium,
+        (_, true) => Priority::Low,
+        (1..=4, false) => Priority::High,
+        (5, false) => Priority::Medium,
+        _ => Priority::Low,
+    })
+}
+
+/// Translates a vCalendar 1.0 rule (`D1 #0`, `W1 MO TU #10`,
+/// `MD1 15 20261231T000000`, `YM1 6 #0`) into the RFC 5545 form understood
+/// by [`analyze_rrule`]. Anything else gives `None` (no repetition).
+fn vcal_rrule(v: &str) -> Option<String> {
+    let mut tokens = v.split_whitespace();
+    let head = tokens.next()?.to_ascii_uppercase();
+    let split = head.find(|c: char| c.is_ascii_digit()).unwrap_or(head.len());
+    let (kind, num) = head.split_at(split);
+    let freq = match kind {
+        "D" => "DAILY",
+        "W" => "WEEKLY",
+        "MD" | "MP" | "M" => "MONTHLY",
+        "YM" | "YD" | "Y" => "YEARLY",
+        _ => return None,
+    };
+    let interval: u32 = if num.is_empty() { 1 } else { num.parse().ok().filter(|n| *n >= 1)? };
+    let mut rule = format!("FREQ={freq};INTERVAL={interval}");
+    let mut days: Vec<&str> = Vec::new();
+    for tok in tokens {
+        let t = tok.trim_end_matches('$');
+        if let Some(n) = t.strip_prefix('#') {
+            match n.parse::<u64>() {
+                Ok(n) if n >= 1 => rule.push_str(&format!(";COUNT={n}")),
+                _ => {} // #0 = forever
+            }
+        } else if freq == "WEEKLY" && parse_weekday(t).is_some() && t.len() == 2 {
+            days.push(t);
+        } else if parse_dt_value(t, false).is_some() {
+            rule.push_str(&format!(";UNTIL={t}"));
+        }
+    }
+    if !days.is_empty() {
+        rule.push_str(&format!(";BYDAY={}", days.join(",").to_ascii_uppercase()));
+    }
+    Some(rule)
+}
+
+/// Builds a task (id 0) from the properties of one VTODO. To-dos without a
+/// title or with `STATUS:CANCELLED` are skipped.
+fn build_task(props: &[Prop], vcal1: bool, now: NaiveDateTime) -> Option<Task> {
+    let first = |name: &str| props.iter().find(|p| p.name == name);
+    let first_dt = |name: &str| first(name).and_then(parse_prop_dt);
+    let to_dt = |d: Dt| match d {
+        Dt::Date(d) => d.and_time(NaiveTime::MIN),
+        Dt::DateTime(dt) => dt,
+    };
+    if first("RECURRENCE-ID").is_some() {
+        return None;
+    }
+    let title = first("SUMMARY").map(prop_text).unwrap_or_default().trim().to_string();
+    if title.is_empty() {
+        return None;
+    }
+    let status = first("STATUS").map(|p| p.value.trim().to_ascii_uppercase()).unwrap_or_default();
+    if status == "CANCELLED" {
+        return None;
+    }
+    let completed = first_dt("COMPLETED").map(to_dt);
+    let percent_done = first("PERCENT-COMPLETE").is_some_and(|p| p.value.trim() == "100");
+    let done = status == "COMPLETED" || completed.is_some() || percent_done;
+    let created = first_dt("CREATED").or_else(|| first_dt("DTSTAMP")).map(to_dt).unwrap_or(now);
+    let start = first_dt("DTSTART");
+    let due = first_dt("DUE");
+    // Length: DURATION, else DUE − DTSTART when both carry a time.
+    let length = first("DURATION").and_then(|p| parse_duration(&p.value)).or(match (start, due) {
+        (Some(Dt::DateTime(s)), Some(Dt::DateTime(e))) if e > s => Some(e - s),
+        _ => None,
+    });
+    let minutes = length
+        .map(|d| d.num_minutes().clamp(5, 24 * 60) as u32)
+        .unwrap_or(60);
+    Some(Task {
+        id: 0,
+        title,
+        notes: first("DESCRIPTION").map(prop_text).unwrap_or_default(),
+        done,
+        due: due.or(start).map(Dt::date),
+        minutes,
+        created,
+        completed_at: done.then(|| completed.unwrap_or(created)),
+        priority: first("PRIORITY").and_then(|p| parse_priority(&p.value, vcal1)).unwrap_or_default(),
     })
 }
 
@@ -1083,11 +1620,14 @@ mod tests {
             start,
             end,
             all_day: false,
-            category: Category::Work,
+            calendar: 0,
             repeat: Repeat::None,
             repeat_until: None,
             exdates: vec![],
             task: None,
+            priority: Default::default(),
+            reminder: None,
+            more_reminders: vec![],
         }
     }
 
@@ -1103,6 +1643,12 @@ mod tests {
 
     fn local(utc: NaiveDateTime) -> NaiveDateTime {
         Local.from_utc_datetime(&utc).naive_local()
+    }
+
+    /// A wall time in the IANA zone `tz`, on this machine's clock (what the import gives).
+    fn zoned(tz: &str, wall: NaiveDateTime) -> NaiveDateTime {
+        let tz: chrono_tz::Tz = tz.parse().expect("known zone");
+        local(tz.from_local_datetime(&wall).earliest().expect("a real time").naive_utc())
     }
 
     #[test]
@@ -1143,6 +1689,7 @@ mod tests {
     #[test]
     fn export_structure() {
         let mut data = Data::default();
+        data.migrate(&std::collections::HashMap::new());
         let mut e = ev(
             "Standup, daily",
             dt(2026, 11, 23, 10, 0),
@@ -1152,7 +1699,9 @@ mod tests {
         e.repeat = Repeat::Weekdays;
         e.repeat_until = Some(d(2026, 12, 31));
         e.exdates = vec![d(2026, 11, 25)];
-        e.category = Category::Health;
+        e.calendar = data.calendar_of_kind(crate::model::Category::Health).unwrap();
+        e.priority = Priority::High;
+        e.reminder = Some(10);
         data.events.push(e);
         let mut a = ev("Trip", dt(2026, 12, 1, 0, 0), dt(2026, 12, 4, 0, 0));
         a.id = 8;
@@ -1174,20 +1723,27 @@ mod tests {
             "DTSTART:20261123T100000",
             "DTEND:20261123T101500",
             "SUMMARY:Standup\\, daily",
-            "CATEGORIES:health",
-            "RRULE:FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR;UNTIL=20261231",
+            "CATEGORIES:Health",
+            "PRIORITY:1",
+            "BEGIN:VALARM",
+            "TRIGGER:-PT10M",
+            // A timed series: UNTIL is a (floating) date-time like DTSTART, not a date.
+            "RRULE:FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR;UNTIL=20261231T235959\r\n",
             "EXDATE:20261125T100000",
             "UID:8@mono",
             "DTSTART;VALUE=DATE:20261201",
             "DTEND;VALUE=DATE:20261204",
             "RRULE:FREQ=WEEKLY;INTERVAL=2",
             "EXDATE;VALUE=DATE:20261215",
-            "CATEGORIES:work",
         ] {
             assert!(out.contains(needle), "missing {needle:?} in\n{out}");
         }
         assert_eq!(out.matches("BEGIN:VEVENT").count(), 2);
-        assert!(!out.contains("DESCRIPTION"), "empty notes are omitted");
+        assert_eq!(out.matches("CATEGORIES:").count(), 1, "unknown calendar -> no CATEGORIES");
+        assert_eq!(out.matches("PRIORITY:").count(), 1);
+        // Empty notes are omitted; the only DESCRIPTION is the alarm's text.
+        assert_eq!(out.matches("DESCRIPTION:").count(), 1);
+        assert!(out.contains("BEGIN:VALARM\r\nACTION:DISPLAY\r\nDESCRIPTION:Standup\\, daily\r\n"));
     }
 
     #[test]
@@ -1201,7 +1757,8 @@ mod tests {
         a.id = src.new_id();
         a.notes = "Line one\nLine two, with comma; semicolon \\ backslash".into();
         a.location = "Room 4, floor 2".into();
-        a.category = Category::Focus;
+        a.priority = Priority::Medium;
+        a.reminder = Some(0);
         a.repeat = Repeat::Weekly;
         a.repeat_until = Some(d(2027, 2, 1));
         a.exdates = vec![d(2026, 12, 25), d(2026, 12, 4)];
@@ -1214,7 +1771,8 @@ mod tests {
         );
         b.id = src.new_id();
         b.all_day = true;
-        b.category = Category::Personal;
+        b.priority = Priority::Low;
+        b.reminder = Some(24 * 60);
         b.notes = "x".repeat(300);
         src.events.push(b);
 
@@ -1226,7 +1784,7 @@ mod tests {
             );
             e.id = src.new_id();
             e.repeat = *rep;
-            e.category = Category::ALL[i % Category::ALL.len()];
+            e.priority = Priority::ALL[i % Priority::ALL.len()];
             src.events.push(e);
         }
 
@@ -1241,7 +1799,8 @@ mod tests {
             assert_eq!(o.start, s.start);
             assert_eq!(o.end, s.end);
             assert_eq!(o.all_day, s.all_day);
-            assert_eq!(o.category, s.category);
+            assert_eq!(o.priority, s.priority);
+            assert_eq!(o.reminder, s.reminder);
             assert_eq!(o.repeat, s.repeat);
             assert_eq!(o.repeat_until, s.repeat_until);
             let mut ex = s.exdates.clone();
@@ -1295,12 +1854,14 @@ RRULE:FREQ=WEEKLY;WKST=MO;UNTIL=20261231T205959Z;BYDAY=MO,TU,WE,TH,FR\r\n\
 EXDATE;TZID=Europe/Moscow:20261125T100000,20261126T100000\r\n\
 EXDATE;TZID=Europe/Moscow:20261204T100000\r\n\
 SUMMARY:Standup\r\n\
+UID:standup@google.com\r\n\
 CATEGORIES:Sport\r\n\
 END:VEVENT\r\n\
 BEGIN:VEVENT\r\n\
 DTSTART;TZID=Europe/Moscow:20261124T100000\r\n\
 DTEND;TZID=Europe/Moscow:20261124T110000\r\n\
 RECURRENCE-ID;TZID=Europe/Moscow:20261124T100000\r\n\
+UID:standup@google.com\r\n\
 SUMMARY:Standup (moved)\r\n\
 END:VEVENT\r\n\
 BEGIN:VEVENT\r\n\
@@ -1317,7 +1878,7 @@ END:VCALENDAR\r\n";
     #[test]
     fn google_sample_with_timezone_utc_and_folding() {
         let mut data = Data::default();
-        assert_eq!(import_ics(GOOGLE_SAMPLE, &mut data), 2);
+        assert_eq!(import_ics(GOOGLE_SAMPLE, &mut data), 3, "Team sync, Standup and its moved occurrence");
 
         let sync = &data.events[0];
         assert_eq!(sync.title, "Team sync");
@@ -1329,27 +1890,34 @@ END:VCALENDAR\r\n";
             sync.notes,
             "Agenda: review the roadmap, discuss hiring; plan the offsite for next quarter.\nBring laptops.\nJoin: https://meet.example.com/abc-defg-hij"
         );
-        assert_eq!(sync.category, Category::Work, "missing CATEGORIES -> Work");
+        assert_eq!(sync.calendar, 0);
+        assert_eq!(sync.reminder, Some(10), "VALARM TRIGGER:-P0DT0H10M0S");
         assert_eq!(sync.repeat, Repeat::None);
 
         let standup = &data.events[1];
         assert_eq!(standup.title, "Standup");
         assert_eq!(
             standup.start,
-            dt(2026, 11, 23, 10, 0),
-            "TZID times are local naive"
+            zoned("Europe/Moscow", dt(2026, 11, 23, 10, 0)),
+            "TZID times come from their own zone onto the app's clock"
         );
-        assert_eq!(standup.end, dt(2026, 11, 23, 10, 30));
+        assert_eq!(standup.end, zoned("Europe/Moscow", dt(2026, 11, 23, 10, 30)));
         assert_eq!(standup.repeat, Repeat::Weekdays);
         assert_eq!(
             standup.repeat_until,
             Some(local(dt(2026, 12, 31, 20, 59)).date())
         );
+        let msk = |day: u32, m: u32| zoned("Europe/Moscow", dt(2026, m, day, 10, 0)).date();
         assert_eq!(
             standup.exdates,
-            vec![d(2026, 11, 25), d(2026, 11, 26), d(2026, 12, 4)]
+            vec![msk(24, 11), msk(25, 11), msk(26, 11), msk(4, 12)],
+            "the moved occurrence (RECURRENCE-ID) is skipped by the series"
         );
-        assert_eq!(standup.category, Category::Health);
+        assert_eq!(standup.reminder, None);
+        let moved = &data.events[2];
+        assert_eq!(moved.title, "Standup (moved)");
+        assert_eq!((moved.start, moved.end), (zoned("Europe/Moscow", dt(2026, 11, 24, 10, 0)), zoned("Europe/Moscow", dt(2026, 11, 24, 11, 0))));
+        assert_eq!(moved.repeat, Repeat::None);
 
         // ids come from data.new_id().
         assert_ne!(sync.id, standup.id);
@@ -1534,29 +2102,11 @@ EXDATE:20261103\r\nEXDATE:nonsense,20261199\r\nSUMMARY:Daily\r\nEND:VEVENT\r\n")
     }
 
     #[test]
-    fn categories_mapping() {
-        let names = |s: &str| {
-            split_unescaped_commas(s)
-                .iter()
-                .map(|c| unescape_text(c))
-                .collect::<Vec<_>>()
-        };
-        assert_eq!(pick_category(&names("WORK")), Category::Work);
-        assert_eq!(pick_category(&names("Home")), Category::Personal);
-        assert_eq!(pick_category(&names("personal")), Category::Personal);
-        assert_eq!(pick_category(&names("Focus")), Category::Focus);
-        assert_eq!(pick_category(&names("sport")), Category::Health);
-        assert_eq!(pick_category(&names("Health")), Category::Health);
-        assert_eq!(pick_category(&names("Friends")), Category::Social);
-        assert_eq!(pick_category(&names("social")), Category::Social);
-        assert_eq!(pick_category(&names("Birthdays")), Category::Other);
-        assert_eq!(pick_category(&names("Birthdays,Friends")), Category::Social);
-        assert_eq!(pick_category(&names("a\\,b")), Category::Other);
-        assert_eq!(pick_category(&[]), Category::Work);
-        assert_eq!(pick_category(&names("")), Category::Work);
-
-        let text = cal("BEGIN:VEVENT\nDTSTART:20261120T100000\nSUMMARY:x\nCATEGORIES:Misc\nCATEGORIES:FOCUS\nEND:VEVENT\n");
-        assert_eq!(import(&text).events[0].category, Category::Focus);
+    fn categories_are_ignored_on_import() {
+        let text = cal("BEGIN:VEVENT\nDTSTART:20261120T100000\nSUMMARY:x\nCATEGORIES:Misc,a\\,b\nCATEGORIES:FOCUS\nEND:VEVENT\n");
+        let data = import(&text);
+        assert_eq!(data.events.len(), 1);
+        assert_eq!(data.events[0].calendar, 0);
     }
 
     #[test]
@@ -1569,22 +2119,116 @@ BEGIN:VEVENT\nDTSTART;VALUE=DATE-TIME:2026-11-20T10:15:00\nSUMMARY:lenient\nEND:
         assert_eq!(data.events.len(), 4);
         assert_eq!(data.events[0].start, local(dt(2026, 11, 20, 7, 0)));
         assert_eq!(data.events[0].end, local(dt(2026, 11, 20, 7, 30)));
-        assert_eq!(data.events[1].start, dt(2026, 11, 20, 10, 0));
-        assert_eq!(data.events[1].end, dt(2026, 11, 20, 11, 0));
+        assert_eq!(data.events[1].start, zoned("Europe/Moscow", dt(2026, 11, 20, 10, 0)));
+        assert_eq!(data.events[1].end, zoned("Europe/Moscow", dt(2026, 11, 20, 11, 0)));
         assert_eq!(data.events[2].start, dt(2026, 11, 20, 10, 0));
         assert_eq!(data.events[3].start, dt(2026, 11, 20, 10, 15));
     }
 
+    /// Invitations from another time zone land at the right hour (Outlook / Teams / Zoom
+    /// always send a TZID); only an unknown TZID stays a floating wall time.
     #[test]
-    fn cancelled_and_overrides_are_skipped() {
+    fn tzid_times_are_converted_from_their_zone() {
+        let ev = |tzid: &str| format!("BEGIN:VEVENT\nDTSTART;TZID={tzid}:20261118T120000\nDTEND;TZID={tzid}:20261118T130000\nSUMMARY:x\nEND:VEVENT\n");
+        let msk = zoned("Europe/Moscow", dt(2026, 11, 18, 12, 0));
+        for tzid in ["Europe/Moscow", "\"Europe/Moscow\"", "europe/moscow", "/mozilla.org/20050126_1/Europe/Moscow", "Russian Standard Time", "\"(UTC+03:00) Moscow, St. Petersburg\""] {
+            let data = import(&cal(&ev(tzid)));
+            assert_eq!(data.events[0].start, msk, "{tzid}");
+            assert_eq!(data.events[0].end, msk + Duration::hours(1), "{tzid}");
+        }
+        // Windows names and display names with no city: by the zone, else by the offset.
+        let ny = zoned("America/New_York", dt(2026, 11, 18, 12, 0));
+        assert_eq!(import(&cal(&ev("Eastern Standard Time"))).events[0].start, ny);
+        assert_eq!(import(&cal(&ev("\"(UTC-05:00) Eastern Time (US & Canada)\""))).events[0].start, ny);
+        assert_eq!(import(&cal(&ev("\"(UTC+04:00) Somewhere\""))).events[0].start, local(dt(2026, 11, 18, 8, 0)));
+        assert_eq!(import(&cal(&ev("GMT-0330"))).events[0].start, local(dt(2026, 11, 18, 15, 30)));
+        // Unknown: the wall time as written.
+        assert_eq!(import(&cal(&ev("My Own Zone"))).events[0].start, dt(2026, 11, 18, 12, 0));
+        // A UTC value wins over a (contradictory) TZID.
+        let z = cal("BEGIN:VEVENT\nDTSTART;TZID=Europe/Moscow:20261118T120000Z\nSUMMARY:x\nEND:VEVENT\n");
+        assert_eq!(import(&z).events[0].start, local(dt(2026, 11, 18, 12, 0)));
+    }
+
+    /// A series late in the evening in its own zone that is past midnight here: its exdates and
+    /// moved occurrence still match the occurrences, which move to the next day with it.
+    #[test]
+    fn tzid_exdates_and_overrides_follow_the_conversion() {
+        let text = cal("BEGIN:VEVENT\nUID:la\nDTSTART;TZID=America/Los_Angeles:20261116T200000\n\
+DTEND;TZID=America/Los_Angeles:20261116T210000\nRRULE:FREQ=WEEKLY;BYDAY=MO;COUNT=4\n\
+EXDATE;TZID=America/Los_Angeles:20261123T200000\nSUMMARY:Call\nEND:VEVENT\n\
+BEGIN:VEVENT\nUID:la\nRECURRENCE-ID;TZID=America/Los_Angeles:20261130T200000\n\
+DTSTART;TZID=America/Los_Angeles:20261130T210000\nDTEND;TZID=America/Los_Angeles:20261130T220000\nSUMMARY:Call (moved)\nEND:VEVENT\n");
+        let data = import(&text);
+        let la = |m: u32, day: u32, h: u32| zoned("America/Los_Angeles", dt(2026, m, day, h, 0));
+        let series = data.events.iter().find(|e| e.title == "Call").expect("series");
+        assert_eq!(series.start, la(11, 16, 20));
+        assert_eq!(series.repeat, Repeat::Weekly);
+        assert_eq!(series.exdates, vec![la(11, 23, 20).date(), la(11, 30, 20).date()]);
+        assert_eq!(series.repeat_until, Some(la(12, 7, 20).date()));
+        let moved = data.events.iter().find(|e| e.title == "Call (moved)").expect("override");
+        assert_eq!(moved.start, la(11, 30, 21));
+    }
+
+    #[test]
+    fn zone_names() {
+        assert_eq!(zone_named("Europe/Berlin"), Some(Zone::Tz(chrono_tz::Tz::Europe__Berlin)));
+        assert_eq!(zone_named("W. Europe Standard Time"), Some(Zone::Tz(chrono_tz::Tz::Europe__Berlin)));
+        assert_eq!(zone_named("(UTC+01:00) Amsterdam, Berlin, Bern"), Some(Zone::Tz(chrono_tz::Tz::Europe__Amsterdam)));
+        assert_eq!(zone_named("GMT+03:00; Moscow"), Some(Zone::Tz(chrono_tz::Tz::Europe__Moscow)));
+        assert_eq!(zone_named("(UTC+05:30) Somewhere"), Some(Zone::Fixed(5 * 3600 + 30 * 60)));
+        assert_eq!(zone_named("UTC-3"), Some(Zone::Fixed(-3 * 3600)));
+        let utc_like = |z: Option<Zone>| match z {
+            Some(Zone::Fixed(0)) => true,
+            Some(Zone::Tz(tz)) => tz.name().ends_with("UTC"),
+            _ => false,
+        };
+        assert!(utc_like(zone_named("(UTC) Coordinated Universal Time")));
+        assert!(utc_like(zone_named("UTC")));
+        assert_eq!(zone_named(""), None);
+        assert_eq!(zone_named("Somewhere nice"), None);
+        assert_eq!(zone_named("GMT+99"), None);
+    }
+
+    #[test]
+    fn cancelled_events_are_skipped_and_overrides_kept() {
         let mut data = Data::default();
         let n = import_ics(GOOGLE_SAMPLE, &mut data);
-        assert_eq!(n, 2);
+        assert_eq!(n, 3);
         assert!(data.events.iter().all(|e| e.title != "Cancelled thing"));
-        assert!(data.events.iter().all(|e| e.title != "Standup (moved)"));
+        assert_eq!(data.events.iter().filter(|e| e.title == "Standup (moved)").count(), 1);
         assert!(data.events.iter().all(|e| e.title != "A todo"));
         // The VALARM description did not leak into the event.
         assert!(data.events.iter().all(|e| !e.notes.contains("reminder")));
+    }
+
+    /// A weekly class with one occurrence moved and one cancelled (overrides before and after
+    /// their series), an all-day series with a cancelled day (no DTSTART in the override), and
+    /// a one-off event replaced by its override (UTC times).
+    #[test]
+    fn recurrence_overrides_move_and_cancel_occurrences() {
+        let text = cal(
+            "BEGIN:VEVENT\r\nUID:la@uni\r\nRECURRENCE-ID:20261130T090000\r\nDTSTART:20261130T090000\r\n\
+             DTEND:20261130T103000\r\nSTATUS:CANCELLED\r\nSUMMARY:Linear algebra\r\nEND:VEVENT\r\n\
+             BEGIN:VEVENT\r\nUID:la@uni\r\nDTSTART:20261116T090000\r\nDTEND:20261116T103000\r\n\
+             RRULE:FREQ=WEEKLY;UNTIL=20261221T235959\r\nSUMMARY:Linear algebra\r\nEND:VEVENT\r\n\
+             BEGIN:VEVENT\r\nUID:la@uni\r\nRECURRENCE-ID:20261123T090000\r\nDTSTART:20261124T140000\r\n\
+             DTEND:20261124T153000\r\nSUMMARY:Linear algebra (room 2)\r\nEND:VEVENT\r\n\
+             BEGIN:VEVENT\r\nUID:yoga\r\nDTSTART;VALUE=DATE:20261101\r\nRRULE:FREQ=DAILY;COUNT=5\r\nSUMMARY:Yoga\r\nEND:VEVENT\r\n\
+             BEGIN:VEVENT\r\nUID:yoga\r\nRECURRENCE-ID;VALUE=DATE:20261103\r\nSTATUS:CANCELLED\r\nEND:VEVENT\r\n\
+             BEGIN:VEVENT\r\nUID:one-off\r\nDTSTART:20261201T120000Z\r\nSUMMARY:Lunch\r\nEND:VEVENT\r\n\
+             BEGIN:VEVENT\r\nUID:one-off\r\nRECURRENCE-ID:20261201T120000Z\r\nDTSTART:20261201T130000Z\r\nSUMMARY:Lunch (later)\r\nEND:VEVENT\r\n",
+        );
+        let (_, events, _) = parse_ics(&text);
+        let titles: Vec<&str> = events.iter().map(|e| e.title.as_str()).collect();
+        assert_eq!(titles, vec!["Linear algebra", "Linear algebra (room 2)", "Yoga", "Lunch (later)"]);
+        let series = &events[0];
+        assert_eq!(series.exdates, vec![d(2026, 11, 23), d(2026, 11, 30)]);
+        let starts = |e: &Event| crate::cal::occurrences_of(e, d(2026, 11, 16), d(2026, 12, 8)).into_iter().map(|o| o.start).collect::<Vec<_>>();
+        assert_eq!(starts(series), vec![dt(2026, 11, 16, 9, 0), dt(2026, 12, 7, 9, 0)], "moved and cancelled classes are gone from the series");
+        assert_eq!(starts(&events[1]), vec![dt(2026, 11, 24, 14, 0)], "the moved class is at its new time");
+        assert_eq!(events[1].repeat, Repeat::None);
+        assert_eq!(events[2].exdates, vec![d(2026, 11, 3)]);
+        assert_eq!(events[3].start, local(dt(2026, 12, 1, 13, 0)));
     }
 
     #[test]
@@ -1600,12 +2244,12 @@ BEGIN:VEVENT\nDTSTART;VALUE=DATE-TIME:2026-11-20T10:15:00\nSUMMARY:lenient\nEND:
 
         assert_eq!(
             import_ics(GOOGLE_SAMPLE, &mut data),
-            1,
+            2,
             "Team sync already exists"
         );
-        assert_eq!(data.events.len(), 2);
+        assert_eq!(data.events.len(), 3);
         assert_eq!(import_ics(GOOGLE_SAMPLE, &mut data), 0);
-        assert_eq!(data.events.len(), 2);
+        assert_eq!(data.events.len(), 3);
 
         // Duplicates inside one file are imported once.
         let one = "BEGIN:VEVENT\nDTSTART:20261120T100000\nSUMMARY:Same\nEND:VEVENT\n";
@@ -1640,15 +2284,23 @@ BEGIN:VEVENT\nDTSTART;VALUE=DATE-TIME:2026-11-20T10:15:00\nSUMMARY:lenient\nEND:
             "BEGIN:VEVENT\nDTSTART:20261120T100000\nSUMMARY:unterminated\n",
             "END:VEVENT\nEND:VCALENDAR\nEND:",
             ":::::;;;;;\"\"\"\n;;:\n\"",
-            "BEGIN:VTODO\nBEGIN:VEVENT\nDTSTART:20261120T100000\nEND:VEVENT\nEND:VTODO\n",
             "BEGIN:VEVENT\nDTSTART;VALUE=DATE:99999999\nEND:VEVENT\n",
-            "BEGIN:VEVENT\nDTSTART:20261120T100000\nRECURRENCE-ID:20261120T100000\nEND:VEVENT\n",
+            "BEGIN:VEVENT\nRECURRENCE-ID:20261120T100000\nSTATUS:CANCELLED\nEND:VEVENT\n",
         ];
         for s in samples {
             let mut data = Data::default();
             assert_eq!(import_ics(s, &mut data), 0, "input {s:?}");
             assert!(data.events.is_empty());
+            let (_, evs, tasks) = parse_ics(s);
+            assert!(evs.is_empty() && tasks.is_empty(), "input {s:?}");
         }
+        // An override whose series isn't in the file (a single invited occurrence) stays.
+        let (_, evs, _) = parse_ics("BEGIN:VEVENT\nDTSTART:20261120T100000\nRECURRENCE-ID:20261120T100000\nEND:VEVENT\n");
+        assert_eq!(evs.len(), 1);
+        // A VEVENT inside an unterminated VTODO: items never nest, so the
+        // title-less to-do is dropped and the event survives.
+        let (_, evs, tasks) = parse_ics("BEGIN:VTODO\nBEGIN:VEVENT\nDTSTART:20261120T100000\nEND:VEVENT\nEND:VTODO\n");
+        assert_eq!((evs.len(), tasks.len()), (1, 0));
     }
 
     #[test]
@@ -1710,8 +2362,9 @@ END:VEVENT\r\n");
         let e = &data.events[0];
         assert_eq!(e.title, "Brunch");
         assert_eq!(e.location, "Cafe; Main");
-        assert_eq!(e.start, dt(2026, 11, 20, 10, 0));
-        assert_eq!(e.end, dt(2026, 11, 20, 12, 0));
+        // "GMT+03:00; Moscow" (Apple): the city names the zone.
+        assert_eq!(e.start, zoned("Europe/Moscow", dt(2026, 11, 20, 10, 0)));
+        assert_eq!(e.end, zoned("Europe/Moscow", dt(2026, 11, 20, 12, 0)));
     }
 
     #[test]
@@ -1759,6 +2412,12 @@ mod adversarial_tests {
 
     fn local(utc: NaiveDateTime) -> NaiveDateTime {
         Local.from_utc_datetime(&utc).naive_local()
+    }
+
+    /// A wall time in the IANA zone `tz`, on this machine's clock (what the import gives).
+    fn zoned(tz: &str, wall: NaiveDateTime) -> NaiveDateTime {
+        let tz: chrono_tz::Tz = tz.parse().expect("known zone");
+        local(tz.from_local_datetime(&wall).earliest().expect("a real time").naive_utc())
     }
 
     fn import(text: &str) -> Data {
@@ -1849,10 +2508,10 @@ END:VCALENDAR\r\n";
             vec!["Ужин с друзьями 🍝", "Рождество", "Biweekly 1:1"]
         );
         let dinner = &data.events[0];
-        assert_eq!(dinner.start, dt(2026, 11, 26, 18, 30));
-        assert_eq!(dinner.end, dt(2026, 11, 26, 20, 0));
+        assert_eq!(dinner.start, zoned("Europe/Berlin", dt(2026, 11, 26, 18, 30)));
+        assert_eq!(dinner.end, zoned("Europe/Berlin", dt(2026, 11, 26, 20, 0)));
         assert_eq!(dinner.location, "Ресторан «Пушкин»\nТверской бульвар, 26А");
-        assert_eq!(dinner.category, Category::Social);
+        assert_eq!(dinner.reminder, Some(30));
         assert_eq!(dinner.notes, "", "VALARM description must not leak");
         let xmas = &data.events[1];
         assert!(xmas.all_day);
@@ -1861,8 +2520,8 @@ END:VCALENDAR\r\n";
         let one = &data.events[2];
         assert_eq!(one.repeat, Repeat::Biweekly);
         // Nov 2, 16, 30, Dec 14.
-        assert_eq!(one.repeat_until, Some(d(2026, 12, 14)));
-        assert_eq!(one.exdates, vec![d(2026, 11, 16)]);
+        assert_eq!(one.repeat_until, Some(zoned("Europe/Berlin", dt(2026, 12, 14, 8, 0)).date()));
+        assert_eq!(one.exdates, vec![zoned("Europe/Berlin", dt(2026, 11, 16, 8, 0)).date()]);
     }
 
     const OUTLOOK_SAMPLE: &str = "BEGIN:VCALENDAR\r\n\
@@ -1915,10 +2574,13 @@ END:VCALENDAR\r\n";
             e.notes,
             "Hi all,\n\nPlease review the deck before the call.\n-- Anna\n"
         );
-        assert_eq!(e.start, dt(2026, 11, 24, 14, 0));
-        assert_eq!(e.end, dt(2026, 11, 24, 15, 0));
+        // "(UTC+01:00) Amsterdam, Berlin, Bern": Amsterdam names the zone.
+        assert_eq!(e.start, zoned("Europe/Amsterdam", dt(2026, 11, 24, 14, 0)));
+        assert_eq!(e.end, zoned("Europe/Amsterdam", dt(2026, 11, 24, 15, 0)));
         assert_eq!(e.repeat, Repeat::Weekly);
         assert_eq!(e.repeat_until, Some(d(2026, 12, 8)));
+        assert_eq!(e.priority, Priority::Medium, "PRIORITY:5");
+        assert_eq!(e.reminder, Some(15));
     }
 
     #[test]
@@ -1954,11 +2616,14 @@ END:VCALENDAR\r\n";
                 start: dt(2026, 11, 20, 10, 0),
                 end: dt(2026, 11, 20, 11, 0),
                 all_day: false,
-                category: Category::Work,
+                calendar: 0,
                 repeat: Repeat::None,
                 repeat_until: None,
                 exdates: vec![],
                 task: None,
+                priority: Default::default(),
+                reminder: None,
+                more_reminders: vec![],
             });
             let out = export_ics(&src);
             for line in out.split("\r\n") {
@@ -2188,17 +2853,13 @@ exdate;tzid=Europe/Paris:2026-11-07T09:00:00\r\n\
 EXDATE:20261103T090000\r\n\
 SUMMARY:Daily\r\nEND:VEVENT\r\n");
         let e = &import(&text).events[0];
-        assert_eq!(e.repeat_until, Some(d(2026, 12, 1)));
-        assert_eq!(
-            e.exdates,
-            vec![
-                d(2026, 11, 3),
-                d(2026, 11, 4),
-                d(2026, 11, 5),
-                d(2026, 11, 6),
-                d(2026, 11, 7)
-            ]
-        );
+        let paris = |day: u32| zoned("Europe/Paris", dt(2026, 11, day, 9, 0)).date();
+        assert_eq!(e.start, zoned("Europe/Paris", dt(2026, 11, 2, 9, 0)));
+        assert_eq!(e.repeat_until, Some(zoned("Europe/Paris", dt(2026, 12, 1, 9, 0)).date()));
+        let mut want = vec![paris(3), paris(4), d(2026, 11, 5), d(2026, 11, 6), paris(7), d(2026, 11, 3)];
+        want.sort();
+        want.dedup();
+        assert_eq!(e.exdates, want);
     }
 
     #[test]
@@ -2267,7 +2928,7 @@ BEGIN:VEVENT\nDTSTART;VALUE=DATE:20270131\nRRULE:FREQ=MONTHLY;COUNT=4\nSUMMARY:R
                     a.repeat,
                     a.repeat_until,
                     &a.exdates,
-                    a.category
+                    a.calendar
                 ),
                 (
                     b.start,
@@ -2275,7 +2936,7 @@ BEGIN:VEVENT\nDTSTART;VALUE=DATE:20270131\nRRULE:FREQ=MONTHLY;COUNT=4\nSUMMARY:R
                     b.repeat,
                     b.repeat_until,
                     &b.exdates,
-                    b.category
+                    b.calendar
                 )
             );
         }
@@ -2364,5 +3025,261 @@ BEGIN:VEVENT\nDTSTART;VALUE=DATE:20270131\nRRULE:FREQ=MONTHLY;COUNT=4\nSUMMARY:R
                 let _ = import_ics(&sample[i..], &mut data);
             }
         }
+    }
+}
+
+/// VTODO, VALARM, PRIORITY, several calendars and vCalendar 1.0.
+#[cfg(test)]
+mod parse_tests {
+    use super::*;
+
+    fn d(y: i32, m: u32, day: u32) -> NaiveDate {
+        NaiveDate::from_ymd_opt(y, m, day).expect("valid date")
+    }
+
+    fn dt(y: i32, m: u32, day: u32, h: u32, min: u32) -> NaiveDateTime {
+        d(y, m, day).and_hms_opt(h, min, 0).expect("valid time")
+    }
+
+    fn now() -> NaiveDateTime {
+        dt(2026, 11, 16, 12, 0)
+    }
+
+    #[test]
+    fn vtodo_becomes_task() {
+        let text = "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//Apple Inc.//Reminders//EN\r\nX-WR-CALNAME:Errands\r\n\
+BEGIN:VTODO\r\nUID:1\r\nCREATED:20261101T090000Z\r\nDTSTAMP:20261102T090000Z\r\nSUMMARY:Buy milk\\, eggs\r\n\
+DESCRIPTION:2%\\nfree range\r\nDUE;VALUE=DATE:20261120\r\nPRIORITY:1\r\nBEGIN:VALARM\r\nTRIGGER:-PT1H\r\nEND:VALARM\r\nEND:VTODO\r\n\
+BEGIN:VTODO\r\nSUMMARY:Pay rent\r\nDTSTART:20261201T100000\r\nDUE:20261201T103000\r\nSTATUS:COMPLETED\r\nCOMPLETED:20261201T080000\r\nPRIORITY:5\r\nEND:VTODO\r\n\
+BEGIN:VTODO\r\nSUMMARY:Old idea\r\nPERCENT-COMPLETE:100\r\nPRIORITY:9\r\nEND:VTODO\r\n\
+BEGIN:VTODO\r\nSUMMARY:Dropped\r\nSTATUS:CANCELLED\r\nEND:VTODO\r\n\
+BEGIN:VTODO\r\nSUMMARY:  \r\nEND:VTODO\r\n\
+BEGIN:VTODO\r\nSUMMARY:Stretch\r\nDTSTART;VALUE=DATE:20261118\r\nDURATION:PT15M\r\nSTATUS:NEEDS-ACTION\r\nEND:VTODO\r\n\
+END:VCALENDAR\r\n";
+        let (name, events, tasks) = parse_ics_at(text, now());
+        assert_eq!(name.as_deref(), Some("Errands"));
+        assert!(events.is_empty());
+        let titles: Vec<_> = tasks.iter().map(|t| t.title.as_str()).collect();
+        assert_eq!(titles, vec!["Buy milk, eggs", "Pay rent", "Old idea", "Stretch"]);
+
+        let milk = &tasks[0];
+        assert_eq!(milk.id, 0);
+        assert_eq!(milk.notes, "2%\nfree range");
+        assert_eq!(milk.due, Some(d(2026, 11, 20)));
+        assert_eq!(milk.priority, Priority::High);
+        assert!(!milk.done && milk.completed_at.is_none());
+        assert_eq!(milk.created, Local.from_utc_datetime(&dt(2026, 11, 1, 9, 0)).naive_local());
+        assert_eq!(milk.minutes, 60);
+
+        let rent = &tasks[1];
+        assert!(rent.done);
+        assert_eq!(rent.completed_at, Some(dt(2026, 12, 1, 8, 0)));
+        assert_eq!(rent.due, Some(d(2026, 12, 1)), "DUE wins over DTSTART");
+        assert_eq!(rent.minutes, 30, "DUE - DTSTART");
+        assert_eq!(rent.priority, Priority::Medium);
+        assert_eq!(rent.created, now(), "no CREATED / DTSTAMP -> now");
+
+        let idea = &tasks[2];
+        assert!(idea.done);
+        assert_eq!(idea.completed_at, Some(now()));
+        assert_eq!(idea.priority, Priority::Low);
+        assert_eq!(idea.due, None);
+
+        let stretch = &tasks[3];
+        assert_eq!(stretch.due, Some(d(2026, 11, 18)), "DTSTART when there is no DUE");
+        assert_eq!(stretch.minutes, 15);
+        assert!(!stretch.done);
+    }
+
+    #[test]
+    fn vevent_priority_and_alarms() {
+        let text = "BEGIN:VCALENDAR\nVERSION:2.0\n\
+BEGIN:VEVENT\nDTSTART:20261120T100000\nSUMMARY:a\nPRIORITY:3\n\
+BEGIN:VALARM\nTRIGGER:-P1D\nEND:VALARM\nBEGIN:VALARM\nTRIGGER;RELATED=START:-PT5M\nEND:VALARM\nEND:VEVENT\n\
+BEGIN:VEVENT\nDTSTART:20261120T100000\nSUMMARY:b\nPRIORITY:0\n\
+BEGIN:VALARM\nTRIGGER;VALUE=DATE-TIME:20261120T094000\nEND:VALARM\nEND:VEVENT\n\
+BEGIN:VEVENT\nDTSTART:20261120T100000\nSUMMARY:c\nPRIORITY:7\n\
+BEGIN:VALARM\nTRIGGER;RELATED=END:-PT5M\nEND:VALARM\nBEGIN:VALARM\nTRIGGER:PT10M\nEND:VALARM\nEND:VEVENT\n\
+BEGIN:VEVENT\nDTSTART:20261120T100000\nSUMMARY:d\nPRIORITY:abc\n\
+BEGIN:VALARM\nTRIGGER:PT0S\nEND:VALARM\nBEGIN:VALARM\nTRIGGER:garbage\nEND:VALARM\nEND:VEVENT\n\
+BEGIN:VEVENT\nDTSTART:20261120T100000\nSUMMARY:e\nBEGIN:VALARM\nTRIGGER:-P400D\nEND:VALARM\nEND:VEVENT\n\
+END:VCALENDAR\n";
+        let (_, events, _) = parse_ics(text);
+        let got: Vec<_> = events.iter().map(|e| (e.title.as_str(), e.priority, e.reminder)).collect();
+        assert_eq!(
+            got,
+            vec![
+                ("a", Priority::High, Some(5)),
+                ("b", Priority::None, Some(20)),
+                ("c", Priority::Low, None),
+                ("d", Priority::None, Some(0)),
+                ("e", Priority::None, None),
+            ]
+        );
+    }
+
+    #[test]
+    fn several_vcalendar_blocks_in_one_file() {
+        let text = "BEGIN:VCALENDAR\nX-WR-CALNAME:First\nBEGIN:VEVENT\nDTSTART:20261120T100000\nSUMMARY:A\nEND:VEVENT\nEND:VCALENDAR\n\
+BEGIN:VCALENDAR\nX-WR-CALNAME:Second\nBEGIN:VEVENT\nDTSTART:20261121T100000\nSUMMARY:B\nEND:VEVENT\n\
+BEGIN:VTODO\nSUMMARY:T\nEND:VTODO\nEND:VCALENDAR\n";
+        let (name, events, tasks) = parse_ics(text);
+        assert_eq!(name.as_deref(), Some("First"));
+        assert_eq!(events.iter().map(|e| e.title.as_str()).collect::<Vec<_>>(), vec!["A", "B"]);
+        assert_eq!(tasks.len(), 1);
+        // X-WR-CALNAME inside an event is not the calendar's name.
+        let (name, _, _) = parse_ics("BEGIN:VCALENDAR\nBEGIN:VEVENT\nX-WR-CALNAME:no\nDTSTART:20261120\nEND:VEVENT\nEND:VCALENDAR\n");
+        assert_eq!(name, None);
+        let (name, _, _) = parse_ics("BEGIN:VCALENDAR\nX-WR-CALNAME:\\, \nEND:VCALENDAR\n");
+        assert_eq!(name.as_deref(), Some(","));
+    }
+
+    const NOKIA_VCS: &str = "BEGIN:VCALENDAR\r\n\
+VERSION:1.0\r\n\
+BEGIN:VEVENT\r\n\
+DTSTART:20261120T070000Z\r\n\
+DTEND:20261120T080000Z\r\n\
+SUMMARY;ENCODING=QUOTED-PRINTABLE;CHARSET=UTF-8:=D0=92=D1=81=D1=82=D1=80=D0=B5=D1=87=D0=B0 =D1=81 =D0=\r\n\
+=BA=D0=BB=D0=B8=D0=B5=D0=BD=D1=82=D0=BE=D0=BC\r\n\
+DESCRIPTION;CHARSET=WINDOWS-1251;QUOTED-PRINTABLE:=CE=F4=E8=F1 2=0D=0A=FD=F2=E0=E6=3D\r\n\
+LOCATION:Office\r\n\
+RRULE:W1 MO WE #4\r\n\
+EXDATE:20261125T070000Z;20261202T070000Z\r\n\
+DALARM:20261120T064500Z;PT5M;2;Reminder\r\n\
+PRIORITY:2\r\n\
+END:VEVENT\r\n\
+BEGIN:VEVENT\r\n\
+DTSTART:20261201T000000\r\n\
+DTEND:20261201T010000\r\n\
+SUMMARY:Daily forever\r\n\
+RRULE:D1 #0\r\n\
+END:VEVENT\r\n\
+BEGIN:VEVENT\r\n\
+DTSTART:20261201T090000\r\n\
+SUMMARY:Monthly until\r\n\
+RRULE:MD1 1 20270601T000000\r\n\
+END:VEVENT\r\n\
+BEGIN:VEVENT\r\n\
+DTSTART:20261201T090000\r\n\
+SUMMARY:Yearly\r\n\
+RRULE:YM1 12 #3\r\n\
+END:VEVENT\r\n\
+BEGIN:VEVENT\r\n\
+DTSTART:20261201T090000\r\n\
+SUMMARY:Weird rule\r\n\
+RRULE:Q7 $$ #x\r\n\
+END:VEVENT\r\n\
+BEGIN:VTODO\r\n\
+DUE:20261130T170000\r\n\
+SUMMARY;QUOTED-PRINTABLE:Caf=E9 bill\r\n\
+STATUS:COMPLETED\r\n\
+PRIORITY:1\r\n\
+END:VTODO\r\n\
+END:VCALENDAR\r\n";
+
+    #[test]
+    fn vcalendar_1_0_with_quoted_printable() {
+        let (_, events, tasks) = parse_ics_at(NOKIA_VCS, now());
+        assert_eq!(events.len(), 5);
+        let meet = &events[0];
+        assert_eq!(meet.title, "Встреча с клиентом", "QP soft line break joined");
+        assert_eq!(meet.notes, "Офис 2\nэтаж=", "CHARSET=WINDOWS-1251, =0D=0A, =3D");
+        assert_eq!(meet.location, "Office");
+        assert_eq!(meet.start, Local.from_utc_datetime(&dt(2026, 11, 20, 7, 0)).naive_local());
+        assert_eq!(meet.repeat, Repeat::Weekly);
+        assert!(meet.repeat_until.is_some(), "#4 -> COUNT=4");
+        assert_eq!(meet.exdates.len(), 2, "';'-separated EXDATE");
+        assert_eq!(meet.reminder, Some(15), "DALARM 15 minutes before");
+        assert_eq!(meet.priority, Priority::Medium, "vCal 1.0: 2 = normal");
+
+        assert_eq!(events[1].repeat, Repeat::Daily);
+        assert_eq!(events[1].repeat_until, None, "#0 = forever");
+        assert_eq!(events[2].repeat, Repeat::Monthly);
+        assert_eq!(events[2].repeat_until, Some(d(2027, 6, 1)));
+        assert_eq!(events[3].repeat, Repeat::Yearly);
+        assert_eq!(events[3].repeat_until, Some(d(2028, 12, 1)));
+        assert_eq!(events[4].repeat, Repeat::None, "unknown vCal rule is ignored");
+
+        assert_eq!(tasks.len(), 1);
+        assert_eq!(tasks[0].title, "Café bill", "no CHARSET -> auto (1252)");
+        assert!(tasks[0].done);
+        assert_eq!(tasks[0].due, Some(d(2026, 11, 30)));
+        assert_eq!(tasks[0].priority, Priority::High);
+    }
+
+    #[test]
+    fn vcal_rrule_translation() {
+        assert_eq!(vcal_rrule("D1 #0").as_deref(), Some("FREQ=DAILY;INTERVAL=1"));
+        assert_eq!(vcal_rrule("W2 TU TH #10").as_deref(), Some("FREQ=WEEKLY;INTERVAL=2;COUNT=10;BYDAY=TU,TH"));
+        assert_eq!(vcal_rrule("MP1 1+ MO #0").as_deref(), Some("FREQ=MONTHLY;INTERVAL=1"));
+        assert_eq!(vcal_rrule("W1 MO$ 20261231T000000Z").as_deref(), Some("FREQ=WEEKLY;INTERVAL=1;UNTIL=20261231T000000Z;BYDAY=MO"));
+        assert_eq!(vcal_rrule("YD1 1 #2").as_deref(), Some("FREQ=YEARLY;INTERVAL=1;COUNT=2"));
+        assert_eq!(vcal_rrule("W0 MO"), None);
+        assert_eq!(vcal_rrule("Wx"), None);
+        assert_eq!(vcal_rrule(""), None);
+        assert_eq!(vcal_rrule("Z1 #3"), None);
+    }
+
+    #[test]
+    fn quoted_printable_decoding() {
+        assert_eq!(decode_quoted_printable("a=3Db= c"), b"a=b= c".to_vec());
+        assert_eq!(decode_quoted_printable("=ZZ=4"), b"=ZZ=4".to_vec());
+        assert_eq!(decode_quoted_printable("end="), b"end".to_vec());
+        assert_eq!(decode_quoted_printable("=e9"), vec![0xE9]);
+    }
+
+    #[test]
+    fn mangled_vcs_never_panics() {
+        for (i, _) in NOKIA_VCS.char_indices() {
+            let _ = parse_ics(&NOKIA_VCS[..i]);
+            let _ = parse_ics(&NOKIA_VCS[i..]);
+        }
+        let _ = parse_ics("SUMMARY;QUOTED-PRINTABLE:=\n=\n=");
+        let _ = parse_ics("BEGIN:VEVENT\nSUMMARY;QUOTED-PRINTABLE:a=\n");
+        let _ = parse_ics("BEGIN:VEVENT\nDTSTART:20261120T100000\nRRULE:W99999999999 MO #99999999999999999999999\nDALARM:;;;\nEND:VEVENT\n");
+    }
+}
+
+#[cfg(test)]
+mod reminder_tests {
+    use super::*;
+
+    #[test]
+    fn several_reminders_round_trip() {
+        let start = NaiveDate::from_ymd_opt(2026, 11, 20).unwrap().and_hms_opt(9, 0, 0).unwrap();
+        let mut e = Event {
+            id: 1,
+            title: "Exam".into(),
+            notes: String::new(),
+            location: String::new(),
+            start,
+            end: start + Duration::hours(2),
+            all_day: false,
+            calendar: 0,
+            repeat: Repeat::None,
+            repeat_until: None,
+            exdates: vec![],
+            task: None,
+            priority: Priority::None,
+            reminder: None,
+            more_reminders: vec![],
+        };
+        e.set_reminders(vec![1440, 10, 60, 10, 0, 5, 30]);
+        assert_eq!(e.reminders(), vec![0, 5, 10, 30, 60], "sorted, unique, at most five");
+        e.set_reminders(vec![1440, 10, 60]);
+        assert_eq!(e.reminder, Some(10));
+        let mut d = Data::default();
+        d.events.push(e);
+        let ics = export_ics(&d);
+        assert_eq!(ics.matches("BEGIN:VALARM").count(), 3);
+        let (_, evs, _) = parse_ics(&ics);
+        assert_eq!(evs[0].reminders(), vec![10, 60, 1440]);
+        assert_eq!(evs[0].reminder, Some(10));
+        // Old data (one reminder, no list) still reads.
+        let old: Event = serde_json::from_str(
+            r#"{"id":3,"title":"x","start":"2026-11-20T09:00:00","end":"2026-11-20T10:00:00","calendar":0,"reminder":15}"#,
+        )
+        .unwrap();
+        assert_eq!(old.reminders(), vec![15]);
     }
 }

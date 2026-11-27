@@ -1,0 +1,932 @@
+<!doctype html>
+<html lang="en" data-lang="en" data-page="home">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <!-- This page loads nothing from other servers and makes no network requests of its own. -->
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'self'; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'">
+  <meta name="referrer" content="strict-origin-when-cross-origin">
+  <title data-tr data-ru-text="Mono — спокойный календарь, который остаётся у вас">Mono — a calm calendar that stays on your device</title>
+  <meta name="description" content="Mono is a free, open-source calendar with optional to-dos. No account, no cloud, no tracking: your plans stay on your device." data-tr data-ru-content="Mono — бесплатный календарь с открытым кодом и задачами по желанию. Без учётной записи, облака и слежки: ваши планы остаются на вашем устройстве.">
+  <meta name="theme-color" content="#121214">
+  <meta name="color-scheme" content="dark light">
+  <link rel="icon" href="assets/favicon.svg" type="image/svg+xml">
+  <link rel="icon" href="assets/icon-192.png" sizes="192x192" type="image/png">
+  <link rel="apple-touch-icon" href="assets/apple-touch-icon.png">
+  <meta property="og:type" content="website">
+  <meta property="og:title" content="Mono — a calm calendar">
+  <meta property="og:description" content="Free and open source. No account, no cloud, no tracking: your plans stay on your device.">
+  <meta property="og:url" content="https://monocalendar.app/">
+  <meta property="og:image" content="https://monocalendar.app/assets/icon-1024.png">
+  <meta name="twitter:card" content="summary">
+  <link rel="stylesheet" href="style.css">
+  <script src="main.js"></script>
+</head>
+<body id="top">
+
+<svg class="sprite" aria-hidden="true" focusable="false" xmlns="http://www.w3.org/2000/svg">
+  <symbol id="i-calendar" viewBox="0 0 24 24"><rect x="3.5" y="5" width="17" height="15.5" rx="3.5"/><path d="M3.5 10h17M8 3v4M16 3v4"/></symbol>
+  <symbol id="i-tag" viewBox="0 0 24 24"><path d="M3.5 12.3V4.5a1 1 0 011-1h7.8l8.2 8.2a1.5 1.5 0 010 2.1l-6.7 6.7a1.5 1.5 0 01-2.1 0z"/><circle cx="8" cy="8" r="1.4"/></symbol>
+  <symbol id="i-sparkle" viewBox="0 0 24 24"><path d="M12 3.5l1.9 5.2 5.1 1.9-5.1 1.9L12 17.7l-1.9-5.2L5 10.6l5.1-1.9z"/><path d="M18.5 16v4M16.5 18h4"/></symbol>
+  <symbol id="i-move" viewBox="0 0 24 24"><path d="M12 3.5v17M3.5 12h17M9.5 6L12 3.5 14.5 6M9.5 18l2.5 2.5 2.5-2.5M6 9.5L3.5 12 6 14.5M18 9.5l2.5 2.5-2.5 2.5"/></symbol>
+  <symbol id="i-swap" viewBox="0 0 24 24"><path d="M8 4v13M4.5 13.5L8 17l3.5-3.5M16 20V7M12.5 10.5L16 7l3.5 3.5"/></symbol>
+  <symbol id="i-palette" viewBox="0 0 24 24"><path d="M12 3.5a8.5 8.5 0 000 17c1.2 0 1.8-.8 1.8-1.7 0-1.3-1-1.6-1-2.6 0-.9.7-1.5 1.7-1.5h2.2a3.8 3.8 0 003.8-3.9C20.5 6.9 16.7 3.5 12 3.5z"/><circle cx="7.8" cy="11" r="1"/><circle cx="10" cy="7.3" r="1"/><circle cx="14.5" cy="7.3" r="1"/></symbol>
+  <symbol id="i-bell" viewBox="0 0 24 24"><path d="M6 16.5V11a6 6 0 0112 0v5.5l1.5 2h-15l1.5-2z"/><path d="M10 20.5a2.2 2.2 0 004 0"/></symbol>
+  <symbol id="i-link" viewBox="0 0 24 24"><path d="M10.5 13.5a4 4 0 005.7 0l3-3a4 4 0 00-5.7-5.7l-1.3 1.3M13.5 10.5a4 4 0 00-5.7 0l-3 3a4 4 0 005.7 5.7l1.3-1.3"/></symbol>
+  <symbol id="i-check" viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5"/></symbol>
+  <symbol id="i-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2.5v2M12 19.5v2M21.5 12h-2M4.5 12h-2M18.7 5.3l-1.4 1.4M6.7 17.3l-1.4 1.4M18.7 18.7l-1.4-1.4M6.7 6.7L5.3 5.3"/></symbol>
+  <symbol id="i-moon" viewBox="0 0 24 24"><path d="M20 14.5A8 8 0 019.5 4a8 8 0 1010.5 10.5z"/></symbol>
+  <symbol id="i-download" viewBox="0 0 24 24"><path d="M12 4v11M7 10.5l5 5 5-5M5 20h14"/></symbol>
+  <symbol id="i-globe" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M3.5 12h17M12 3.5c2.5 2.6 3.6 5.4 3.6 8.5s-1.1 5.9-3.6 8.5c-2.5-2.6-3.6-5.4-3.6-8.5S9.5 6.1 12 3.5z"/></symbol>
+  <symbol id="i-chev-d" viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></symbol>
+  <symbol id="i-chev-l" viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></symbol>
+  <symbol id="i-chev-r" viewBox="0 0 24 24"><path d="M9 5l7 7-7 7"/></symbol>
+  <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4.5 4.5"/></symbol>
+  <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+  <symbol id="i-pause" viewBox="0 0 24 24"><path d="M9 6v12M15 6v12"/></symbol>
+  <symbol id="i-play" viewBox="0 0 24 24"><path d="M8 5.5v13l10.5-6.5z"/></symbol>
+  <symbol id="i-arrow" viewBox="0 0 24 24"><path d="M5 12h14M13 6l6 6-6 6"/></symbol>
+  <symbol id="i-code" viewBox="0 0 24 24"><path d="M8.5 7.5L4 12l4.5 4.5M15.5 7.5L20 12l-4.5 4.5M13.5 5l-3 14"/></symbol>
+  <symbol id="i-shield" viewBox="0 0 24 24"><path d="M12 3.5l7 2.8v5.4c0 4.3-2.9 7.6-7 8.8-4.1-1.2-7-4.5-7-8.8V6.3z"/><path d="M9 12l2.2 2.2L15.5 10"/></symbol>
+  <symbol id="i-nosale" viewBox="0 0 24 24"><path d="M3.5 12.3V4.5a1 1 0 011-1h7.8l8.2 8.2a1.5 1.5 0 010 2.1l-6.7 6.7a1.5 1.5 0 01-2.1 0z"/><path d="M3 3l18 18"/></symbol>
+  <symbol id="i-user-off" viewBox="0 0 24 24"><circle cx="12" cy="8.5" r="3.5"/><path d="M5 20a7 7 0 0114 0M3.5 3.5l17 17"/></symbol>
+  <symbol id="i-eye-off" viewBox="0 0 24 24"><path d="M4 4l16 16M9.9 6A9.8 9.8 0 0112 5.5c6 0 9.5 6.5 9.5 6.5a17 17 0 01-3 3.6M6.4 7.4A17 17 0 002.5 12s3.5 6.5 9.5 6.5a9.7 9.7 0 004.1-.9"/></symbol>
+  <symbol id="i-laptop" viewBox="0 0 24 24"><path d="M5.5 5.5h13a1 1 0 011 1v9h-15v-9a1 1 0 011-1zM2.5 18.5h19"/></symbol>
+  <symbol id="i-cloud-off" viewBox="0 0 24 24"><path d="M7 18.5h10.5a3.75 3.75 0 00.4-7.48A5.5 5.5 0 007.3 9.6 4.5 4.5 0 007 18.5z"/><path d="M4 4l16 16"/></symbol>
+  <symbol id="i-briefcase" viewBox="0 0 24 24"><rect x="3" y="7.5" width="18" height="12" rx="2.6"/><path d="M9 7.5V6a2 2 0 012-2h2a2 2 0 012 2v1.5M3 12.5h18M10.5 12.5v1.5h3v-1.5"/></symbol>
+  <symbol id="i-home" viewBox="0 0 24 24"><path d="M4 10.5L12 4l8 6.5V19a1.5 1.5 0 01-1.5 1.5H15V15h-6v5.5H5.5A1.5 1.5 0 014 19z"/></symbol>
+  <symbol id="i-ball" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M12 3.5v17M3.5 12h17M6 6c3 3 3 9 0 12M18 6c-3 3-3 9 0 12"/></symbol>
+  <symbol id="i-book" viewBox="0 0 24 24"><path d="M12 6.5c-1.8-1.4-4.4-2-7.5-2v13c3.1 0 5.7.6 7.5 2 1.8-1.4 4.4-2 7.5-2v-13c-3.1 0-5.7.6-7.5 2zM12 6.5v13"/></symbol>
+  <symbol id="i-heart" viewBox="0 0 24 24"><path d="M12 20s-7.5-4.6-7.5-10.2A4.3 4.3 0 0112 7a4.3 4.3 0 017.5 2.8C19.5 15.4 12 20 12 20z"/></symbol>
+  <symbol id="i-list" viewBox="0 0 24 24"><path d="M4.5 7.2l1.7 1.7 3.1-3.3M4.5 16.2l1.7 1.7 3.1-3.3M12.5 7.5h7M12.5 16.5h7"/></symbol>
+  <symbol id="i-flag" viewBox="0 0 24 24"><path d="M6.5 20.5v-16M6.5 4.5h11l-2.3 4 2.3 4h-11"/></symbol>
+  <symbol id="i-image" viewBox="0 0 24 24"><rect x="3.5" y="5" width="17" height="14" rx="3.2"/><circle cx="9" cy="10" r="1.6"/><path d="M4 17.5l4.6-4.4 3.4 3.2 2.6-2.4 5.4 4.6"/></symbol>
+  <symbol id="i-feed" viewBox="0 0 24 24"><path d="M5.5 4.5a14 14 0 0114 14M5.5 10a8.5 8.5 0 018.5 8.5"/><circle cx="6.5" cy="17.5" r="1.5"/></symbol>
+  <symbol id="i-sync" viewBox="0 0 24 24"><path d="M19.5 12a7.5 7.5 0 01-13 5.1M4.5 12a7.5 7.5 0 0113-5.1"/><path d="M17.8 3.6v3.6h-3.6M6.2 20.4v-3.6h3.6"/></symbol>
+  <symbol id="i-lock" viewBox="0 0 24 24"><rect x="5" y="10.5" width="14" height="10" rx="2.8"/><path d="M8.5 10.5V8a3.5 3.5 0 017 0v2.5"/></symbol>
+  <symbol id="i-phone" viewBox="0 0 24 24"><rect x="7" y="3" width="10" height="18" rx="2.6"/><path d="M11 18h2"/></symbol>
+  <symbol id="i-devices" viewBox="0 0 24 24"><rect x="2.5" y="5" width="13" height="9.5" rx="1.8"/><path d="M6.5 18.5h5M9 14.5v4"/><rect x="16.5" y="8.5" width="5" height="10" rx="1.5"/></symbol>
+  <symbol id="i-menubar" viewBox="0 0 24 24"><path d="M3 5h18"/><rect x="10.5" y="8.5" width="10" height="11" rx="2.4"/><path d="M13 12.2h5M13 15.8h3.2"/></symbol>
+</svg>
+
+<a class="skip" href="#main"><span data-l="en">Skip to content</span><span data-l="ru" lang="ru">Перейти к содержанию</span></a>
+
+<div class="backdrop" aria-hidden="true">
+  <div class="blob b1"></div><div class="blob b2"></div><div class="blob b3"></div><div class="blob b4"></div>
+  <div class="grain"></div>
+</div>
+
+<header class="nav glass">
+  <a class="brand" href="#top"><img src="assets/icon-192.png" alt="" width="34" height="34">Mono</a>
+  <nav class="nav-mid" aria-label="Sections" data-tr data-ru-aria-label="Разделы">
+    <ul class="nav-links">
+      <li><a href="#features"><span data-l="en">Features</span><span data-l="ru" lang="ru">Возможности</span></a></li>
+      <li><a href="#trust"><span data-l="en">Trust</span><span data-l="ru" lang="ru">Доверие</span></a></li>
+      <li><a href="#privacy"><span data-l="en">Privacy</span><span data-l="ru" lang="ru">Приватность</span></a></li>
+      <li><a href="#faq"><span data-l="en">FAQ</span><span data-l="ru" lang="ru">Вопросы</span></a></li>
+      <li><a href="#download"><span data-l="en">Download</span><span data-l="ru" lang="ru">Скачать</span></a></li>
+    </ul>
+  </nav>
+  <div class="nav-tools">
+    <div class="seg" role="group" aria-label="Language" data-tr data-ru-aria-label="Язык">
+      <button type="button" data-set-lang="en" aria-pressed="true" lang="en">EN</button>
+      <button type="button" data-set-lang="ru" aria-pressed="false" lang="ru">RU</button>
+    </div>
+    <button type="button" class="icon-btn" data-theme-toggle aria-label="Switch to light theme">
+      <svg class="i to-light" aria-hidden="true"><use href="#i-sun"/></svg>
+      <svg class="i to-dark" aria-hidden="true"><use href="#i-moon"/></svg>
+    </button>
+  </div>
+</header>
+
+<main id="main">
+
+  <!-- ============ Hero ============ -->
+  <section class="hero wrap" aria-labelledby="hero-title">
+    <img class="hero-icon" src="assets/icon-512.png" srcset="assets/icon-512.png 512w, assets/icon-1024.png 1024w" sizes="148px" width="148" height="148" alt="The Mono app icon" data-tr data-ru-alt="Значок приложения Mono">
+    <p class="pill glass">
+      <span class="dot" aria-hidden="true"></span>
+      <span data-l="en">Free &amp; open source · No account</span>
+      <span data-l="ru" lang="ru">Бесплатно и с открытым кодом · Без регистрации</span>
+    </p>
+    <h1 id="hero-title">
+      <span data-l="en">A calm calendar. <span class="muted">Yours alone.</span></span>
+      <span data-l="ru" lang="ru">Спокойный календарь. <span class="muted">Только ваш.</span></span>
+    </h1>
+    <p class="lead">
+      <span data-l="en">Mono keeps your days, plans and optional <span class="nobr">to-dos</span> in one quiet place — on your device, not in someone else’s cloud. No account, no ads, no tracking.</span>
+      <span data-l="ru" lang="ru">Mono хранит ваши дни, планы и, если хотите, задачи в одном спокойном месте — на вашем устройстве, а не в чужом облаке. Без регистрации, рекламы и слежки.</span>
+    </p>
+    <div class="cta">
+      <a class="btn btn-primary" href="#download" data-dl-main>
+        <svg class="i" aria-hidden="true"><use href="#i-download"/></svg>
+        <span data-dl-label="any"><span data-l="en">Download</span><span data-l="ru" lang="ru">Скачать</span></span>
+        <span data-dl-label="mac" hidden><span data-l="en">Download for macOS</span><span data-l="ru" lang="ru">Скачать для macOS</span></span>
+        <span data-dl-label="win" hidden><span data-l="en">Download for Windows</span><span data-l="ru" lang="ru">Скачать для Windows</span></span>
+      </a>
+      <a class="btn btn-glass glass" href="app/">
+        <svg class="i" aria-hidden="true"><use href="#i-globe"/></svg>
+        <span data-l="en">Open in browser</span><span data-l="ru" lang="ru">Открыть в браузере</span>
+      </a>
+    </div>
+    <p class="cta-note">
+      <span data-l="en"><span>Always free</span><span>GPL-3.0</span><span>Works offline</span></span>
+      <span data-l="ru" lang="ru"><span>Всегда бесплатно</span><span>GPL-3.0</span><span>Работает офлайн</span></span>
+    </p>
+
+    <!-- ============ Product tour: an HTML/CSS mock of the app, animated by main.js ============ -->
+    <div class="tour reveal">
+      <div class="mock glass lift" role="img"
+           aria-label="Preview of Mono: a week calendar with colour-coded events and a red line at the current time. Typing “lunch tomorrow 1pm” into quick add creates a lunch event tomorrow at 13:00."
+           data-tr data-ru-aria-label="Так выглядит Mono: календарь на неделю с цветными событиями и красной линией текущего времени. Если ввести в быстрое добавление «обед завтра в 13», завтра в 13:00 появится событие «Обед».">
+        <div class="mk" aria-hidden="true">
+          <aside class="mk-side">
+            <div class="mk-brand"><span class="mk-dots"><i></i><i></i><i></i></span><b>Mono</b></div>
+            <div class="mk-hello">
+              <small class="mk-greet"><span data-l="en">Good morning</span><span data-l="ru">Доброе утро</span></small>
+              <strong class="mk-date"><span data-l="en">Monday, 16 November</span><span data-l="ru">Понедельник, 16 ноября</span></strong>
+              <span class="mk-chip"><span data-l="en">3 events today</span><span data-l="ru">3 события сегодня</span></span>
+            </div>
+            <div class="mk-mini">
+              <div class="mk-mini-h"><span class="mk-mini-t">November 2026</span></div>
+              <div class="mk-mini-g"></div>
+            </div>
+            <div class="mk-cals">
+              <div class="mk-cals-h"><span data-l="en">My calendars</span><span data-l="ru">Мои календари</span></div>
+              <div class="mk-cal c-blue"><span class="box"><svg viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg></span><span data-l="en">Work</span><span data-l="ru">Работа</span><svg class="i"><use href="#i-briefcase"/></svg></div>
+              <div class="mk-cal c-orange"><span class="box"><svg viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg></span><span data-l="en">Personal</span><span data-l="ru">Личное</span><svg class="i"><use href="#i-home"/></svg></div>
+              <div class="mk-cal c-green"><span class="box"><svg viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg></span><span data-l="en">Sport</span><span data-l="ru">Спорт</span><svg class="i"><use href="#i-ball"/></svg></div>
+              <div class="mk-cal c-indigo"><span class="box"><svg viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg></span><span data-l="en">Study</span><span data-l="ru">Учёба</span><svg class="i"><use href="#i-book"/></svg></div>
+              <div class="mk-cal c-red"><span class="box"><svg viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg></span><span data-l="en">Health</span><span data-l="ru">Здоровье</span><svg class="i"><use href="#i-heart"/></svg></div>
+            </div>
+          </aside>
+
+          <div class="mk-main">
+            <div class="mk-bar">
+              <span class="mk-title"><span class="mk-month">November</span> <span class="yr">2026</span></span>
+              <span class="mk-seg">
+                <span><span data-l="en">Day</span><span data-l="ru">День</span></span>
+                <span><span data-l="en">4 Days</span><span data-l="ru">4 дня</span></span>
+                <span class="on"><span data-l="en">Week</span><span data-l="ru">Неделя</span></span>
+                <span><span data-l="en">Month</span><span data-l="ru">Месяц</span></span>
+                <span><span data-l="en">Year</span><span data-l="ru">Год</span></span>
+              </span>
+              <span class="mk-sp"></span>
+              <span class="mk-today"><svg class="i"><use href="#i-chev-l"/></svg><b><span data-l="en">Today</span><span data-l="ru">Сегодня</span></b><svg class="i"><use href="#i-chev-r"/></svg></span>
+              <span class="mk-search"><svg class="i"><use href="#i-search"/></svg><span><span data-l="en">Search or add</span><span data-l="ru">Найти или добавить</span></span><kbd>⌘K</kbd></span>
+              <span class="mk-plus"><svg class="i"><use href="#i-plus"/></svg></span>
+            </div>
+
+            <div class="mk-stage">
+              <div class="mk-head">
+                <span></span>
+                <span class="mk-dh k0 we"><span class="mk-dn">Sat</span><span class="mk-dd">14</span></span>
+                <span class="mk-dh k1 we"><span class="mk-dn">Sun</span><span class="mk-dd">15</span></span>
+                <span class="mk-dh k2 today"><span class="mk-dn">Mon</span><span class="mk-dd">16</span></span>
+                <span class="mk-dh k3"><span class="mk-dn">Tue</span><span class="mk-dd">17</span></span>
+                <span class="mk-dh k4"><span class="mk-dn">Wed</span><span class="mk-dd">18</span></span>
+                <span class="mk-dh k5"><span class="mk-dn">Thu</span><span class="mk-dd">19</span></span>
+                <span class="mk-dh k6"><span class="mk-dn">Fri</span><span class="mk-dd">20</span></span>
+              </div>
+              <div class="mk-body">
+                <div class="mk-hours">
+                  <span class="h8">08:00</span><span class="h9">09:00</span><span class="h10">10:00</span><span class="h11">11:00</span><span class="h12">12:00</span>
+                  <span class="h13">13:00</span><span class="h14">14:00</span><span class="h15">15:00</span><span class="h16">16:00</span><span class="h17">17:00</span>
+                  <span class="mk-nowlabel" hidden>11:20</span>
+                </div>
+                <div class="mk-col k0 we">
+                  <div class="ev c-blue s9 d2"><b><span data-l="en">Focus time</span><span data-l="ru">Глубокая работа</span></b><small>09:00–11:00</small></div>
+                  <div class="ev c-orange s16h d15"><b><span data-l="en">Cinema</span><span data-l="ru">Кино</span></b><small>16:30–18:00</small></div>
+                </div>
+                <div class="mk-col k1 we">
+                  <div class="ev c-green s8 d1"><b><span data-l="en">Morning run</span><span data-l="ru">Утренняя пробежка</span></b><small>08:00–09:00</small></div>
+                  <div class="ev c-indigo s14 d15"><b><span data-l="en">Spanish class</span><span data-l="ru">Испанский</span></b><small>14:00–15:30</small></div>
+                </div>
+                <div class="mk-col k2 today">
+                  <div class="ev c-green s8 d1"><b><span data-l="en">Yoga</span><span data-l="ru">Йога</span></b><small>08:00–09:00</small></div>
+                  <div class="ev c-blue s11 d15"><b><span data-l="en">Design review</span><span data-l="ru">Дизайн-ревью</span></b><small>11:00–12:30</small></div>
+                  <div class="ev c-red s15 d1"><b><span data-l="en">Dentist</span><span data-l="ru">Стоматолог</span></b><small>15:00–16:00</small></div>
+                  <div class="mk-now"></div>
+                </div>
+                <div class="mk-col k3">
+                  <div class="ev c-blue s9 d2"><b><span data-l="en">Focus time</span><span data-l="ru">Глубокая работа</span></b><small>09:00–11:00</small></div>
+                  <div class="ev c-indigo s16 d075"><b><span data-l="en">Call with Mia</span><span data-l="ru">Созвон с Мией</span></b></div>
+                  <div class="ev c-orange s13 d1 mk-new show"><b><span data-l="en">Lunch</span><span data-l="ru">Обед</span></b><small>13:00–14:00</small></div>
+                </div>
+                <div class="mk-col k4">
+                  <div class="ev c-green s8 d1"><b><span data-l="en">Morning run</span><span data-l="ru">Утренняя пробежка</span></b><small>08:00–09:00</small></div>
+                  <div class="ev c-indigo s10 d2"><b><span data-l="en">Workshop</span><span data-l="ru">Семинар</span></b><small>10:00–12:00</small></div>
+                  <div class="ev c-green s17 d1"><b><span data-l="en">Gym</span><span data-l="ru">Спортзал</span></b><small>17:00–18:00</small></div>
+                </div>
+                <div class="mk-col k5">
+                  <div class="ev c-blue s9h d1"><b><span data-l="en">Team sync</span><span data-l="ru">Планёрка</span></b><small>09:30–10:30</small></div>
+                  <div class="ev c-orange s17 d1"><b><span data-l="en">Dinner with Sam</span><span data-l="ru">Ужин с Сашей</span></b><small>17:00–18:00</small></div>
+                </div>
+                <div class="mk-col k6">
+                  <div class="ev c-green s9 d4"><b><span data-l="en">Hike</span><span data-l="ru">Поход</span></b><small>09:00–13:00</small></div>
+                </div>
+              </div>
+
+              <div class="mk-qa glass open has-res">
+                <div class="mk-qa-in">
+                  <svg class="i"><use href="#i-sparkle"/></svg>
+                  <span class="mk-qa-text"><span data-l="en">lunch tomorrow 1pm</span><span data-l="ru">обед завтра в 13</span></span><span class="mk-caret"></span>
+                  <span class="mk-qa-ph"><span data-l="en">Add an event or search…</span><span data-l="ru">Добавить событие или найти…</span></span>
+                  <kbd>esc</kbd>
+                </div>
+                <div class="mk-qa-res c-orange">
+                  <span class="sw"></span>
+                  <b><span data-l="en">Lunch</span><span data-l="ru">Обед</span></b>
+                  <span><span data-l="en">Tomorrow, 13:00–14:00</span><span data-l="ru">Завтра, 13:00–14:00</span></span>
+                  <span class="mk-enter">↵</span>
+                </div>
+              </div>
+
+              <div class="mk-toast glass">
+                <svg class="i"><use href="#i-check"/></svg>
+                <span><span data-l="en">Event added</span><span data-l="ru">Событие добавлено</span></span>
+                <u><span data-l="en">Undo</span><span data-l="ru">Отменить</span></u>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+      <div class="tour-bar">
+        <p><span data-l="en">Type it the way you’d say it — Mono understands seven languages.</span><span data-l="ru" lang="ru">Пишите как говорите — Mono понимает семь языков.</span></p>
+        <button type="button" class="tour-pause">
+          <svg class="i pause" aria-hidden="true"><use href="#i-pause"/></svg>
+          <svg class="i play" aria-hidden="true"><use href="#i-play"/></svg>
+          <span class="pause"><span data-l="en">Pause animation</span><span data-l="ru" lang="ru">Остановить анимацию</span></span>
+          <span class="play"><span data-l="en">Play animation</span><span data-l="ru" lang="ru">Запустить анимацию</span></span>
+        </button>
+      </div>
+    </div>
+  </section>
+
+  <!-- ============ Features ============ -->
+  <!-- Four groups of cards, then the little things. Each group is one row of four columns
+       (a .span2 card counts as two), so the rows stay even at every width. -->
+  <section class="section wrap" id="features" aria-labelledby="features-title">
+    <div class="sec-head center reveal">
+      <p class="eyebrow"><span data-l="en">Features</span><span data-l="ru" lang="ru">Возможности</span></p>
+      <h2 class="h2" id="features-title">
+        <span data-l="en">Everything a calendar needs. <span class="muted">Nothing it doesn’t.</span></span>
+        <span data-l="ru" lang="ru">Всё, что нужно календарю. <span class="muted">И ничего лишнего.</span></span>
+      </h2>
+    </div>
+
+    <!-- ---------- Plan ---------- -->
+    <div class="fgroup">
+      <h3 class="fg-title reveal">
+        <span data-l="en">Plan your days. <span class="muted">Type it, drag it, done.</span></span>
+        <span data-l="ru" lang="ru">Планируйте дни. <span class="muted">Напишите, перетащите — готово.</span></span>
+      </h3>
+      <div class="features">
+        <article class="card glass span2 c-blue reveal">
+          <span class="ficon"><svg class="i" aria-hidden="true"><use href="#i-sparkle"/></svg></span>
+          <h4><span data-l="en">Quick add in 7 languages</span><span data-l="ru" lang="ru">Быстрое добавление на 7 языках</span></h4>
+          <p data-l="en">Press ⌘K (Ctrl+K on Windows) and type the way you speak: dates, times, durations, repeats and calendars. The same box searches your events and runs commands.</p>
+          <p data-l="ru" lang="ru">Нажмите ⌘K (Ctrl+K в Windows) и пишите как говорите: даты, время, длительность, повторы и календари. Это же поле ищет события и выполняет команды.</p>
+          <div class="demo">
+            <ul class="chips mono">
+              <li lang="en"><b>EN</b>lunch tomorrow 1pm</li>
+              <li lang="ru"><b>RU</b>завтра в 15 созвон 1ч</li>
+              <li lang="uk"><b>UK</b>у п’ятницю о 10 футбол</li>
+              <li lang="de"><b>DE</b>Termin morgen um 15 Uhr</li>
+              <li lang="fr"><b>FR</b>réunion demain à 15h</li>
+              <li lang="es"><b>ES</b>reunión mañana a las 15</li>
+              <li lang="nl"><b>NL</b>vergadering morgen om 15 uur</li>
+            </ul>
+          </div>
+        </article>
+
+        <article class="card glass c-indigo reveal">
+          <span class="ficon"><svg class="i" aria-hidden="true"><use href="#i-calendar"/></svg></span>
+          <h4><span data-l="en">Five ways to see time</span><span data-l="ru" lang="ru">Пять способов видеть время</span></h4>
+          <p data-l="en">A day with its agenda, 3 or 4 days, a week, a month — and the whole year as a calm heat-map. One key to switch.</p>
+          <p data-l="ru" lang="ru">День со списком событий, 3 или 4 дня, неделя, месяц — и весь год спокойной тепловой картой. Переключение одной клавишей.</p>
+          <div class="demo seg-demo" aria-hidden="true">
+            <span class="mini-seg">
+              <span><span data-l="en">Day</span><span data-l="ru">День</span></span>
+              <span><span data-l="en">4 Days</span><span data-l="ru">4 дня</span></span>
+              <span class="on"><span data-l="en">Week</span><span data-l="ru">Неделя</span></span>
+              <span><span data-l="en">Month</span><span data-l="ru">Месяц</span></span>
+              <span><span data-l="en">Year</span><span data-l="ru">Год</span></span>
+            </span>
+          </div>
+        </article>
+
+        <article class="card glass c-green reveal">
+          <span class="ficon"><svg class="i" aria-hidden="true"><use href="#i-move"/></svg></span>
+          <h4><span data-l="en">Drag &amp; drop</span><span data-l="ru" lang="ru">Перетаскивание</span></h4>
+          <p data-l="en">Drag on the grid to create, move events between days, pull an edge to resize. Every step can be undone.</p>
+          <p data-l="ru" lang="ru">Проведите по сетке — и событие создано. Переносите между днями, тяните за край, чтобы изменить длительность. Любой шаг можно отменить.</p>
+          <div class="demo drag c-green" aria-hidden="true">
+            <span class="ghost"></span>
+            <span class="block"><span data-l="en">Gym</span><span data-l="ru">Спортзал</span><small>18:00–19:00</small></span>
+          </div>
+        </article>
+
+        <article class="card glass c-orange reveal">
+          <span class="ficon"><svg class="i" aria-hidden="true"><use href="#i-tag"/></svg></span>
+          <h4><span data-l="en">Your own calendars</span><span data-l="ru" lang="ru">Свои календари</span></h4>
+          <p data-l="en">Work, study, sport — each with its own colour and icon. Calendars shared with you and subscriptions wait under “Other calendars”.</p>
+          <p data-l="ru" lang="ru">Работа, учёба, спорт — у каждого свой цвет и значок. Присланные календари и подписки ждут в разделе «Другие календари».</p>
+          <div class="demo calrow" aria-hidden="true">
+            <span class="c-blue"><svg class="i"><use href="#i-briefcase"/></svg></span>
+            <span class="c-orange"><svg class="i"><use href="#i-home"/></svg></span>
+            <span class="c-green"><svg class="i"><use href="#i-ball"/></svg></span>
+            <span class="c-indigo"><svg class="i"><use href="#i-book"/></svg></span>
+            <span class="c-red"><svg class="i"><use href="#i-heart"/></svg></span>
+          </div>
+        </article>
+
+        <article class="card glass c-indigo reveal">
+          <span class="ficon"><svg class="i" aria-hidden="true"><use href="#i-list"/></svg></span>
+          <h4><span data-l="en">To-dos, if you want them</span><span data-l="ru" lang="ru">Задачи — по желанию</span></h4>
+          <p data-l="en">Turn on a task list with due dates and priorities. Drop a task on the calendar to give it a time.</p>
+          <p data-l="ru" lang="ru">Включите список задач со сроками и приоритетами. Перетащите задачу в календарь — и у неё появится время.</p>
+          <ul class="demo todo" aria-hidden="true">
+            <li class="done"><span class="tk"><svg viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg></span><span class="tt"><span data-l="en">Buy flowers</span><span data-l="ru">Купить цветы</span></span></li>
+            <li><span class="tk"></span><span class="tt"><span data-l="en">Send the report</span><span data-l="ru">Отправить отчёт</span></span><svg class="i fl c-red"><use href="#i-flag"/></svg></li>
+            <li><span class="tk"></span><span class="tt"><span data-l="en">Book tickets</span><span data-l="ru">Купить билеты</span></span><svg class="i fl c-orange"><use href="#i-flag"/></svg></li>
+          </ul>
+        </article>
+
+        <article class="card glass span2 c-red reveal">
+          <span class="ficon"><svg class="i" aria-hidden="true"><use href="#i-bell"/></svg></span>
+          <h4><span data-l="en">Reminders that arrive</span><span data-l="ru" lang="ru">Напоминания, которые приходят</span></h4>
+          <p data-l="en">Several per event — a day before, ten minutes before — with a sound of your choice and a system notification. On a Mac they arrive even when Mono is closed; on Windows, Mono keeps watch from the system tray. And each morning, your day at a glance.</p>
+          <p data-l="ru" lang="ru">Несколько на событие — за день, за десять минут — со звуком на ваш выбор и системным уведомлением. На Mac они приходят, даже когда Mono закрыт, а в Windows Mono следит за временем из системного трея. А по утрам — короткая сводка на день.</p>
+          <div class="demo notes" aria-hidden="true">
+            <div class="note-demo">
+              <img class="app" src="assets/icon-192.png" alt="" width="30" height="30">
+              <div><b><span data-l="en">Good morning · Monday, 16 November</span><span data-l="ru">Доброе утро · Понедельник, 16 ноября</span></b><span><span data-l="en">3 events · first at 08:00 — Yoga</span><span data-l="ru">3 события · первое в 08:00 — Йога</span></span></div>
+            </div>
+            <div class="note-demo">
+              <img class="app" src="assets/icon-192.png" alt="" width="30" height="30">
+              <div><b><span data-l="en">Dentist</span><span data-l="ru">Стоматолог</span></b><span><span data-l="en">In 15 minutes · 15:00</span><span data-l="ru">Через 15 минут · 15:00</span></span></div>
+            </div>
+          </div>
+        </article>
+      </div>
+    </div>
+
+    <!-- ---------- Make it yours ---------- -->
+    <div class="fgroup">
+      <h3 class="fg-title reveal">
+        <span data-l="en">Make it yours. <span class="muted">Colour, light and type.</span></span>
+        <span data-l="ru" lang="ru">Сделайте Mono своим. <span class="muted">Цвет, свет и шрифт.</span></span>
+      </h3>
+      <div class="features">
+        <article class="card glass span2 c-indigo reveal">
+          <span class="ficon"><svg class="i" aria-hidden="true"><use href="#i-palette"/></svg></span>
+          <h4><span data-l="en">Five palettes</span><span data-l="ru" lang="ru">Пять палитр</span></h4>
+          <p data-l="en">Each in light and dark, with soft liquid-glass panels — or matte ones in Paper. Or let Mono follow your system.</p>
+          <p data-l="ru" lang="ru">Каждая — в светлой и тёмной теме, с мягкими стеклянными панелями, а в Paper — с матовыми. Или пусть Mono следует за системой.</p>
+          <ul class="demo pals" aria-label="Palettes: Glass, Graphite, Vivid, Paper, Aurora" data-tr data-ru-aria-label="Палитры: Glass, Graphite, Vivid, Paper, Aurora">
+            <li class="pal-glass"><span class="pt" aria-hidden="true"><i></i><i></i><i></i></span>Glass</li>
+            <li class="pal-graphite"><span class="pt" aria-hidden="true"><i></i><i></i><i></i></span>Graphite</li>
+            <li class="pal-vivid"><span class="pt" aria-hidden="true"><i></i><i></i><i></i></span>Vivid</li>
+            <li class="pal-paper"><span class="pt" aria-hidden="true"><i></i><i></i><i></i></span>Paper</li>
+            <li class="pal-aurora"><span class="pt" aria-hidden="true"><i></i><i></i><i></i></span>Aurora</li>
+          </ul>
+        </article>
+
+        <article class="card glass span2 c-orange reveal">
+          <span class="ficon"><svg class="i" aria-hidden="true"><use href="#i-image"/></svg></span>
+          <h4><span data-l="en">Three looks to switch between</span><span data-l="ru" lang="ru">Три образа на смену</span></h4>
+          <p data-l="en">A soft glow, a colour gradient, your photo — or a GIF or short video at the speed you like. Set brightness, blur and saturation, pick a font, add a fine grain.</p>
+          <p data-l="ru" lang="ru">Мягкое свечение, цветной градиент, ваше фото — или GIF и короткое видео с нужной скоростью. Настройте яркость, размытие и насыщенность, выберите шрифт, добавьте лёгкое зерно.</p>
+          <div class="demo">
+            <ul class="looks" aria-hidden="true">
+              <li><span class="lt lt-glow"></span><span class="f-round"><span data-l="en">Glow</span><span data-l="ru">Свечение</span></span></li>
+              <li><span class="lt lt-colour"></span><span class="f-serif"><span data-l="en">Gradient</span><span data-l="ru">Градиент</span></span></li>
+              <li><span class="lt lt-video"><span class="lt-play">▶ 1½×</span></span><span class="f-mono"><span data-l="en">Video</span><span data-l="ru">Видео</span></span></li>
+            </ul>
+            <p class="link-cap"><span data-l="en">Moving backgrounds pause while Mono isn’t in front.</span><span data-l="ru" lang="ru">Живой фон замирает, когда Mono не на переднем плане.</span></p>
+          </div>
+        </article>
+      </div>
+    </div>
+
+    <!-- ---------- Bring your calendars ---------- -->
+    <div class="fgroup">
+      <h3 class="fg-title reveal">
+        <span data-l="en">All your calendars. <span class="muted">Import, subscribe, share.</span></span>
+        <span data-l="ru" lang="ru">Все календари вместе. <span class="muted">Импорт, подписки, ссылки.</span></span>
+      </h3>
+      <div class="features">
+        <article class="card glass c-blue reveal">
+          <span class="ficon"><svg class="i" aria-hidden="true"><use href="#i-swap"/></svg></span>
+          <h4><span data-l="en">Import &amp; export</span><span data-l="ru" lang="ru">Импорт и экспорт</span></h4>
+          <p data-l="en">Calendar files, a Google Takeout archive, CSV from Google, Outlook or Todoist, plain task lists — all read on your device. Export .ics or a full backup any time.</p>
+          <p data-l="ru" lang="ru">Файлы календарей, архив Google Takeout, CSV из Google, Outlook или Todoist, простые списки задач — всё читается прямо на устройстве. Экспорт в .ics или полная копия — когда угодно.</p>
+          <div class="demo files">
+            <div><span class="lbl"><span data-l="en">In</span><span data-l="ru" lang="ru">Импорт</span></span><code>.ics</code><code>.vcs</code><code>.zip</code><code>.csv</code><code>.txt</code><code>.md</code></div>
+            <div><span class="lbl"><span data-l="en">Out</span><span data-l="ru" lang="ru">Экспорт</span></span><code>.ics</code><code>.json</code></div>
+          </div>
+        </article>
+
+        <article class="card glass c-green reveal">
+          <span class="ficon"><svg class="i" aria-hidden="true"><use href="#i-feed"/></svg></span>
+          <h4><span data-l="en">Subscribe by link</span><span data-l="ru" lang="ru">Подписка по ссылке</span></h4>
+          <p data-l="en">Follow an .ics or webcal:// link — a class timetable, a team’s schedule, a league’s fixtures. Mono keeps it up to date by itself.</p>
+          <p data-l="ru" lang="ru">Подпишитесь на ссылку .ics или webcal:// — расписание занятий, график команды, календарь матчей. Mono сам будет его обновлять.</p>
+          <div class="demo">
+            <div class="link-demo" aria-hidden="true">webcal://…/<mark>timetable.ics</mark></div>
+            <p class="link-cap"><span data-l="en">The desktop apps follow any link; in the browser, only links whose server allows it.</span><span data-l="ru" lang="ru">Приложения для компьютера открывают любую ссылку, браузер — только если её сервер это разрешает.</span></p>
+          </div>
+        </article>
+
+        <article class="card glass span2 c-indigo reveal">
+          <span class="ficon"><svg class="i" aria-hidden="true"><use href="#i-link"/></svg></span>
+          <h4><span data-l="en">Share by link</span><span data-l="ru" lang="ru">Ссылка на календарь</span></h4>
+          <p data-l="en">Send a read-only copy of a calendar — or only when you’re busy, with titles, places and notes left out. The calendar travels inside the link itself, with no server in between. Or send it as an .ics file.</p>
+          <p data-l="ru" lang="ru">Отправьте копию календаря только для чтения — или одну занятость, без названий, мест и заметок. Календарь едет внутри самой ссылки, без сервера посередине. Или отправьте его файлом .ics.</p>
+          <div class="demo">
+            <div class="link-demo" aria-hidden="true">…/app/<mark>#share=m1.eNqrVkrOz0vOz0lV…</mark></div>
+            <p class="link-cap"><span data-l="en">The highlighted part never reaches any server.</span><span data-l="ru" lang="ru">Выделенная часть никогда не попадает на сервер.</span></p>
+          </div>
+        </article>
+      </div>
+    </div>
+
+    <!-- ---------- Every device ---------- -->
+    <div class="fgroup">
+      <h3 class="fg-title reveal">
+        <span data-l="en">On all your devices. <span class="muted">Privately in sync.</span></span>
+        <span data-l="ru" lang="ru">На всех ваших устройствах. <span class="muted">Синхронно и приватно.</span></span>
+      </h3>
+      <div class="features">
+        <article class="card glass span2 c-green reveal">
+          <span class="ficon"><svg class="i" aria-hidden="true"><use href="#i-sync"/></svg></span>
+          <h4><span data-l="en">Sync, end-to-end encrypted</span><span data-l="ru" lang="ru">Синхронизация со сквозным шифрованием</span></h4>
+          <p data-l="en">Pair your phone or another computer by scanning a QR code — no account, no email. Your calendar is encrypted on the device before it leaves, so the sync server only keeps data it can’t read. The server is open source, too: you can run your own.</p>
+          <p data-l="ru" lang="ru">Подключите телефон или другой компьютер по QR-коду — без учётной записи и почты. Календарь шифруется на устройстве ещё до отправки, поэтому сервер синхронизации хранит только то, что не может прочитать. Код сервера тоже открыт — можно запустить свой.</p>
+          <div class="demo">
+            <div class="pair" aria-hidden="true">
+              <span class="pd"><svg class="i"><use href="#i-laptop"/></svg></span>
+              <span class="pl"></span>
+              <span class="pk"><svg class="i"><use href="#i-lock"/></svg></span>
+              <span class="pl"></span>
+              <span class="pd"><svg class="i"><use href="#i-phone"/></svg></span>
+            </div>
+            <p class="link-cap"><span data-l="en">Off until you turn it on. Settings and backgrounds stay on each device.</span><span data-l="ru" lang="ru">Выключена, пока вы её не включите. Настройки и фоны остаются на каждом устройстве.</span></p>
+          </div>
+        </article>
+
+        <article class="card glass c-blue reveal">
+          <span class="ficon"><svg class="i" aria-hidden="true"><use href="#i-devices"/></svg></span>
+          <h4><span data-l="en">Mac, Windows and the web</span><span data-l="ru" lang="ru">Mac, Windows и браузер</span></h4>
+          <p data-l="en">Apps for macOS and Windows. Anywhere else, open Mono in the browser — it installs like an app and works offline.</p>
+          <p data-l="ru" lang="ru">Приложения для macOS и Windows. А где угодно ещё — Mono в браузере: он устанавливается как приложение и работает офлайн.</p>
+          <ul class="chips demo">
+            <li>macOS 11+</li>
+            <li><span data-l="en">Windows 10 &amp; 11</span><span data-l="ru" lang="ru">Windows 10 и 11</span></li>
+            <li><span data-l="en">Any modern browser</span><span data-l="ru" lang="ru">Любой современный браузер</span></li>
+          </ul>
+        </article>
+
+        <article class="card glass c-orange reveal">
+          <span class="ficon"><svg class="i" aria-hidden="true"><use href="#i-menubar"/></svg></span>
+          <h4><span data-l="en">Always in sight</span><span data-l="ru" lang="ru">Всегда на виду</span></h4>
+          <p data-l="en">The date in the menu bar or system tray — click it for today’s and tomorrow’s events. Plus a compact “Today” widget.</p>
+          <p data-l="ru" lang="ru">Дата в строке меню или в трее — щёлкните, чтобы увидеть события на сегодня и завтра. И компактный виджет «Сегодня».</p>
+          <div class="demo tray" aria-hidden="true">
+            <div class="tray-bar"><span class="tray-cal">16</span></div>
+            <div class="tray-menu">
+              <div class="c-blue"><i></i><b>11:00</b><span><span data-l="en">Design review</span><span data-l="ru">Дизайн-ревью</span></span></div>
+              <div class="c-red"><i></i><b>15:00</b><span><span data-l="en">Dentist</span><span data-l="ru">Стоматолог</span></span></div>
+            </div>
+          </div>
+        </article>
+      </div>
+    </div>
+
+    <!-- ---------- The little things ---------- -->
+    <div class="fgroup">
+      <div class="features">
+        <article class="card glass wide c-green reveal">
+          <span class="ficon"><svg class="i" aria-hidden="true"><use href="#i-check"/></svg></span>
+          <h4><span data-l="en">And the little things</span><span data-l="ru" lang="ru">И приятные мелочи</span></h4>
+          <p data-l="en">Small touches that make every day with Mono a little nicer.</p>
+          <p data-l="ru" lang="ru">Мелочи, из которых складывается удовольствие от каждого дня с Mono.</p>
+          <ul class="chips demo">
+            <li><span data-l="en">Repeating events</span><span data-l="ru" lang="ru">Повторяющиеся события</span></li>
+            <li><span data-l="en">Undo for everything</span><span data-l="ru" lang="ru">Отмена любого действия</span></li>
+            <li><span data-l="en">Keyboard shortcuts</span><span data-l="ru" lang="ru">Горячие клавиши</span></li>
+            <li><span data-l="en">“Recently deleted” for 30 days</span><span data-l="ru" lang="ru">«Недавно удалённые» — 30 дней</span></li>
+            <li><span data-l="en">Public holidays in 18 countries, offline</span><span data-l="ru" lang="ru">Праздники 18 стран — без интернета</span></li>
+            <li><span data-l="en">Moon phases</span><span data-l="ru" lang="ru">Фазы Луны</span></li>
+            <li><span data-l="en">Time zones &amp; world clock</span><span data-l="ru" lang="ru">Часовые пояса и мировые часы</span></li>
+            <li><span data-l="en">Week numbers</span><span data-l="ru" lang="ru">Номера недель</span></li>
+            <li><span data-l="en">Working hours</span><span data-l="ru" lang="ru">Рабочие часы</span></li>
+            <li><span data-l="en">Print &amp; PDF</span><span data-l="ru" lang="ru">Печать и PDF</span></li>
+            <li><span data-l="en">Sound packs &amp; your own sounds</span><span data-l="ru" lang="ru">Наборы звуков и свои звуки</span></li>
+            <li><span data-l="en">Dark icon in dark mode</span><span data-l="ru" lang="ru">Тёмный значок в тёмной теме</span></li>
+            <li><span data-l="en">Battery saver</span><span data-l="ru" lang="ru">Экономия батареи</span></li>
+            <li><span data-l="en">Seven languages</span><span data-l="ru" lang="ru">Семь языков</span></li>
+          </ul>
+        </article>
+      </div>
+    </div>
+  </section>
+
+  <!-- ============ Trust ============ -->
+  <section class="section wrap" id="trust" aria-labelledby="trust-title">
+    <div class="trust glass lift reveal">
+      <p class="eyebrow"><span data-l="en">Why you can trust Mono</span><span data-l="ru" lang="ru">Почему Mono можно доверять</span></p>
+      <h2 class="h2" id="trust-title">
+        <span data-l="en">Nothing hidden. <span class="muted">Nothing sold.</span></span>
+        <span data-l="ru" lang="ru">Ничего скрытого. <span class="muted">Ничего на продажу.</span></span>
+      </h2>
+      <p class="lead">
+        <span data-l="en">Mono is made in the open by an independent developer. You don’t have to take anyone’s word for it — you can check every claim on this page.</span>
+        <span data-l="ru" lang="ru">Mono открыто делает независимый разработчик. Верить на слово не нужно — каждое утверждение на этой странице можно проверить.</span>
+      </p>
+
+      <ul class="stats">
+        <li><b>0</b><span data-l="en">trackers or analytics</span><span data-l="ru" lang="ru">трекеров и аналитики</span></li>
+        <li><b>0</b><span data-l="en">ads or paid plans</span><span data-l="ru" lang="ru">рекламы и платных тарифов</span></li>
+        <li><b>0</b><span data-l="en">accounts to create</span><span data-l="ru" lang="ru">учётных записей</span></li>
+        <li><b class="sm">GPL-3.0</b><span data-l="en">free, open-source licence</span><span data-l="ru" lang="ru">свободная лицензия</span></li>
+      </ul>
+
+      <ul class="tgrid">
+        <li class="titem c-blue">
+          <span class="ficon"><svg class="i" aria-hidden="true"><use href="#i-code"/></svg></span>
+          <div>
+            <h3><span data-l="en">Open source</span><span data-l="ru" lang="ru">Открытый код</span></h3>
+            <p data-l="en">Every line of Mono is public under the GNU GPL v3. Read it, change it, share it.</p>
+            <p data-l="ru" lang="ru">Весь код Mono открыт по лицензии GNU GPL v3. Читайте, меняйте, делитесь.</p>
+          </div>
+        </li>
+        <li class="titem c-green">
+          <span class="ficon"><svg class="i" aria-hidden="true"><use href="#i-shield"/></svg></span>
+          <div>
+            <h3><span data-l="en">No viruses, no surprises</span><span data-l="ru" lang="ru">Без вирусов и сюрпризов</span></h3>
+            <p data-l="en">No hidden code: the app is built from the same public source. Want to be sure? <a href="#faq-build">Build it yourself</a>.</p>
+            <p data-l="ru" lang="ru">Никакого скрытого кода: приложение собирается из того же открытого исходника. Хотите убедиться? <a href="#faq-build">Соберите сами</a>.</p>
+          </div>
+        </li>
+        <li class="titem c-orange">
+          <span class="ficon"><svg class="i" aria-hidden="true"><use href="#i-nosale"/></svg></span>
+          <div>
+            <h3><span data-l="en">Nothing is sold</span><span data-l="ru" lang="ru">Ничего не продаётся</span></h3>
+            <p data-l="en">No paid plans, no in-app purchases, no ads. We don’t sell data — we never see it.</p>
+            <p data-l="ru" lang="ru">Ни платных тарифов, ни покупок, ни рекламы. Мы не продаём данные — мы их просто не видим.</p>
+          </div>
+        </li>
+        <li class="titem c-indigo">
+          <span class="ficon"><svg class="i" aria-hidden="true"><use href="#i-user-off"/></svg></span>
+          <div>
+            <h3><span data-l="en">No account</span><span data-l="ru" lang="ru">Без учётной записи</span></h3>
+            <p data-l="en">Open it and start planning. No sign-up, no email, no password.</p>
+            <p data-l="ru" lang="ru">Открыли — и планируете. Ни регистрации, ни почты, ни пароля.</p>
+          </div>
+        </li>
+        <li class="titem c-red">
+          <span class="ficon"><svg class="i" aria-hidden="true"><use href="#i-eye-off"/></svg></span>
+          <div>
+            <h3><span data-l="en">No tracking</span><span data-l="ru" lang="ru">Без слежки</span></h3>
+            <p data-l="en">No analytics, telemetry or tracking cookies — not in the app, and not on this website, which loads nothing from other servers.</p>
+            <p data-l="ru" lang="ru">Ни аналитики, ни телеметрии, ни отслеживающих cookie — ни в приложении, ни на этом сайте: он ничего не загружает с чужих серверов.</p>
+          </div>
+        </li>
+        <li class="titem c-blue">
+          <span class="ficon"><svg class="i" aria-hidden="true"><use href="#i-laptop"/></svg></span>
+          <div>
+            <h3><span data-l="en">Your data stays with you</span><span data-l="ru" lang="ru">Данные остаются у вас</span></h3>
+            <p data-l="en">Events and tasks live in your browser or in a file on your computer. Sync between your devices is optional and end-to-end encrypted: our server only keeps data it can’t read.</p>
+            <p data-l="ru" lang="ru">События и задачи хранятся в браузере или в файле на вашем компьютере. Синхронизация между вашими устройствами — по желанию и со сквозным шифрованием: наш сервер хранит только то, что не может прочитать.</p>
+          </div>
+        </li>
+      </ul>
+
+      <div class="trust-cta">
+        <a class="btn btn-primary" href="https://github.com/pr1ludius/mono">
+          <svg class="i" aria-hidden="true"><use href="#i-code"/></svg>
+          <span data-l="en">Read the source code</span><span data-l="ru" lang="ru">Смотреть исходный код</span>
+        </a>
+        <a class="btn btn-glass glass" href="license.html">
+          <span data-l="en">About the licence</span><span data-l="ru" lang="ru">О лицензии</span>
+        </a>
+      </div>
+    </div>
+  </section>
+
+  <!-- ============ Privacy ============ -->
+  <section class="section wrap" id="privacy" aria-labelledby="privacy-title">
+    <div class="privacy">
+      <div class="reveal">
+        <p class="eyebrow"><span data-l="en">Privacy</span><span data-l="ru" lang="ru">Приватность</span></p>
+        <h2 class="h2" id="privacy-title">
+          <span data-l="en">Privacy, <span class="muted">in plain words.</span></span>
+          <span data-l="ru" lang="ru">Приватность — <span class="muted">простыми словами.</span></span>
+        </h2>
+        <ul class="plist" data-l="en">
+          <li><svg class="i" aria-hidden="true"><use href="#i-check"/></svg><span>Your calendars, events and tasks stay on your device.</span></li>
+          <li><svg class="i" aria-hidden="true"><use href="#i-check"/></svg><span>Sync between your devices is optional and off by default. When it is on, your calendar is end-to-end encrypted on the device, and our sync server keeps only data it cannot read.</span></li>
+          <li><svg class="i" aria-hidden="true"><use href="#i-check"/></svg><span>No account, no analytics, no advertising, no tracking cookies.</span></li>
+          <li><svg class="i" aria-hidden="true"><use href="#i-check"/></svg><span>We do not sell data. We have none to sell.</span></li>
+          <li><svg class="i" aria-hidden="true"><use href="#i-check"/></svg><span>Shared links carry the calendar inside the link, after the “#” sign. Browsers do not send that part to any server.</span></li>
+          <li><svg class="i" aria-hidden="true"><use href="#i-check"/></svg><span>Like any website, our hosting providers (for the website and, if you use sync, the sync server) may keep standard server logs.</span></li>
+          <li><svg class="i" aria-hidden="true"><use href="#i-check"/></svg><span>To delete your calendars, events and tasks on a device: Settings → Data → Erase all data. To remove everything, including settings, backgrounds and your own sounds, clear the website’s data in your browser or delete Mono’s folder. A synced copy is deleted automatically 180 days after your last device stops syncing.</span></li>
+        </ul>
+        <ul class="plist" data-l="ru" lang="ru">
+          <li><svg class="i" aria-hidden="true"><use href="#i-check"/></svg><span>Ваши календари, события и задачи остаются на вашем устройстве.</span></li>
+          <li><svg class="i" aria-hidden="true"><use href="#i-check"/></svg><span>Синхронизация между вашими устройствами необязательна и по умолчанию выключена. Когда она включена, календарь шифруется сквозным шифрованием прямо на устройстве, а наш сервер синхронизации хранит только данные, которые не может прочитать.</span></li>
+          <li><svg class="i" aria-hidden="true"><use href="#i-check"/></svg><span>Нет учётной записи, аналитики, рекламы и отслеживающих cookie.</span></li>
+          <li><svg class="i" aria-hidden="true"><use href="#i-check"/></svg><span>Мы не продаём данные — у нас их попросту нет.</span></li>
+          <li><svg class="i" aria-hidden="true"><use href="#i-check"/></svg><span>Ссылка для обмена несёт календарь в себе, после знака «#». Эту часть ссылки браузеры не отправляют ни на какой сервер.</span></li>
+          <li><svg class="i" aria-hidden="true"><use href="#i-check"/></svg><span>Как и у любого сайта, наши хостинг-провайдеры (сайта и — если вы пользуетесь синхронизацией — сервера синхронизации) могут вести обычные журналы сервера.</span></li>
+          <li><svg class="i" aria-hidden="true"><use href="#i-check"/></svg><span>Чтобы удалить календари, события и задачи на устройстве: «Настройки → Данные → Стереть все данные». Чтобы удалить вообще всё, вместе с настройками, фонами и вашими собственными звуками, очистите данные сайта в браузере или удалите папку Mono. Синхронизированная копия удаляется автоматически через 180 дней после того, как последнее ваше устройство перестало синхронизироваться.</span></li>
+        </ul>
+        <div class="more">
+          <a class="link-arrow" href="privacy.html"><span data-l="en">Read the Privacy Policy</span><span data-l="ru" lang="ru">Политика конфиденциальности</span><svg class="i" aria-hidden="true"><use href="#i-arrow"/></svg></a>
+          <a class="link-arrow" href="terms.html"><span data-l="en">Terms of Use</span><span data-l="ru" lang="ru">Условия использования</span><svg class="i" aria-hidden="true"><use href="#i-arrow"/></svg></a>
+        </div>
+      </div>
+
+      <div class="where glass lift reveal">
+        <h3><span data-l="en">Where your data lives</span><span data-l="ru" lang="ru">Где живут ваши данные</span></h3>
+        <div class="where-row c-blue">
+          <span class="ficon"><svg class="i" aria-hidden="true"><use href="#i-globe"/></svg></span>
+          <div><b><span data-l="en">Web version</span><span data-l="ru" lang="ru">Веб-версия</span></b><span><span data-l="en">In your browser’s storage for this site</span><span data-l="ru" lang="ru">В хранилище браузера для этого сайта</span></span></div>
+        </div>
+        <div class="where-row c-indigo">
+          <span class="ficon"><svg class="i" aria-hidden="true"><use href="#i-laptop"/></svg></span>
+          <div><b><span data-l="en">Mac app</span><span data-l="ru" lang="ru">Приложение для Mac</span></b><span><code>~/Library/Application Support/Mono/data.json</code></span></div>
+        </div>
+        <div class="where-row c-indigo">
+          <span class="ficon"><svg class="i" aria-hidden="true"><use href="#i-laptop"/></svg></span>
+          <div><b><span data-l="en">Windows app</span><span data-l="ru" lang="ru">Приложение для Windows</span></b><span><code>%APPDATA%\Mono\data.json</code></span></div>
+        </div>
+        <div class="where-row c-orange">
+          <span class="ficon"><svg class="i" aria-hidden="true"><use href="#i-link"/></svg></span>
+          <div><b><span data-l="en">A link you share</span><span data-l="ru" lang="ru">Ссылка, которой вы поделились</span></b><span><span data-l="en">Inside the link itself, after the “#”</span><span data-l="ru" lang="ru">Внутри самой ссылки, после «#»</span></span></div>
+        </div>
+        <div class="where-row c-green">
+          <span class="ficon"><svg class="i" aria-hidden="true"><use href="#i-cloud-off"/></svg></span>
+          <div><b><span data-l="en">Our servers</span><span data-l="ru" lang="ru">Наши серверы</span></b><span><span data-l="en">Nothing, unless you turn on sync. Then only an encrypted copy we can’t read.</span><span data-l="ru" lang="ru">Ничего, пока вы не включите синхронизацию. А тогда — только зашифрованная копия, которую мы не можем прочитать.</span></span></div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ============ Download ============ -->
+  <!-- Files come from the latest GitHub release (names fixed by .github/workflows/release.yml).
+       main.js marks the visitor's system and points the hero's button at its file. -->
+  <section class="section wrap" id="download" aria-labelledby="download-title">
+    <div class="sec-head center reveal">
+      <p class="eyebrow"><span data-l="en">Download</span><span data-l="ru" lang="ru">Скачать</span></p>
+      <h2 class="h2" id="download-title">
+        <span data-l="en">Mono for your computer. <span class="muted">Free, no account.</span></span>
+        <span data-l="ru" lang="ru">Mono для вашего компьютера. <span class="muted">Бесплатно, без регистрации.</span></span>
+      </h2>
+    </div>
+
+    <div class="dl-grid reveal">
+      <article class="dl-card glass" data-os="mac" aria-labelledby="dl-mac">
+        <p class="dl-mine"><span data-l="en">Your system</span><span data-l="ru" lang="ru">Ваша система</span></p>
+        <h3 id="dl-mac">macOS</h3>
+        <p class="dl-req"><span data-l="en">macOS 11 or later · Apple silicon and Intel</span><span data-l="ru" lang="ru">macOS 11 и новее · Apple silicon и Intel</span></p>
+        <a class="btn btn-glass glass dl-btn" href="https://github.com/pr1ludius/mono/releases/latest/download/Mono-macOS.dmg">
+          <svg class="i" aria-hidden="true"><use href="#i-download"/></svg>
+          <span data-l="en">Download for macOS</span><span data-l="ru" lang="ru">Скачать для macOS</span>
+        </a>
+        <p class="dl-alt"><span data-l="en">Disk image (.dmg) · or as a <a href="https://github.com/pr1ludius/mono/releases/latest/download/Mono-macOS.zip">.zip</a></span><span data-l="ru" lang="ru">Образ диска (.dmg) · или <a href="https://github.com/pr1ludius/mono/releases/latest/download/Mono-macOS.zip">.zip</a></span></p>
+        <p class="dl-note"><span data-l="en">First launch: Mono isn’t notarized yet, so macOS asks once — open it, then choose <em>System Settings → Privacy &amp; Security → Open Anyway</em>. <a href="#faq-macos">Details</a></span><span data-l="ru" lang="ru">Первый запуск: Mono пока не заверен Apple, поэтому macOS один раз спросит — откройте его, затем <em>«Системные настройки → Конфиденциальность и безопасность → Всё равно открыть»</em>. <a href="#faq-macos">Подробнее</a></span></p>
+      </article>
+
+      <article class="dl-card glass" data-os="win" aria-labelledby="dl-win">
+        <p class="dl-mine"><span data-l="en">Your system</span><span data-l="ru" lang="ru">Ваша система</span></p>
+        <h3 id="dl-win">Windows</h3>
+        <p class="dl-req"><span data-l="en">Windows 10 or 11 · 64-bit</span><span data-l="ru" lang="ru">Windows 10 или 11 · 64-бит</span></p>
+        <a class="btn btn-glass glass dl-btn" href="https://github.com/pr1ludius/mono/releases/latest/download/Mono-Windows-Setup.exe">
+          <svg class="i" aria-hidden="true"><use href="#i-download"/></svg>
+          <span data-l="en">Download for Windows</span><span data-l="ru" lang="ru">Скачать для Windows</span>
+        </a>
+        <p class="dl-alt"><span data-l="en">Installer, no admin rights needed · or <a href="https://github.com/pr1ludius/mono/releases/latest/download/Mono-Windows.zip">portable .zip</a></span><span data-l="ru" lang="ru">Установщик, права администратора не нужны · или <a href="https://github.com/pr1ludius/mono/releases/latest/download/Mono-Windows.zip">портативный .zip</a></span></p>
+        <p class="dl-note"><span data-l="en">First launch: Mono isn’t code-signed yet. If SmartScreen says “Windows protected your PC”, click <em>More info → Run anyway</em>. <a href="#faq-windows">Details</a></span><span data-l="ru" lang="ru">Первый запуск: у Mono пока нет цифровой подписи. Если SmartScreen пишет «Система Windows защитила ваш компьютер», нажмите <em>«Подробнее» → «Выполнить в любом случае»</em>. <a href="#faq-windows">Подробнее</a></span></p>
+      </article>
+    </div>
+
+    <p class="dl-more reveal">
+      <span data-l="en">Linux, a phone or a tablet? <a href="app/">Open Mono in your browser</a> — it installs like an app and works offline. Every version and its checksums: <a href="https://github.com/pr1ludius/mono/releases/latest">releases</a>.</span>
+      <span data-l="ru" lang="ru">Linux, телефон или планшет? <a href="app/">Откройте Mono в браузере</a> — его можно установить как приложение, и он работает офлайн. Все версии и контрольные суммы — на <a href="https://github.com/pr1ludius/mono/releases/latest">странице выпусков</a>.</span>
+    </p>
+  </section>
+
+  <!-- ============ FAQ ============ -->
+  <section class="section wrap" id="faq" aria-labelledby="faq-title">
+    <div class="sec-head center reveal">
+      <p class="eyebrow"><span data-l="en">FAQ</span><span data-l="ru" lang="ru">Вопросы</span></p>
+      <h2 class="h2" id="faq-title">
+        <span data-l="en">Good questions.</span>
+        <span data-l="ru" lang="ru">Хорошие вопросы.</span>
+      </h2>
+    </div>
+
+    <div class="faq reveal">
+      <details class="glass" id="faq-free">
+        <summary><span data-l="en">Is Mono really free?</span><span data-l="ru" lang="ru">Mono правда бесплатный?</span><svg class="i" aria-hidden="true"><use href="#i-chev-d"/></svg></summary>
+        <div class="ans">
+          <p data-l="en">Yes. No paid plans, no in-app purchases, no ads and no trial. Mono is free software under the GNU GPL, version 3 or later: you may use it, study it, change it and share it. The official version is always free on this website.</p>
+          <p data-l="ru" lang="ru">Да. Ни платных тарифов, ни покупок внутри, ни рекламы, ни пробного периода. Mono — свободная программа по лицензии GNU GPL версии 3 или более поздней: её можно использовать, изучать, изменять и распространять. Официальная версия всегда бесплатна на этом сайте.</p>
+        </div>
+      </details>
+
+      <details class="glass" id="faq-data">
+        <summary><span data-l="en">Where is my data stored?</span><span data-l="ru" lang="ru">Где хранятся мои данные?</span><svg class="i" aria-hidden="true"><use href="#i-chev-d"/></svg></summary>
+        <div class="ans">
+          <div data-l="en">
+            <p>On your device. In the browser, it lives in the site’s local storage. In the Mac app, it’s a plain JSON file: <code>~/Library/Application Support/Mono/data.json</code>; on Windows, <code>%APPDATA%\Mono\data.json</code>. Your background photos and videos, and sounds of your own, are kept on the device too. Nothing is uploaded unless you turn on <a href="#faq-sync">sync</a> — and then only end-to-end encrypted, so the sync server can’t read it.</p>
+            <p>Mono doesn’t encrypt the data on your device, so protect it with a screen lock and disk encryption. Browsers sometimes clear site data on their own — make a backup now and then: <strong>Settings → Data → Backup</strong>.</p>
+          </div>
+          <div data-l="ru" lang="ru">
+            <p>На вашем устройстве. В браузере — в локальном хранилище сайта, в приложении для Mac — в обычном JSON-файле <code>~/Library/Application Support/Mono/data.json</code>, в Windows — <code>%APPDATA%\Mono\data.json</code>. Фоновые фото и видео и ваши собственные звуки тоже хранятся на устройстве. Ничего никуда не выгружается, пока вы не включите <a href="#faq-sync">синхронизацию</a>, — а тогда данные уходят только со сквозным шифрованием, и сервер синхронизации не может их прочитать.</p>
+            <p>На устройстве Mono данные не шифрует, поэтому защитите его паролем и шифрованием диска. Браузеры иногда сами очищают данные сайтов — время от времени делайте копию: <strong>«Настройки → Данные → Резервная копия»</strong>.</p>
+          </div>
+        </div>
+      </details>
+
+      <details class="glass" id="faq-sync">
+        <summary><span data-l="en">Does Mono sync? Can I move my calendar?</span><span data-l="ru" lang="ru">Mono синхронизируется? Как перенести календарь?</span><svg class="i" aria-hidden="true"><use href="#i-chev-d"/></svg></summary>
+        <div class="ans">
+          <p data-l="en">Yes, if you want: sync between your devices is optional and off by default. Turn it on in <strong>Settings → Data → Sync between devices</strong> and pair your other devices with a QR code or a link — no account needed. Your calendar is encrypted on the device before it leaves, so the sync server only keeps data it can’t read. Pair only your own devices: whoever has the code can read and change your calendar. The sync server is a small open-source relay (<code>relay/</code> in the source code); if you prefer, run your own and enter its address in the same place. To move a calendar by hand instead, make a backup in one app (<strong>Settings → Data → Backup</strong>) and restore it in the other. Calendar files, a Google Takeout archive and CSV exports can be imported, and you can export <code>.ics</code> for any other calendar app at any time.</p>
+          <p data-l="ru" lang="ru">Да, если хотите: синхронизация между вашими устройствами необязательна и по умолчанию выключена. Включите её в разделе «Настройки → Данные → Синхронизация устройств» и подключите другие устройства по QR-коду или ссылке — учётная запись не нужна. Календарь шифруется на устройстве ещё до отправки, поэтому сервер синхронизации хранит только данные, которые не может прочитать. Подключайте только свои устройства: тот, у кого есть код, может читать и менять ваш календарь. Сервер синхронизации — небольшой ретранслятор с открытым кодом (<code>relay/</code> в исходниках); если хотите, запустите свой и укажите его адрес там же. А чтобы перенести календарь вручную, сделайте резервную копию в одном приложении («Настройки → Данные → Резервная копия») и восстановите её в другом. Можно импортировать файлы календарей, архив Google Takeout и выгрузки CSV, а в любой другой календарь — экспортировать <code>.ics</code>.</p>
+        </div>
+      </details>
+
+      <details class="glass" id="faq-share">
+        <summary><span data-l="en">How do share links work?</span><span data-l="ru" lang="ru">Как работают ссылки на календарь?</span><svg class="i" aria-hidden="true"><use href="#i-chev-d"/></svg></summary>
+        <div class="ans">
+          <div data-l="en">
+            <p>When you share a calendar, Mono packs a read-only snapshot of it — events, notes and locations — into the part of the link after the “#”. Browsers never send that part to a server, so the calendar reaches only the people you give the link to. They can preview it and add a copy to their own Mono.</p>
+            <p>Good to know: the link isn’t encrypted, so <strong>anyone who has it can read it</strong>. It can’t be revoked, and changes you make later don’t update links you’ve already sent. Share it like you’d share a document.</p>
+          </div>
+          <div data-l="ru" lang="ru">
+            <p>Когда вы делитесь календарём, Mono упаковывает его копию только для чтения — события, заметки и места — в часть ссылки после знака «#». Браузеры никогда не отправляют эту часть на сервер, поэтому календарь получат только те, кому вы дадите ссылку. Они смогут посмотреть его и добавить копию в свой Mono.</p>
+            <p>Важно: ссылка не зашифрована, поэтому <strong>прочитать её может любой, у кого она есть</strong>. Отозвать её нельзя, а ваши дальнейшие изменения в уже отправленные ссылки не попадут. Делитесь ею так же, как документом.</p>
+          </div>
+        </div>
+      </details>
+
+      <details class="glass" id="faq-macos">
+        <summary><span data-l="en">Why does macOS warn about an unidentified developer?</span><span data-l="ru" lang="ru">Почему macOS предупреждает о неустановленном разработчике?</span><svg class="i" aria-hidden="true"><use href="#i-chev-d"/></svg></summary>
+        <div class="ans">
+          <div data-l="en">
+            <p>To skip that warning, a Mac app has to be signed and notarized through Apple’s paid developer programme. Mono is a free, independent project and isn’t notarized, so macOS asks you to confirm the first time you open it. It doesn’t mean anything is wrong with the app — and you can always read the source or build it yourself. To open Mono:</p>
+            <ul>
+              <li><strong>macOS 15 or later:</strong> open Mono once and click <em>Done</em>. Then go to <em>System Settings → Privacy &amp; Security</em>, scroll down, click <em>Open Anyway</em> next to the message about Mono and confirm with your password.</li>
+              <li><strong>macOS 14 or earlier:</strong> in Finder, Control-click Mono in Applications, choose <em>Open</em>, then click <em>Open</em> again.</li>
+              <li><strong>If macOS says Mono “is damaged”:</strong> that’s the same check, worded differently. Run <code>xattr -dr com.apple.quarantine /Applications/Mono.app</code> in Terminal, then open it again.</li>
+            </ul>
+            <p>You only need to do this once. Download Mono only from this website.</p>
+          </div>
+          <div data-l="ru" lang="ru">
+            <p>Чтобы macOS не показывала это предупреждение, приложение нужно подписать и заверить через платную программу разработчиков Apple. Mono — бесплатный независимый проект и не заверен, поэтому при первом запуске macOS просит подтверждения. Это не значит, что с приложением что-то не так, — исходный код всегда можно прочитать или собрать Mono самостоятельно. Как открыть Mono:</p>
+            <ul>
+              <li><strong>macOS 15 и новее:</strong> откройте Mono один раз и нажмите <em>«Готово»</em>. Затем откройте <em>«Системные настройки → Конфиденциальность и безопасность»</em>, прокрутите вниз, нажмите <em>«Всё равно открыть»</em> рядом с сообщением о Mono и подтвердите паролем.</li>
+              <li><strong>macOS 14 и старше:</strong> в Finder щёлкните Mono в папке «Программы», удерживая Control, выберите <em>«Открыть»</em>, затем ещё раз <em>«Открыть»</em>.</li>
+              <li><strong>Если macOS пишет, что Mono «повреждён»:</strong> это та же проверка, просто другими словами. Выполните в Терминале <code>xattr -dr com.apple.quarantine /Applications/Mono.app</code> и откройте приложение снова.</li>
+            </ul>
+            <p>Делать это нужно только один раз. Скачивайте Mono только с этого сайта.</p>
+          </div>
+        </div>
+      </details>
+
+      <details class="glass" id="faq-windows">
+        <summary><span data-l="en">Why does Windows show a SmartScreen warning?</span><span data-l="ru" lang="ru">Почему Windows показывает предупреждение SmartScreen?</span><svg class="i" aria-hidden="true"><use href="#i-chev-d"/></svg></summary>
+        <div class="ans">
+          <div data-l="en">
+            <p>SmartScreen warns about apps that aren’t signed with a paid code-signing certificate and that few people have downloaded yet. Mono isn’t signed for now. It doesn’t mean anything is wrong with the app — and you can always read the source or build it yourself. To install Mono:</p>
+            <ol>
+              <li>Open <em>Mono-Windows-Setup.exe</em>. If the browser asks, choose <em>Keep</em>.</li>
+              <li>If you see “Windows protected your PC”, click <em>More info</em>, then <em>Run anyway</em>.</li>
+              <li>The installer puts Mono in your Start menu. It needs no administrator rights, and you can remove it in <em>Settings → Apps</em>.</li>
+            </ol>
+            <p>Mono uses Microsoft Edge WebView2, which comes with Windows 11 and current Windows 10; if it’s missing, the installer gets it. Your calendar is kept in <code>%APPDATA%\Mono</code> and stays there if you uninstall. Download Mono only from this website.</p>
+          </div>
+          <div data-l="ru" lang="ru">
+            <p>SmartScreen предупреждает о приложениях без платного сертификата цифровой подписи, которые пока мало кто скачивал. У Mono подписи пока нет. Это не значит, что с приложением что-то не так, — исходный код всегда можно прочитать или собрать Mono самостоятельно. Как установить Mono:</p>
+            <ol>
+              <li>Откройте <em>Mono-Windows-Setup.exe</em>. Если браузер спросит, выберите <em>«Сохранить»</em>.</li>
+              <li>Если появится «Система Windows защитила ваш компьютер», нажмите <em>«Подробнее»</em>, затем <em>«Выполнить в любом случае»</em>.</li>
+              <li>Установщик добавит Mono в меню «Пуск». Права администратора не нужны, удалить Mono можно в <em>«Параметры → Приложения»</em>.</li>
+            </ol>
+            <p>Mono использует Microsoft Edge WebView2 — он есть в Windows 11 и в актуальной Windows 10, а если его нет, установщик скачает его сам. Календарь хранится в <code>%APPDATA%\Mono</code> и остаётся там после удаления приложения. Скачивайте Mono только с этого сайта.</p>
+          </div>
+        </div>
+      </details>
+
+      <details class="glass" id="faq-platforms">
+        <summary><span data-l="en">What about Linux or phones?</span><span data-l="ru" lang="ru">А Linux или телефоны?</span><svg class="i" aria-hidden="true"><use href="#i-chev-d"/></svg></summary>
+        <div class="ans">
+          <p data-l="en">Windows 10 and 11 have their own app — see <a href="#download">Download</a>. On Linux and on phones, open the web version in any modern browser. You can install it like an app — use your browser’s <em>Install</em> or <em>Add to Home Screen</em> — and it keeps working offline. Your data is kept in that browser on that device; to have the same calendar on your other devices, turn on <a href="#faq-sync">sync</a>.</p>
+          <p data-l="ru" lang="ru">Для Windows 10 и 11 есть своё приложение — см. <a href="#download">«Скачать»</a>. На Linux и телефонах откройте веб-версию в любом современном браузере. Её можно установить как приложение — через пункт браузера <em>«Установить»</em> или <em>«На экран „Домой“»</em> — и она будет работать офлайн. Данные хранятся в этом браузере на этом устройстве; чтобы тот же календарь был и на других ваших устройствах, включите <a href="#faq-sync">синхронизацию</a>.</p>
+        </div>
+      </details>
+
+      <details class="glass" id="faq-build">
+        <summary><span data-l="en">How do I build Mono from source?</span><span data-l="ru" lang="ru">Как собрать Mono из исходного кода?</span><svg class="i" aria-hidden="true"><use href="#i-chev-d"/></svg></summary>
+        <div class="ans">
+          <div data-l="en">
+            <p>Install Rust from <a href="https://rustup.rs" rel="noopener">rustup.rs</a>, then run in Terminal:</p>
+<pre tabindex="0" aria-label="Build commands"><code><span class="c"># 1. Get the code and the tools</span>
+git clone https://github.com/pr1ludius/mono mono &amp;&amp; cd mono
+rustup target add wasm32-unknown-unknown
+cargo install wasm-bindgen-cli --version 0.2.130
+
+<span class="c"># 2. Web version → dist/ (open http://localhost:8080)</span>
+./build.sh release
+python3 serve.py
+
+<span class="c"># 3. Mac app → dist-desktop/Mono.app</span>
+./build-desktop.sh
+
+<span class="c"># 3. Or, on Windows (with the Visual Studio C++ build tools) → target\desktop\mono.exe</span>
+cargo build --profile desktop --no-default-features --features desktop</code></pre>
+            <p>The <code>wasm-bindgen-cli</code> version must match the one in <code>Cargo.lock</code>. If you publish a modified version, give it its own name and icon — see the <a href="license.html">licence</a>.</p>
+          </div>
+          <div data-l="ru" lang="ru">
+            <p>Установите Rust с <a href="https://rustup.rs" rel="noopener">rustup.rs</a> и выполните в Терминале:</p>
+<pre tabindex="0" aria-label="Команды сборки"><code><span class="c"># 1. Код и инструменты</span>
+git clone https://github.com/pr1ludius/mono mono &amp;&amp; cd mono
+rustup target add wasm32-unknown-unknown
+cargo install wasm-bindgen-cli --version 0.2.130
+
+<span class="c"># 2. Веб-версия → dist/ (откройте http://localhost:8080)</span>
+./build.sh release
+python3 serve.py
+
+<span class="c"># 3. Приложение для Mac → dist-desktop/Mono.app</span>
+./build-desktop.sh
+
+<span class="c"># 3. Или в Windows (с инструментами сборки C++ из Visual Studio) → target\desktop\mono.exe</span>
+cargo build --profile desktop --no-default-features --features desktop</code></pre>
+            <p>Версия <code>wasm-bindgen-cli</code> должна совпадать с указанной в <code>Cargo.lock</code>. Если вы публикуете изменённую версию, дайте ей своё название и значок — подробнее в <a href="license.html">лицензии</a>.</p>
+          </div>
+        </div>
+      </details>
+    </div>
+  </section>
+
+  <!-- ============ Final call ============ -->
+  <section class="section wrap final reveal" aria-labelledby="final-title">
+    <img class="hero-icon" src="assets/icon-512.png" width="104" height="104" alt="">
+    <h2 class="h2" id="final-title">
+      <span data-l="en">Give your days <span class="muted">some calm.</span></span>
+      <span data-l="ru" lang="ru">Пусть дни будут <span class="muted">спокойнее.</span></span>
+    </h2>
+    <div class="cta">
+      <a class="btn btn-primary" href="#download" data-dl-main>
+        <svg class="i" aria-hidden="true"><use href="#i-download"/></svg>
+        <span data-dl-label="any"><span data-l="en">Download</span><span data-l="ru" lang="ru">Скачать</span></span>
+        <span data-dl-label="mac" hidden><span data-l="en">Download for macOS</span><span data-l="ru" lang="ru">Скачать для macOS</span></span>
+        <span data-dl-label="win" hidden><span data-l="en">Download for Windows</span><span data-l="ru" lang="ru">Скачать для Windows</span></span>
+      </a>
+      <a class="btn btn-glass glass" href="app/">
+        <svg class="i" aria-hidden="true"><use href="#i-globe"/></svg>
+        <span data-l="en">Open in browser</span><span data-l="ru" lang="ru">Открыть в браузере</span>
+      </a>
+    </div>
+  </section>
+</main>
+
+<footer class="footer">
+  <div class="wrap">
+    <div class="fgrid">
+      <div class="fbrand">
+        <a class="brand" href="index.html"><img src="assets/icon-192.png" alt="" width="34" height="34">Mono</a>
+        <p><span data-l="en">A calm calendar that stays on your device. Free and open source.</span><span data-l="ru" lang="ru">Спокойный календарь, который остаётся на вашем устройстве. Бесплатный и с открытым кодом.</span></p>
+      </div>
+      <nav aria-labelledby="f-legal">
+        <h2 class="fhead" id="f-legal"><span data-l="en">Legal</span><span data-l="ru" lang="ru">Документы</span></h2>
+        <ul class="flinks">
+          <li><a href="terms.html"><span data-l="en">Terms of Use</span><span data-l="ru" lang="ru">Условия использования</span></a></li>
+          <li><a href="privacy.html"><span data-l="en">Privacy Policy</span><span data-l="ru" lang="ru">Политика конфиденциальности</span></a></li>
+          <li><a href="aup.html"><span data-l="en">Acceptable Use</span><span data-l="ru" lang="ru">Правила допустимого использования</span></a></li>
+          <li><a href="license.html"><span data-l="en">License</span><span data-l="ru" lang="ru">Лицензия</span></a></li>
+        </ul>
+      </nav>
+      <nav aria-labelledby="f-project">
+        <h2 class="fhead" id="f-project"><span data-l="en">Project</span><span data-l="ru" lang="ru">Проект</span></h2>
+        <ul class="flinks">
+          <li><a href="https://github.com/pr1ludius/mono"><span data-l="en">Source code</span><span data-l="ru" lang="ru">Исходный код</span></a></li>
+          <li><a href="https://github.com/pr1ludius/mono/releases/latest"><span data-l="en">Downloads</span><span data-l="ru" lang="ru">Загрузки</span></a></li>
+          <li><a href="mailto:hello@monocalendar.app"><span data-l="en">Contact</span><span data-l="ru" lang="ru">Связаться</span></a></li>
+        </ul>
+      </nav>
+    </div>
+    <div class="fbottom">
+      <p>© 2026 Pr1ludius. <span data-l="en">Mono is free software under the GPL-3.0-or-later.</span><span data-l="ru" lang="ru">Mono — свободная программа по лицензии GPL-3.0-or-later.</span></p>
+      <p><span data-l="en">The Mono name and icon are reserved. Not affiliated with other projects called Mono.</span><span data-l="ru" lang="ru">Название и значок Mono защищены. Не связан с другими проектами с названием Mono.</span></p>
+    </div>
+  </div>
+</footer>
+
+</body>
+</html>

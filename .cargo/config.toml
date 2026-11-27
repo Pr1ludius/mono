@@ -1,0 +1,21 @@
+# Windows (MSVC): link the C runtime into Mono.exe. Rust links it dynamically by default, and
+# the exe would then need VCRUNTIME140.dll, which isn't part of Windows (only of the Visual C++
+# Redistributable) and which neither the installer nor the portable zip ships: on a PC without
+# it, Mono wouldn't start. The release workflow checks the exe for it.
+#
+# RUSTFLAGS / CARGO_ENCODED_RUSTFLAGS in the environment replace these flags: leave them unset
+# for a Windows release build (or include `-C target-feature=+crt-static` in them).
+#
+# Round 16 — updates: on x86_64 the Ed25519 check of an update (ed25519-dalek, src/update.rs)
+# uses curve25519-dalek's plain "serial" arithmetic instead of its AVX2 one. It checks one
+# small signature a day, so speed doesn't matter, and the AVX2 code would bring one more crate
+# (a proc-macro, curve25519-dalek-derive) into the build. Apple silicon and ARM use serial
+# anyway. (With RUSTFLAGS set, as above, the AVX2 code is used; that works too.)
+[target.x86_64-pc-windows-msvc]
+rustflags = ["-C", "target-feature=+crt-static", "--cfg", "curve25519_dalek_backend=\"serial\""]
+
+[target.aarch64-pc-windows-msvc]
+rustflags = ["-C", "target-feature=+crt-static"]
+
+[target.x86_64-apple-darwin]
+rustflags = ["--cfg", "curve25519_dalek_backend=\"serial\""]

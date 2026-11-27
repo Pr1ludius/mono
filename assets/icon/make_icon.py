@@ -1,45 +1,150 @@
 #!/usr/bin/env python3
-"""Draws the Mono app icon (1024px PNG) with no dependencies, then builds Mono.icns via sips/iconutil."""
-import math, os, struct, subprocess, zlib
-N = 1024
+"""Regenerate every Mono icon raster from the master SVGs (assets/icon/icon.svg and icon-dark.svg).
+
+    python3 assets/icon/make_icon.py            # from the repo root
+    RESVG=/path/to/resvg python3 assets/icon/make_icon.py
+
+Needs the `resvg` CLI (install once with `cargo install resvg`) plus macOS `sips`
+and `iconutil`. Pure standard library otherwise.
+
+Writes:
+  assets/icon/icon-1024.png, assets/icon/Mono.icns (16-512 @1x/@2x)
+  assets/icon/icon-dark-1024.png, MonoDark.icns  (the dark variant; Mono shows it in the Dock
+                                                  while macOS is dark, see src/desktop.rs)
+  assets/icon/Mono.ico, MonoDark.ico             (Windows, via make_ico.py; dark = dark taskbar)
+  assets/pwa/icon-192.png, icon-512.png          (transparent, macOS-style squircle)
+  assets/pwa/apple-touch-icon.png                (180px, opaque, full-bleed; iOS rounds it)
+  assets/pwa/icon-maskable-512.png               (full-bleed, art inside the 80% safe zone)
+  docs/icon-preview.png                          (both variants at 1024/128/32/16 on light and dark)
+
+Each SVG carries two artworks: `.large-only` ("Light glass": frosted white squircle, one glass
+event block crossed by the red now line; the dark one is "Graphite glass") and `.small-only`
+(the same, pixel-snapped for 16/32 px). Small renders inject a <style> override to swap them.
+The web pages and PWA keep the light icon (a manifest can't switch with the theme); their SVG
+favicon adapts by itself.
+"""
+import base64, os, re, shutil, subprocess, sys, tempfile
+
 HERE = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.dirname(os.path.dirname(HERE))
+PWA = os.path.join(ROOT, 'assets', 'pwa')
+DOCS = os.path.join(ROOT, 'docs')
+MASTERS = {'light': open(os.path.join(HERE, 'icon.svg')).read(),
+           'dark': open(os.path.join(HERE, 'icon-dark.svg')).read()}
+SMALL_MAX = 32          # renders at or below this size use the simplified artwork
+# Mid stop of each icon's base gradient (fills the corners of the full-bleed renders).
+BASE_COLOUR = {'light': '#F6F6F9', 'dark': '#2A2A2F'}
 
-def px(x, y):
-    cx = cy = N / 2
-    r, n = N * 0.45, 5.0
-    dx, dy = abs(x + .5 - cx) / r, abs(y + .5 - cy) / r
-    se = (dx ** n + dy ** n) ** (1 / n)
-    if se > 1.0:
-        return (0, 0, 0, 0)
-    a = max(0.0, min(1.0, (1.0 - se) * r / 1.2))
-    g = int(24 - 16 * (y / N))
-    col = [g, g, g]
-    R, ring = N * 0.23, N * 0.034
-    d = math.hypot(x + .5 - cx, y + .5 - cy)
-    def blend(c, v, al):
-        return [int(c[i] * (1 - al) + v * al) for i in range(3)]
-    if x + .5 < cx and d < R:
-        col = blend(col, 245, max(0.0, min(1.0, R - d)))
-    edge = abs(d - R)
-    if edge < ring / 2 + 1:
-        col = blend(col, 245, max(0.0, min(1.0, ring / 2 + .5 - edge)))
-    return (col[0], col[1], col[2], int(255 * a))
 
-raw = bytearray()
-for y in range(N):
-    raw.append(0)
-    for x in range(N):
-        raw.extend(px(x, y))
-def chunk(t, d):
-    return struct.pack('>I', len(d)) + t + d + struct.pack('>I', zlib.crc32(t + d) & 0xffffffff)
-png = b'\x89PNG\r\n\x1a\n' + chunk(b'IHDR', struct.pack('>IIBBBBB', N, N, 8, 6, 0, 0, 0)) + chunk(b'IDAT', zlib.compress(bytes(raw), 9)) + chunk(b'IEND', b'')
-src = os.path.join(HERE, 'icon-1024.png')
-open(src, 'wb').write(png)
-iconset = os.path.join(HERE, 'Mono.iconset')
-os.makedirs(iconset, exist_ok=True)
-for s in (16, 32, 128, 256, 512):
-    for scale, suffix in ((1, ''), (2, '@2x')):
-        subprocess.run(['sips', '-z', str(s * scale), str(s * scale), src, '--out', os.path.join(iconset, f'icon_{s}x{s}{suffix}.png')], check=True, capture_output=True)
-subprocess.run(['iconutil', '-c', 'icns', iconset, '-o', os.path.join(HERE, 'Mono.icns')], check=True)
-subprocess.run(['rm', '-rf', iconset])
-print('icon ok')
+def squircle(svg):
+    return re.search(r'<path id="squircle" d="([^"]*)"', svg).group(1)
+
+
+if squircle(MASTERS['light']) != squircle(MASTERS['dark']):
+    sys.exit('icon-dark.svg must use the same squircle path as icon.svg')
+
+
+def find_resvg():
+    for c in (os.environ.get('RESVG'), shutil.which('resvg'), os.path.expanduser('~/.cargo/bin/resvg')):
+        if c and os.path.exists(c):
+            return c
+    sys.exit('resvg not found: run `cargo install resvg` (or set RESVG=/path/to/resvg)')
+
+
+RESVG = find_resvg()
+TMP = tempfile.mkdtemp(prefix='mono-icon-')
+
+
+def variant(small=False, full_bleed=False, scale=1.0, look='light'):
+    svg = MASTERS[look]
+    css = []
+    if small:
+        css.append('.small-only{display:inline}.large-only{display:none}')
+    if full_bleed:
+        svg = re.sub(r'<g id="shadow">.*?</g>', '', svg, flags=re.S)
+        svg = re.sub(r'(<path id="squircle" d=")[^"]*(")', r'\1M0 0H1024V1024H0Z\2', svg)
+        css.append('.rim{display:none}')
+    if css:
+        svg = svg.replace('</defs>', '<style>' + ''.join(css) + '</style></defs>', 1)
+    if scale != 1.0:
+        head, body = svg.split('</defs>', 1)
+        body = body.replace('</svg>', '')
+        svg = (f'{head}</defs><rect width="1024" height="1024" fill="{BASE_COLOUR[look]}"/>'
+               f'<g transform="translate(512 512) scale({scale:.5f}) translate(-512 -512)">{body}</g></svg>')
+    return svg
+
+
+def render(svg, size, out):
+    src = os.path.join(TMP, 'in.svg')
+    open(src, 'w').write(svg)
+    subprocess.run([RESVG, '-w', str(size), '-h', str(size), src, out], check=True)
+    return out
+
+
+def mac(size, out, look='light'):
+    return render(variant(small=size <= SMALL_MAX, look=look), size, out)
+
+
+def icns(name, look):
+    iconset = os.path.join(TMP, f'{name}.iconset')
+    os.makedirs(iconset)
+    for s in (16, 32, 128, 256, 512):
+        for k, suffix in ((1, ''), (2, '@2x')):
+            mac(s * k, os.path.join(iconset, f'icon_{s}x{s}{suffix}.png'), look)
+    subprocess.run(['iconutil', '-c', 'icns', iconset, '-o', os.path.join(HERE, f'{name}.icns')], check=True)
+
+
+# macOS (the bundle's icon is the light one; the dark one is set on the Dock while Mono runs)
+icon1024 = mac(1024, os.path.join(HERE, 'icon-1024.png'))
+icns('Mono', 'light')
+dark1024 = mac(1024, os.path.join(HERE, 'icon-dark-1024.png'), 'dark')
+icns('MonoDark', 'dark')
+
+# PWA / web
+mac(192, os.path.join(PWA, 'icon-192.png'))
+mac(512, os.path.join(PWA, 'icon-512.png'))
+render(variant(full_bleed=True, scale=1024 / 824), 180, os.path.join(PWA, 'apple-touch-icon.png'))
+render(variant(full_bleed=True), 512, os.path.join(PWA, 'icon-maskable-512.png'))
+
+# preview sheet: for each variant, 1024 / 128 / 32 / 16 at actual size, plus 32 and 16 magnified
+# (nearest neighbour), on a light and a dark background
+previews = {}
+for look, big in (('light', icon1024), ('dark', dark1024)):
+    previews[look] = {s: mac(s, os.path.join(TMP, f'p-{look}-{s}.png'), look) for s in (128, 32, 16)}
+    previews[look][1024] = big
+
+
+def uri(path):
+    return 'data:image/png;base64,' + base64.b64encode(open(path, 'rb').read()).decode()
+
+
+def img(path, x, y, w, pixelated=False):
+    r = ' image-rendering="optimizeSpeed"' if pixelated else ''
+    return f'<image x="{x}" y="{y}" width="{w}" height="{w}"{r} href="{uri(path)}"/>'
+
+
+PW, PH = 1520, 1144
+parts = []
+for row, (look, title) in enumerate((('light', 'Light'), ('dark', 'Dark (macOS in dark mode, dark Windows taskbar)'))):
+    sizes, oy = previews[look], row * PH
+    for i, (bg, ink) in enumerate((('#F2F2F7', '#3A3A3C'), ('#1C1C1E', '#C7C7CC'))):
+        ox = i * PW
+        t = lambda x, y, s: f'<text x="{ox + x}" y="{oy + y}" fill="{ink}" font-family="Helvetica Neue, Helvetica, Arial" font-size="22">{s}</text>'
+        parts += [f'<rect x="{ox}" y="{oy}" width="{PW}" height="{PH}" fill="{bg}"/>',
+                  img(sizes[1024], ox + 48, oy + 60, 1024), t(48, 40, f'{title}: 1024' if i == 0 else '1024'),
+                  img(sizes[128], ox + 1160, oy + 80, 128), t(1160, 60, '128'),
+                  img(sizes[32], ox + 1160, oy + 290, 32), t(1160, 270, '32'),
+                  img(sizes[16], ox + 1240, oy + 298, 16), t(1240, 270, '16'),
+                  img(sizes[32], ox + 1160, oy + 420, 256, True), t(1160, 400, '32 px, zoomed 8x'),
+                  img(sizes[16], ox + 1160, oy + 760, 256, True), t(1160, 740, '16 px, zoomed 16x')]
+sheet = f'<svg xmlns="http://www.w3.org/2000/svg" width="{2 * PW}" height="{2 * PH}">' + ''.join(parts) + '</svg>'
+os.makedirs(DOCS, exist_ok=True)
+src = os.path.join(TMP, 'preview.svg')
+open(src, 'w').write(sheet)
+subprocess.run([RESVG, src, os.path.join(DOCS, 'icon-preview.png')], check=True)
+
+shutil.rmtree(TMP)
+# Windows icons from the renders above.
+for look in ('light', 'dark'):
+    subprocess.run([sys.executable, os.path.join(HERE, 'make_ico.py'), look], check=True)
+print('icons ok')

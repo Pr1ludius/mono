@@ -1,0 +1,24 @@
+[package]
+name = "mono-update"
+version = "0.1.0"
+edition = "2021"
+description = "Publishes and checks Mono's signed updates (see docs/RELEASING.md)"
+publish = false
+license = "GPL-3.0-or-later"
+
+# A crate of its own, not part of Mono's build: `cargo build --release` in this folder (or
+# `--manifest-path tools/mono-update/Cargo.toml`). The update format itself is Mono's own
+# file, src/update/format.rs, included by main.rs, so the tool and the app always agree.
+[workspace]
+
+[dependencies]
+# Signing (the app only verifies). No features: the tool brings its own randomness.
+ed25519-dalek = { version = "2.2", default-features = false }
+getrandom = "0.2"
+miniz_oxide = { version = "0.8", default-features = false, features = ["with-alloc"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+
+[profile.release]
+opt-level = 3

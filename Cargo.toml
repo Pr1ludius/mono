@@ -9,26 +9,74 @@ dioxus = { version = "=0.7.10", default-features = false, features = ["launch", 
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 chrono = { version = "0.4.45", features = ["serde"] }
+# Pure-Rust inflate for reading .zip archives (Google Takeout) on every target.
+miniz_oxide = { version = "0.8", default-features = false, features = ["with-alloc"] }
+chrono-tz = { version = "0.10", default-features = false, features = ["std"] }
+# Sync between your devices (src/sync.rs): end-to-end encrypted with AES-256-GCM, keys derived
+# with HKDF-SHA256 from a random secret, the pairing link shown as a QR code. All pure Rust.
+aes-gcm = { version = "0.10", default-features = false, features = ["aes", "alloc"] }
+hkdf = "0.12"
+sha2 = "0.10"
+# "js": in the browser, randomness comes from crypto.getRandomValues.
+getrandom = { version = "0.2", features = ["js"] }
+qrcode = { version = "0.14", default-features = false }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
-web-sys = { version = "0.3", features = ["Window", "Storage", "Document", "Element", "HtmlElement", "Location", "History", "ScrollRestoration", "PopStateEvent", "Blob", "BlobPropertyBag", "Url", "HtmlAnchorElement", "CssStyleDeclaration"] }
+web-sys = { version = "0.3", features = ["Window", "Storage", "Document", "Element", "HtmlElement", "Location", "History", "Navigator", "ScrollRestoration", "PopStateEvent", "Blob", "BlobPropertyBag", "Url", "HtmlAnchorElement", "CssStyleDeclaration", "EventTarget", "Event", "MediaQueryList"] }
 wasm-bindgen = "0.2"
 js-sys = "0.3"
 gloo-timers = { version = "0.3", features = ["futures"] }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
-tokio = { version = "1", features = ["time"] }
+tokio = { version = "1", features = ["time", "sync"] }
+# Where the data file and downloads go (~/Library/Application Support, %APPDATA%, …).
+dirs = "6"
+# Round 16 — updates (src/update.rs): checks the Ed25519 signature of the update manifest
+# against the key pinned in src/links.rs. Verify only: no signing, no randomness, no std.
+# (x86_64 builds use its plain "serial" arithmetic, see .cargo/config.toml.)
+ed25519-dalek = { version = "2.2", default-features = false }
+# Round 18 — "Quick add from anywhere" (src/quick_add.rs): the system-wide shortcut. The same
+# crate (and version) dioxus-desktop registers its global shortcuts with; named here only for
+# its `HotKey` type, which dioxus doesn't re-export. Carbon's RegisterEventHotKey on a Mac (no
+# Accessibility permission), RegisterHotKey on Windows.
+global-hotkey = { version = "0.7", optional = true }
+
+# Windows: the same `windows` crate tao and wry use (toasts, region, single running copy),
+# and the system time zone's IANA name.
+[target.'cfg(windows)'.dependencies]
+windows = { version = "0.61", features = ["Data_Xml_Dom", "UI_Notifications", "Win32_Foundation", "Win32_Globalization", "Win32_Security", "Win32_System_Registry", "Win32_System_Threading", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
+iana-time-zone = "0.1"
+
+# macOS: place the window's traffic lights ourselves (same crates tao already uses).
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "objc2-core-foundation", "NSButton", "NSControl", "NSResponder", "NSView", "NSWindow"] }
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "objc2-core-foundation", "NSGeometry", "NSLocale", "NSArray", "NSString", "NSBundle", "NSError", "NSCalendar"] }
+# Reminders and the morning summary as real, scheduled macOS notifications (they arrive
+# while Mono is closed). objc2 / block2 are the versions tao already uses.
+objc2 = { version = "0.6", default-features = false, features = ["std"] }
+block2 = { version = "0.6", default-features = false, features = ["std"] }
+objc2-user-notifications = { version = "0.3", default-features = false, features = ["std", "bitflags", "block2", "UNUserNotificationCenter", "UNNotificationRequest", "UNNotificationContent", "UNNotificationTrigger", "UNNotificationSound", "UNNotificationSettings", "UNNotification", "UNNotificationResponse"] }
 
 [features]
 default = ["web"]
 web = ["dioxus/web"]
-desktop = ["dioxus/desktop"]
+desktop = ["dioxus/desktop", "dep:global-hotkey"]
+# Round 16 — for testing the updater only, never in a release: MONO_UPDATE_URL /
+# MONO_UPDATE_PUBKEY / MONO_UPDATE_AUTOTEST (src/update/service.rs).
+update-test = ["desktop"]
 
 [profile.release]
 opt-level = "z"
 lto = true
 codegen-units = 1
-strip = true
+# Keep the wasm's target_features section (wasm-bindgen reads it); names are removed by
+# wasm-bindgen --remove-name-section in build.sh.
+strip = "debuginfo"
+
+# The Mac app: built for speed, not size (2–3× less CPU per action; size doesn't matter in a .app).
+[profile.desktop]
+inherits = "release"
+opt-level = 3
 
 [profile.wasm-dev]
 inherits = "dev"

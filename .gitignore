@@ -2,3 +2,18 @@ target/
 .DS_Store
 dist/
 dist-desktop/
+# Round 16 — update signing keys (`mono-update keygen`): secret, never committed.
+*.key
+mono-update.key*
+
+# wrangler files
+.wrangler
+.dev.vars*
+!.dev.vars.example
+.env*
+!.env.example
+
+# Local tooling, never published
+.claude/
+.wrangler/
+node_modules/

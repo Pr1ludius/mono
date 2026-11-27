@@ -1,0 +1,103 @@
+# Publishes the website and the web app on Cloudflare Pages (project "mono", monocalendar.app).
+#
+#   push to main                           → builds, then publishes
+#   Actions → Website → Run workflow       → the same, by hand
+#
+# What ends up online (one folder, served as it is):
+#   /            the website: site/ (index.html, legal pages, assets…)
+#   /app/        the web app: ./build.sh release → dist/ (src/links.rs: SITE + "/app/")
+#
+# One-time setup: the CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID repository secrets. See docs/RELEASING.md.
+# It publishes nothing while src/links.rs or the site still has a placeholder (first step below).
+name: Website
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# One deployment at a time; a newer push waits instead of cutting a running one off.
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  build:
+    name: Build the site and the web app
+    runs-on: ubuntu-latest
+    env:
+      HAS_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN != '' }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check that the addresses are filled in
+        run: |
+          # The site promises sync and links the downloads, and the web app uses src/links.rs:
+          # publishing with placeholders would put dead links and a sync that can't start online.
+          # What to fill in, in which order: docs/RELEASING.md, steps 1-3.
+          ok=1
+          if grep -nE '^pub const (SITE|REPO|SYNC_RELAY): &str = ".*YOUR-' src/links.rs; then
+            echo "::error file=src/links.rs::src/links.rs still has a placeholder address (the lines above). Put in the website, the repository and the sync relay addresses first: docs/RELEASING.md, step 3."
+            ok=0
+          fi
+          if left=$(grep -oE '\[(AUTHOR NAME|CONTACT EMAIL|WEBSITE URL|REPO URL|RELEASES URL|SOURCE CODE URL|HOSTING PROVIDER|SYNC RELAY PROVIDER|COUNTRY/JURISDICTION|LIABILITY CAP)\]' site/*.html); then
+            echo "$left" | sort | uniq -c
+            echo "::error::The website still has placeholders such as [REPO URL] (listed above). Fill them in and rebuild the legal pages first: site/README.md, 'Placeholders to replace'."
+            ok=0
+          fi
+          [ "$ok" = 1 ] || exit 1
+          echo "All addresses are filled in."
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+      - uses: Swatinem/rust-cache@v2
+      - name: Install wasm-bindgen (the version in Cargo.lock)
+        run: |
+          # build.sh runs the wasm-bindgen CLI, which must be the exact version of the
+          # wasm-bindgen library in Cargo.lock (otherwise it refuses to run).
+          version=$(awk '$0 == "name = \"wasm-bindgen\"" { getline; gsub(/version = |"/, ""); print; exit }' Cargo.lock)
+          if [ -z "$version" ]; then echo "::error::No wasm-bindgen in Cargo.lock"; exit 1; fi
+          echo "wasm-bindgen $version"
+          # rust-cache keeps ~/.cargo/bin, so this usually installs nothing.
+          if [ "$(wasm-bindgen --version 2>/dev/null)" != "wasm-bindgen $version" ]; then
+            cargo install wasm-bindgen-cli --version "$version" --locked --force
+          fi
+      - name: Build the web app
+        run: ./build.sh release
+      - name: Put the site and the web app together
+        run: |
+          mkdir _site
+          cp -R site/. _site/
+          # Only the published pages: not the site's notes and tools, not the placeholder app.
+          rm -rf _site/README.md _site/tools _site/app
+          mkdir _site/app
+          cp -R dist/. _site/app/
+          # Cloudflare compresses by itself; build.sh's .br / .gz copies are for serve.py.
+          rm -f _site/app/*.br _site/app/*.gz
+          ls -l _site _site/app
+      - name: Headers for Cloudflare Pages
+        run: |
+          # Share and sync-pairing links keep their data in the "#" part, which browsers never
+          # send; no-referrer makes sure nothing else about the page leaks either.
+          cat > _site/_headers <<'H'
+          /*
+            X-Content-Type-Options: nosniff
+            Referrer-Policy: no-referrer
+            Permissions-Policy: interest-cohort=()
+          H
+          sed -i 's/^          //' _site/_headers
+      - name: Publish on Cloudflare Pages
+        if: env.HAS_TOKEN == 'true'
+        uses: cloudflare/wrangler-action@v3
+        with:
+          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          command: pages deploy _site --project-name=mono --branch=main --commit-dirty=true
+      - name: Not published yet
+        if: env.HAS_TOKEN != 'true'
+        run: echo "::notice::Built, but not published - add the CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID secrets (docs/RELEASING.md)."

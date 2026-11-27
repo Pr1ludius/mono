@@ -1,0 +1,36 @@
+# Mono's sync relay on Cloudflare Workers — see README.md for the steps.
+name = "mono-sync"
+main = "worker.js"
+compatibility_date = "2025-09-01"
+# Only the custom domain below; no *.workers.dev address.
+workers_dev = false
+
+# One Durable Object per box (strongly consistent storage, one request at a time).
+[[durable_objects.bindings]]
+name = "BOXES"
+class_name = "SyncBox"
+
+# Request counters per client address (rate limits), see worker.js.
+[[durable_objects.bindings]]
+name = "LIMITS"
+class_name = "Limiter"
+
+# The space all boxes use together (one number).
+[[durable_objects.bindings]]
+name = "BUDGET"
+class_name = "Budget"
+
+# SQLite-backed Durable Objects are what the free plan offers.
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["SyncBox"]
+
+[[migrations]]
+tag = "v2"
+new_sqlite_classes = ["Limiter", "Budget"]
+
+# The relay's public address (src/links.rs SYNC_RELAY). Cloudflare creates the DNS record
+# and certificate for it on deploy; the zone monocalendar.app is in this account.
+[[routes]]
+pattern = "sync.monocalendar.app"
+custom_domain = true

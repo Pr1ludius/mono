@@ -1,27 +1,317 @@
 <!doctype html>
-<html lang="en" data-theme="dark">
+<html lang="en" data-theme="system">
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
   <meta name="theme-color" content="#000000" />
   <meta name="color-scheme" content="dark light" />
+  <meta name="description" content="A calm calendar &amp; to-do app." />
   <title>Mono</title>
-  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Ccircle cx='16' cy='16' r='13' fill='none' stroke='white' stroke-width='3'/%3E%3Cpath d='M16 3a13 13 0 0 0 0 26z' fill='white'/%3E%3C/svg%3E" />
+  <!-- Installable app (PWA): Android / desktop Chrome / Edge, iOS "Add to Home Screen" -->
+  <link rel="manifest" href="./manifest.webmanifest" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="Mono" />
+  <link rel="apple-touch-icon" href="./icons/apple-touch-icon.png" />
+  <link rel="icon" type="image/png" sizes="192x192" href="./icons/icon-192.png" />
+  <!-- Light or dark with the system (its own @media rule), like the desktop app's icon. -->
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cstyle%3E@media (prefers-color-scheme:dark){.b{fill:%232A2A2F;stroke:%23fff;stroke-opacity:.24}.p{fill:%2324528C}.k{fill:%231A90FF}.r{fill:%23FF453A}}%3C/style%3E%3Crect class='b' x='1' y='1' width='30' height='30' rx='8' fill='%23F6F6F9' stroke='%23000' stroke-opacity='.18' stroke-width='2'/%3E%3Crect class='p' x='10' y='8' width='16' height='16' rx='3' fill='%23B8DBFF'/%3E%3Cpath class='k' d='M14 8v16h-1a3 3 0 0 1-3-3V11a3 3 0 0 1 3-3z' fill='%230088FF'/%3E%3Crect class='r' x='6' y='16' width='20' height='2' fill='%23FF383C'/%3E%3Ccircle class='r' cx='7' cy='17' r='3' fill='%23FF383C'/%3E%3C/svg%3E" />
+  <!-- Start downloading the app right away, in parallel with the styles. -->
+  <link rel="modulepreload" href="./mono.js" />
+  <link rel="preload" href="./mono_bg.wasm" as="fetch" type="application/wasm" crossorigin />
   <link rel="stylesheet" href="./style.css" />
+  <link rel="stylesheet" href="./widget.css" />
   <script>
-    // Apply the saved theme before first paint to avoid a flash.
+    // Apply the saved theme before first paint to avoid a flash. The app keeps a tiny
+    // "mono.look" copy of theme + palette so the whole calendar isn't parsed here.
     try {
-      var d = JSON.parse(localStorage.getItem('mono.data.v1') || '{}');
-      var t = (d.settings && d.settings.theme) || 'Dark';
-      document.documentElement.dataset.theme = t.toLowerCase();
+      var look = JSON.parse(localStorage.getItem('mono.look') || 'null');
+      var d = look ? { settings: { theme: look.t, palette: look.p } } : JSON.parse(localStorage.getItem('mono.data.v1') || '{}');
+      // Auto (with the system) is the default; data from before it ("a" / theme_auto_done
+      // missing) switches to it once, as the app does (Data::migrate).
+      var t = ((d.settings && d.settings.theme) || 'System').toLowerCase();
+      if (look ? !look.a : !(d.settings && d.settings.theme_auto_done)) t = 'system';
+      var root = document.documentElement;
+      // Text size (Settings → Appearance), a copy the app keeps in "mono.ts".
+      var ts = parseFloat(localStorage.getItem('mono.ts'));
+      if (ts > 0.5 && ts < 2) {
+        root.style.setProperty('--ts', ts);
+        if (ts > 1.05) root.classList.add('ts-big');
+        if (ts < 0.95) root.classList.add('ts-small');
+      }
+      root.dataset.theme = t;
+      // Palette too (serde stores the variant name, e.g. "Paper"); see Palette::attr().
+      // The user's own palette is { "Custom": id } in the data, "custom-<id>" in mono.look.
+      var p = (d.settings && d.settings.palette) || 'Glass';
+      p = typeof p === 'string' ? p.toLowerCase() : (p && p.Custom != null ? 'custom-' + p.Custom : 'glass');
+      p = { apple: 'glass', signal: 'vivid' }[p] || p;
+      root.dataset.palette = p;
+      // Its colours (see palette_gen::style_js): the generated style sheet and frame colours.
+      var own = /^custom-/.test(p) && JSON.parse(localStorage.getItem('mono.pal') || 'null');
+      if (own && own.css) {
+        var st = document.createElement('style');
+        st.id = 'mono-pal';
+        st.textContent = own.css;
+        document.head.appendChild(st);
+      }
+      // The browser's own bar (Safari's tinted top, the installed app's status area) in the
+      // theme's background. Round 19: again whenever the app changes theme or palette, or the
+      // system flips light/dark under the System theme (it was set once, at start).
+      var tint = function () {
+        try {
+          var th = root.dataset.theme || 'system', pa = root.dataset.palette || 'glass';
+          var bgs = { graphite: ['#19191A', '#E3E3E3'], glass: ['#1A1A1C', '#E4E4E6'], vivid: ['#1A1A1B', '#E3E5E8'], paper: ['#211E1A', '#E7DFD1'], aurora: ['#0E0F17', '#E3E5F0'], wood: ['#1F150E', '#EBDECA'] };
+          var mine = /^custom-/.test(pa) && JSON.parse(localStorage.getItem('mono.pal') || 'null');
+          if (mine && mine.bg && mine.bg[pa]) bgs[pa] = mine.bg[pa];
+          var light = th === 'light' || (th === 'system' && window.matchMedia && matchMedia('(prefers-color-scheme: light)').matches);
+          var meta = document.querySelector('meta[name="theme-color"]');
+          if (meta) meta.setAttribute('content', (bgs[pa] || bgs.glass)[light ? 1 : 0]);
+        } catch (e) {}
+      };
+      tint();
+      if (window.MutationObserver) {
+        new MutationObserver(function () { tint(); setTimeout(tint, 400); }).observe(root, { attributes: true, attributeFilter: ['data-theme', 'data-palette'] });
+      }
+      if (window.matchMedia) {
+        var mq = matchMedia('(prefers-color-scheme: light)');
+        if (mq.addEventListener) mq.addEventListener('change', tint); else if (mq.addListener) mq.addListener(tint);
+      }
+      // The compact "Today" widget page: ./?widget or ./#widget
+      if (/widget/.test(location.search + location.hash)) {
+        root.classList.add('widget-mode');
+        document.title = 'Mono · Today';
+      }
+    } catch (e) {}
+  </script>
+  <script>
+    // Round 19 — touch screens (iPhone, iPad).
+    // - iOS Safari shows :active (the buttons' press) only once a touchstart listener exists.
+    // - The on-screen keyboard: --kb is how much of the window it covers (style.css puts the
+    //   phone editor sheet and the palette above it). Afterwards iOS may leave the fixed app
+    //   scrolled up by the height it lifted a field; it comes back down once nothing has focus.
+    // - iOS zooms the whole page in on a field whose text is under 16 px and leaves it zoomed;
+    //   maximum-scale stops only that there (iOS lets people pinch-zoom all the same, so
+    //   nothing is lost for accessibility). Not elsewhere: Android would stop pinch zoom.
+    // Round 30 — the keyboard, as measured in Mobile Safari (iOS 27):
+    // - iOS scrolls the whole page up to show a field the keyboard would cover, worked out once,
+    //   as the field gets the focus, from where it is at that moment, and the app's fixed layers
+    //   move up with the page. A new event's title was focused while its editor still slid in
+    //   from below the screen: iOS scrolled the most it can, and the editor, once in place, had
+    //   its title above the top of the screen. And a tap on a setup button took the focus off the
+    //   name for a moment: iOS took its scroll back, the name got the focus again (Rust) without
+    //   one, and the card stayed down behind the keyboard. Besides, window.innerHeight shrinks by
+    //   that scroll in iOS 27, so --kb came out 0 with the keyboard up.
+    // - So: a field focused by the app (focus()) no longer scrolls the page on iOS: Mono itself
+    //   puts its panels between the top and the keyboard (style.css, Round 30): --kb is how much
+    //   of the page's height the keyboard still covers, --kbt how far iOS scrolled the page
+    //   (when a tap on a low field made it scroll), html.kb-open while it is up. While a panel
+    //   resizes for it, the focused field is kept where it is, in sight, by scrolling the panel's
+    //   own box (follow). A setup button keeps the focus in the name (no keyboard bounce).
+    try {
+      var ios = /iP(hone|ad|od)/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+      if (ios) {
+        var vp = document.querySelector('meta[name="viewport"]');
+        if (vp && !/maximum-scale/.test(vp.content)) vp.setAttribute('content', vp.content + ', maximum-scale=1');
+      }
+      document.addEventListener('touchstart', function () {}, { passive: true });
+      var root = document.documentElement;
+      var typing = function (a) {
+        return !!a && (a.tagName === 'TEXTAREA' || a.isContentEditable || (a.tagName === 'INPUT' && !/^(button|checkbox|radio|range|color|file|submit|reset|image|hidden)$/.test(a.type)));
+      };
+      var vv = window.visualViewport;
+      if (vv) {
+        var kbWas = 0, kbTop = 0;
+        // The nearest box that scrolls the field (the editor's, a sheet's body, the setup card's).
+        var scroller = function (a) {
+          for (var p = a.parentElement; p && p !== document.body; p = p.parentElement) {
+            var oy = getComputedStyle(p).overflowY;
+            if ((oy === 'auto' || oy === 'scroll') && p.scrollHeight > p.clientHeight + 1) return p;
+          }
+          return null;
+        };
+        // The focused field stays where it is, in sight, frame by frame for `ms` (0: once).
+        var follow = function (ms) {
+          var a = document.activeElement;
+          cancelAnimationFrame(follow.raf); follow.tok = null;
+          if (!typing(a) || a.classList.contains('kb-prime')) return;
+          var box = scroller(a);
+          if (!box) return;
+          // A panel still coming in (its slide, its rise) is followed once it is in place (at
+          // most 0.8 s later; an endless animation is not waited for).
+          var moving = [];
+          for (var p = a; p && p !== document.body; p = p.parentElement) {
+            if (p.getAnimations) p.getAnimations().forEach(function (x) {
+              var end = x.effect && x.effect.getComputedTiming ? x.effect.getComputedTiming().endTime : 0;
+              if (x.playState === 'running' && end !== Infinity && !/^(top|bottom|max-height|padding.*)$/.test(x.transitionProperty || '')) moving.push(x.finished.catch(function () {}));
+            });
+          }
+          if (moving.length) {
+            var tok = follow.tok = {};
+            moving.push(new Promise(function (ok) { setTimeout(ok, 800); }));
+            Promise.race([Promise.all(moving.slice(0, -1)), moving[moving.length - 1]]).then(function () { if (follow.tok === tok) follow(Math.min(ms, 240)); });
+            return;
+          }
+          var m = 12, r0 = a.getBoundingClientRect(), vh = vv.height;
+          var want = Math.max(m, Math.min(r0.top, vh - m - Math.min(r0.height, vh / 2)));
+          var end = performance.now() + ms;
+          (function step() {
+            if (document.activeElement !== a) return;
+            var r = a.getBoundingClientRect(), b = box.getBoundingClientRect();
+            var lo = Math.max(b.top, 0) + m, hi = Math.min(b.bottom, vv.height) - m;
+            var t = Math.max(lo, Math.min(want, hi - Math.min(r.height, hi - lo)));
+            var d = Math.round(r.top - t);
+            if (d) box.scrollTop += d;
+            if (performance.now() < end) follow.raf = requestAnimationFrame(step);
+          })();
+        };
+        // Round 32 — where the fixed layers' bottom is (a 0×0 fixed box at bottom: 0): --kb is
+        // measured from it to the keyboard's top. The installed app on iOS 27 lays its fixed
+        // layers out 874 pt tall at rest but 812 tall (the page's reported clientHeight, a status
+        // bar short) once iOS has scrolled the page for a low field, so no one height of the page
+        // gave the keyboard's cover in both (Round 31 added a 62 pt guess on top: the editor then
+        // stopped short of the keyboard, or ran under the status bar). In a Safari tab this is
+        // the measure as before. The keyboard's top: the visual viewport's, as the page shows it
+        // (its pageTop less the scroll: iOS gives offsetTop with the scroll in).
+        var probe = null;
+        var fixedBottom = function () {
+          if (!probe && document.body) {
+            probe = document.createElement('div');
+            probe.setAttribute('aria-hidden', 'true');
+            probe.style.cssText = 'position:fixed;left:0;bottom:0;width:0;height:0;visibility:hidden;pointer-events:none';
+            document.body.appendChild(probe);
+          }
+          if (probe && !probe.isConnected && document.body) document.body.appendChild(probe);
+          return probe ? probe.getBoundingClientRect().top : (root.clientHeight || window.innerHeight);
+        };
+        var kb = function () {
+          // (The page's own height, not innerHeight; the scroll, not offsetTop, which lags.)
+          var top = Math.max(0, Math.round(window.scrollY || root.scrollTop || 0));
+          var full = Math.round((root.getBoundingClientRect().height || root.clientHeight || window.innerHeight) - vv.height);
+          var seen = Math.round((vv.pageTop != null ? vv.pageTop - (window.scrollY || 0) : vv.offsetTop) + vv.height);
+          var cover = Math.round(fixedBottom()) - seen;
+          // Pinch zoom also shrinks the visual viewport: only a keyboard-sized gap counts.
+          if (vv.scale > 1.01 || full < 80) { full = 0; top = 0; cover = 0; }
+          root.style.setProperty('--kb', Math.max(0, cover) + 'px');
+          root.style.setProperty('--kbt', top + 'px');
+          // (What shows above the keyboard: the room the phone's editor sheet has.)
+          if (full) root.style.setProperty('--kbv', seen + 'px'); else root.style.removeProperty('--kbv');
+          root.classList.toggle('kb-open', full > 0);
+          if (full !== kbWas || top !== kbTop) { if (full) follow(520); else cancelAnimationFrame(follow.raf); }
+          kbWas = full; kbTop = top;
+        };
+        vv.addEventListener('resize', kb);
+        vv.addEventListener('scroll', kb);
+        window.addEventListener('scroll', kb, { passive: true });
+        document.addEventListener('focusin', function (e) { if (kbWas && typing(e.target)) setTimeout(function () { follow(0); }, 350); });
+      }
+      // Round 32 — a time field on a touch screen (its number pad, ui/datetime.rs) takes the
+      // focus with its time selected: what is typed replaces it ("930"), as there is no caret
+      // to put at the end with a finger and no key to clear it.
+      if (window.matchMedia && matchMedia('(hover: none) and (pointer: coarse)').matches) {
+        document.addEventListener('focusin', function (e) {
+          var f = e.target;
+          if (!f || !f.classList || !f.classList.contains('time-field')) return;
+          setTimeout(function () { try { if (document.activeElement === f) f.setSelectionRange(0, f.value.length); } catch (_) {} }, 0);
+        });
+      }
+      if (ios && window.HTMLElement) {
+        var focus0 = HTMLElement.prototype.focus;
+        HTMLElement.prototype.focus = function (o) { return focus0.call(this, o == null && typing(this) ? { preventScroll: true } : o); };
+        document.addEventListener('mousedown', function (e) {
+          if (typing(document.activeElement) && e.target.closest && e.target.closest('.ob-foot')) e.preventDefault();
+        }, true);
+        // Round 35 — a tap on the setup card's name field focuses it as the app does (no page
+        // scroll): iOS scrolled the whole page 213 pt to lift the field over the keyboard, so the
+        // card leapt up in one frame and slid back down, and on Continue the scroll was taken
+        // back (focusout below): the card dropped 213 pt in one frame, then rose. Mono already
+        // puts the card between the top and the keyboard (--kb), so it now glides there and back.
+        // A tap only (no drag, no long press), on a field that has no focus yet (a tap in a
+        // focused one places the caret as usual); the caret goes after what is typed.
+        var tapF = null;
+        document.addEventListener('touchstart', function (e) {
+          tapF = null;
+          var f = e.target && e.target.closest ? e.target.closest('input, textarea') : null;
+          if (!f || !typing(f) || f === document.activeElement || e.touches.length !== 1 || !f.closest('.onboard')) return;
+          tapF = { f: f, x: e.touches[0].clientX, y: e.touches[0].clientY, t: e.timeStamp };
+        }, { passive: true, capture: true });
+        document.addEventListener('touchmove', function (e) {
+          if (tapF && e.touches[0] && Math.abs(e.touches[0].clientX - tapF.x) + Math.abs(e.touches[0].clientY - tapF.y) > 12) tapF = null;
+        }, { passive: true, capture: true });
+        document.addEventListener('touchend', function (e) {
+          var s = tapF; tapF = null;
+          if (!s || e.timeStamp - s.t > 600 || !s.f.isConnected || s.f.disabled) return;
+          e.preventDefault();
+          s.f.focus({ preventScroll: true });
+          try { var n = s.f.value.length; s.f.setSelectionRange(n, n); } catch (_) {}
+        }, { passive: false, capture: true });
+      }
+      document.addEventListener('focusout', function () {
+        setTimeout(function () {
+          var a = document.activeElement;
+          if ((!a || a === document.body) && (window.scrollY || document.documentElement.scrollTop)) window.scrollTo(0, 0);
+        }, 60);
+      });
+    } catch (e) {}
+  </script>
+  <script>
+    // Launch animation (Settings → Appearance, off unless chosen): the app fades in and settles.
+    // Set before the first paint (#launch, html.launching in style.css); the app releases it
+    // after its first frame. "mono.launch" is the app's copy ("1": on and no Battery saver).
+    try {
+      if (localStorage.getItem('mono.launch') === '1' && !/widget/.test(location.search + location.hash)
+        && !(window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches)) {
+        document.documentElement.classList.add('launching');
+      }
     } catch (e) {}
   </script>
 </head>
 <body>
+  <script>
+    // The active look's font, texture and background kind (a tiny "mono.bg" copy the app
+    // keeps), so the first frame under the start-up placeholder already wears them. A photo
+    // or video follows once the app runs.
+    try {
+      var bgl = JSON.parse(localStorage.getItem('mono.bg') || 'null');
+      if (bgl) {
+        var r = document.documentElement;
+        if (bgl.b === 'glow' || bgl.b === 'plain' || bgl.b === 'colour') r.dataset.backdrop = bgl.b;
+        if (bgl.f) r.dataset.font = bgl.f;
+        if (bgl.x) r.dataset.texture = bgl.x;
+        if (bgl.k) r.style.setProperty('--tex-k', bgl.k);
+        if (bgl.a) r.style.setProperty('--grad-a', bgl.a);
+        if (bgl.c) r.style.setProperty('--grad-b', bgl.c);
+      }
+    } catch (e) {}
+  </script>
+  <!-- Painted at once, before the app has loaded: the shape of the calendar in the theme's
+       colours. The app fades it out after its first frame. -->
+  <div id="boot" aria-hidden="true"><div class="boot-sb"></div><div class="boot-main"><div class="boot-tb"></div><div class="boot-stage"></div></div></div>
+  <!-- The launch blur over everything (only while html.launching). -->
+  <div id="launch" aria-hidden="true"></div>
   <div id="main"></div>
   <script type="module">
     import init from './mono.js';
-    init('./mono_bg.wasm');
+    init({ module_or_path: './mono_bg.wasm' });
+  </script>
+  <script>
+    // Offline support for the installed app. Service workers need http(s) (localhost or HTTPS).
+    if ('serviceWorker' in navigator && /^https?:$/.test(location.protocol)) {
+      window.addEventListener('load', function () {
+        var hadController = !!navigator.serviceWorker.controller;
+        var reloaded = false;
+        // A new build was installed. The app decides (src/update.rs, use_web_updates): a quiet
+        // reload when you aren't using it (hidden, or untouched for a while, nothing open),
+        // else a "Mono was updated · Reload" toast. Before the app is up nothing can be lost:
+        // reload at once.
+        navigator.serviceWorker.addEventListener('controllerchange', function () {
+          if (!hadController || reloaded) return;
+          reloaded = true;
+          if (window.__monoUpdated) window.__monoUpdated(); else location.reload();
+        });
+        navigator.serviceWorker.register('./sw.js', { scope: './', updateViaCache: 'none' }).catch(function () {});
+      });
+    }
   </script>
 </body>
 </html>

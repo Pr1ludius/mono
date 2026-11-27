@@ -1,0 +1,2147 @@
+// Mono's living effects (Settings → Effects, see effects.rs): water on the glass, black ink
+// smoke, a violet-black storm. Installed once per page as window.__monoFx.
+//
+// Two canvases, neither takes clicks:
+//  - the field (WebGL at about a third of the resolution, scaled up) sits inside .backdrop,
+//    under the glass, which blurs it like the rest of the background. Nothing is added to an
+//    ancestor of a glass panel, so their backdrop blur keeps working;
+//  - the top canvas (2D) lies over the app: what lives along each panel's rounded border
+//    (a film of water and drops on the glass, pooled ink, sparks), and the small bursts where
+//    you press a button. A panel over another (a sheet, a menu) hides the effects of the one
+//    below it.
+// Energy: about 30 frames a second (60 for the first moments of a burst; the slow smoke field
+// redraws at 15); nothing at all while the window is hidden or not in front (html.idle), nor
+// after three minutes without input (html.untouched: they ease to a stop, see `napAt`). Off
+// in Battery saver (html.low-power) and with "Reduce motion". The pixel ratio is capped.
+// Quality (Settings → Effects): Best is all of the above; Balanced draws at pixel ratio 1, the
+// field at about 15 frames a second and fewer particles; Saver about 20 frames a second and a
+// few particles. Auto: Best while plugged in, Balanced on battery (html.on-battery: set by the
+// desktop apps, or from the browser's battery API here).
+(function () {
+  if (window.__monoFx) return;
+  const root = document.documentElement;
+  const reduce = window.matchMedia ? matchMedia('(prefers-reduced-motion: reduce)') : null;
+  const TAU = Math.PI * 2;
+  const rnd = (a, b) => a + Math.random() * (b - a);
+  const clamp = (x, a, b) => (x < a ? a : x > b ? b : x);
+  const hex = (h) => {
+    const m = /^#?([0-9a-f]{6})$/i.exec(h || '');
+    if (!m) return null;
+    const n = parseInt(m[1], 16);
+    return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+  };
+  const mix = (a, b, k) => [a[0] + (b[0] - a[0]) * k, a[1] + (b[1] - a[1]) * k, a[2] + (b[2] - a[2]) * k];
+  const rgba = (c, a) => `rgba(${c[0] | 0},${c[1] | 0},${c[2] | 0},${clamp(a, 0, 1).toFixed(3)})`;
+  const WHITE = [255, 255, 255], BLACK = [0, 0, 0];
+  // Where the light comes from (up, a little to the left): drops, ripples and the water's
+  // edge are lit from here.
+  const LX = -0.42, LY = -0.907;
+
+  let cfg = {
+    kind: 'off', strength: 100, speed: 100, size: 100, density: 100, colour: '#7fc8dc', edges: true, back: true, clicks: false, flash: true,
+    click_size: 70, click_any: false, back_strength: 100, edge_width: 100, rain: 100, smoke: 100, tendrils: 100, flash_rate: 100, quality: 'auto',
+  };
+  let kind = 'off';
+  // dens: the particles actually drawn (the slider × the quality's share); dens0: the slider.
+  // click: a burst's reach; back: the field's share of the strength; edge: how far the edge
+  // effects reach; rain, smoke, tend, fl: Water's drops, the smoke's density, the tendrils'
+  // reach, the storm's lightning rate. 1 = as designed.
+  let K = { str: 1, spd: 1, size: 1, dens: 1, dens0: 1, click: 0.7, back: 1, edge: 1, rain: 1, smoke: 1, tend: 1, fl: 1 };
+
+  // ---- quality ----
+  // dpr: the top canvas's pixel ratio at most; frame / burst: the shortest gap between frames
+  // (ms), calm and while a burst is young; field: between redraws of the field (0: every frame;
+  // the smoke always rests 60); px: the field's pixel budget; parts: the share of particles.
+  const LEVELS = {
+    best: { dpr: 1.5, frame: 30, burst: 14, field: 0, px: 200000, parts: 1 },
+    balanced: { dpr: 1, frame: 30, burst: 14, field: 64, px: 160000, parts: 0.6 },
+    saver: { dpr: 1, frame: 48, burst: 48, field: 96, px: 110000, parts: 0.3 },
+  };
+  let Q = 'best', QL = LEVELS.best;
+  const onBattery = () => root.classList.contains('on-battery');
+  // Which level to draw at now; true if it changed (the canvases are then sized again).
+  function applyQuality() {
+    const q = LEVELS[cfg.quality] ? cfg.quality : onBattery() ? 'balanced' : 'best';
+    K.dens = K.dens0 * LEVELS[q].parts;
+    if (q === Q) return false;
+    Q = q; QL = LEVELS[q];
+    if (W && resize()) redrawNow();
+    return true;
+  }
+  // Plugged in or on battery: the desktop apps tell (power()); in a browser, its battery API
+  // (where there is one; without it, plugged in).
+  let nativePower = false;
+  const setBattery = (b) => { if (onBattery() !== !!b) root.classList.toggle('on-battery', !!b); };
+  try {
+    if (navigator.getBattery) {
+      navigator.getBattery().then((bt) => {
+        const u = () => { if (!nativePower) setBattery(!bt.charging); };
+        u();
+        bt.addEventListener('chargingchange', u);
+      }, () => {});
+    }
+  } catch (e) {}
+  let tint = [127, 200, 220];
+  let dark = true;
+  let raf = 0, last = 0, T = 0, rt = 0;
+  let W = 0, H = 0, dpr = 1;
+
+  // ---- canvases ----
+  const top = document.createElement('canvas');
+  top.className = 'fx-top';
+  top.setAttribute('aria-hidden', 'true');
+  // (Round 24: `ctx` is the effects' layer instead while the sidebar slides; see the loop.)
+  let ctx = top.getContext('2d');
+  const field = document.createElement('canvas');
+  field.className = 'fx-field';
+  field.setAttribute('aria-hidden', 'true');
+  let gl = null, prog = null, U = {}, f2d = null, glTried = false;
+
+  const mount = () => {
+    if (!top.isConnected) document.body.appendChild(top);
+    const bd = document.querySelector('.backdrop');
+    if (bd && field.parentNode !== bd) bd.insertBefore(field, bd.querySelector('.grain'));
+  };
+
+  // Round 39 — sizing a canvas clears it: only when its size really changes (a phone's browser
+  // tells of a resize for its toolbars too), and then both are drawn again at once, in the same
+  // frame, so the window never shows them empty for a frame.
+  const resize = () => {
+    const w = innerWidth, h = innerHeight, d = Math.min(window.devicePixelRatio || 1, QL.dpr);
+    const k = Math.min(0.34, Math.sqrt(QL.px / Math.max(1, w * h)));
+    const tw = Math.max(1, Math.round(w * d)), th = Math.max(1, Math.round(h * d));
+    const fw = Math.max(2, Math.round(w * k)), fh = Math.max(2, Math.round(h * k));
+    W = w; H = h; dpr = d;
+    if (top.width === tw && top.height === th && field.width === fw && field.height === fh) return false;
+    top.width = tw;
+    top.height = th;
+    // The field is soft: a third of the size (at most ~200k pixels) is plenty.
+    field.width = fw;
+    field.height = fh;
+    if (gl) gl.viewport(0, 0, field.width, field.height);
+    fieldAt = 0;
+    endXf();
+    return true;
+  };
+  let resizeQueued = false;
+  addEventListener('resize', () => {
+    if (resizeQueued) return;
+    resizeQueued = true;
+    requestAnimationFrame(() => { resizeQueued = false; refreshAt = 0; if (resize()) redrawNow(); });
+  });
+
+  // ---- the field shader ----
+  const VS = 'attribute vec2 p;varying vec2 v;void main(){v=p*.5+.5;gl_Position=vec4(p,0.,1.);}';
+  const FS = `
+#ifdef GL_FRAGMENT_PRECISION_HIGH
+precision highp float;
+#else
+precision mediump float;
+#endif
+varying vec2 v;
+uniform vec2 uRes;
+uniform float uTime, uMode, uStr, uSize, uDark, uCell, uDens;
+uniform vec3 uTint, uFlash;
+uniform vec4 uRip[4];
+vec2 hsh(vec2 p){p=vec2(dot(p,vec2(127.1,311.7)),dot(p,vec2(269.5,183.3)));return fract(sin(p)*43758.5453)*2.-1.;}
+float gn(vec2 p){vec2 i=floor(p),f=fract(p);vec2 u=f*f*(3.-2.*f);
+ return mix(mix(dot(hsh(i),f),dot(hsh(i+vec2(1.,0.)),f-vec2(1.,0.)),u.x),
+            mix(dot(hsh(i+vec2(0.,1.)),f-vec2(0.,1.)),dot(hsh(i+vec2(1.,1.)),f-vec2(1.,1.)),u.x),u.y);}
+const mat2 M=mat2(1.6,1.2,-1.2,1.6);
+float fbm(vec2 p){float s=0.,a=.5;for(int i=0;i<5;i++){s+=a*gn(p);p=M*p;a*=.5;}return s;}
+float fbm3(vec2 p){float s=0.,a=.5;for(int i=0;i<3;i++){s+=a*gn(p);p=M*p;a*=.5;}return s;}
+// Water: the floor of a pool, lit through a moving surface. The light gathers into a web of
+// bright lines; here, the borders between cells whose centres wander (0 on a border).
+vec2 cell(vec2 i,float t){vec2 h=hsh(i)*.25+.5;return h+.24*vec2(sin(t+6.283*h.x),cos(t*.83+6.283*h.y));}
+float web(vec2 p,float t){
+ vec2 i=floor(p),f=fract(p);
+ float d1=8.,d2=8.;
+ for(int y=-1;y<=1;y++)for(int x=-1;x<=1;x++){
+  vec2 o=vec2(float(x),float(y));
+  vec2 c=o+cell(i+o,t)-f;
+  float d=dot(c,c);
+  if(d<d1){d2=d1;d1=d;}else if(d<d2)d2=d;
+ }
+ return sqrt(d2)-sqrt(d1);
+}
+void main(){
+ vec2 asp=vec2(uRes.x/uRes.y,1.);
+ vec2 p=v*asp;
+ float edge=smoothstep(.15,.95,length(v-.5)*1.45);
+ vec4 o=vec4(0.);
+ if(uMode<.5){
+  // Water: sunlight through a moving surface, gathered on the floor below into a web of
+  // bright lines that the slow swell bends; a finer web crosses it, brightest where they
+  // meet. Each colour's line is a touch wider or narrower (the light's dispersion). A press
+  // sends a ring of waves across the surface, which bends the web with it.
+  float t=uTime*.5;
+  vec2 pp=p;
+  for(int i=0;i<4;i++){
+   vec4 r=uRip[i];
+   if(r.w>0.){
+    vec2 d=p-r.xy*asp;
+    float l=length(d)+1e-3;
+    float x=l-r.z*.42;
+    float env=r.w*exp(-r.z*1.4)*exp(-x*x*240.);
+    pp+=d/l*sin(x*120.)*env*.014;
+   }
+  }
+  vec2 q=pp*uCell/uSize;
+  q+=1.3*vec2(fbm3(q*.3+vec2(t*.07,0.)),fbm3(q*.3+vec2(5.1,-t*.06)));
+  // The lines thin and thicken along their length; a second, finer web only brightens
+  // them where it crosses (the bright knots of real caustics).
+  float e1=web(q,t*.9)*(.75+.5*gn(q*.9+vec2(t*.2,1.3)));
+  float e2=web(q*1.9+vec2(3.1,1.7),t*1.2);
+  vec3 l1=exp(-e1*vec3(14.,17.,20.));
+  float k2=exp(-e2*7.);
+  vec3 ln=l1*(.45+.75*k2)+exp(-e2*22.)*.12;
+  ln=clamp(ln,0.,1.);
+  float L=dot(ln,vec3(.3,.4,.3));
+  float sun=(.7+.3*fbm3(p*.8+vec2(t*.05,-t*.03)))*(.6+.4*v.y);
+  float dim=clamp(1.-L*2.,0.,1.);
+  // (Round 26: dark, light, or both blended while a theme switch glides: uDark between 0 and 1.)
+  vec4 oL=vec4(0.);
+  if(uDark>0.){
+   float wash=(.07+.09*(1.-v.y))*uStr;
+   vec3 lc=mix(uTint,vec3(1.),.5)*ln*sun*.48*uStr;
+   float a=clamp(wash+L*sun*.48*uStr,0.,1.);
+   o=vec4(min(uTint*.3*wash+lc,vec3(a)),a);
+  }
+  if(uDark<1.){
+   float wash=(.06+.05*(1.-v.y)+.07*dim)*uStr;
+   vec3 body=mix(mix(uTint,vec3(1.),.3),mix(uTint,vec3(0.,.04,.1),.4),dim*.7);
+   vec3 lc=mix(vec3(1.),mix(uTint,vec3(1.),.7),.35)*ln*sun*.5*uStr;
+   float a=clamp(wash+L*sun*.5*uStr,0.,1.);
+   oL=vec4(min(body*wash+lc,vec3(a)),a);
+  }
+  o=mix(oL,o,uDark);
+ } else if(uMode<1.5){
+  // Black magic: ink in still water. Dense smoke folded twice over itself, thin dark threads
+  // curling out of it, its rims lit faintly; a deep vignette around it all.
+  float t=uTime*.045;
+  vec2 q=p*1.4/uSize;
+  vec2 a1=vec2(fbm(q+vec2(0.,t)),fbm(q+vec2(5.2,1.3)-vec2(t*.7,0.)));
+  vec2 a2=vec2(fbm(q+2.8*a1+vec2(1.7,9.2)+t*.6),fbm(q+2.8*a1+vec2(8.3,2.8)-t*.5));
+  float f=fbm(q+2.6*a2+vec2(0.,-t*.8));
+  // Thicker smoke (uDens > 1) fills more of the folds; thinner leaves more clear water.
+  float sd=uDens-1.;
+  float ink=smoothstep(-.1-sd*.22,.24-sd*.18,f);
+  float th=pow(1.-abs(fbm3(q*2.2+2.4*a2+vec2(t*.4,-t*.2))),9.);
+  float rim=smoothstep(.0,.35,length(a2))*smoothstep(.5,.08,abs(f-.03)*2.);
+  float vig=smoothstep(.35,1.45,length((v-.5)*vec2(1.15,1.))*2.);
+  float s=min(uStr,1.5);
+  vec4 oL=vec4(0.);
+  if(uDark>0.){
+   float a=clamp(((ink*.78+th*(1.-ink)*.5)*(.8+.3*edge)+vig*.72)*s,0.,.96);
+   vec3 col=mix(vec3(0.),uTint,.08)*a+mix(uTint,vec3(.92),.4)*(rim*ink*.75+th*(1.-ink)*.16)*uStr*(1.-vig*.7);
+   a=max(a,max(col.r,max(col.g,col.b)));
+   o=vec4(col,a);
+  }
+  if(uDark<1.){
+   float a=clamp(((ink*.5+th*(1.-ink)*.32)*(.8+.3*edge)+vig*.42)*s,0.,.85);
+   oL=vec4(mix(vec3(.05,.035,.08),uTint*.45,.3)*a,a);
+  }
+  o=mix(oL,o,uDark);
+ } else {
+  // Dark storm: violet-black clouds swirling around a wandering eye; lightning inside.
+  vec2 ce=vec2(.5*asp.x+.22*asp.x*sin(uTime*.045),.5+.18*cos(uTime*.037));
+  vec2 d0=p-ce;
+  float r=length(d0);
+  float ang=uTime*.09+1.1/(r+.45);
+  float cs=cos(ang),sn=sin(ang);
+  vec2 q=(ce+mat2(cs,-sn,sn,cs)*d0)*1.8/uSize;
+  float t=uTime*.12;
+  vec2 a1=vec2(fbm(q+vec2(t,0.)),fbm(q+vec2(3.1,7.4)-vec2(0.,t)));
+  vec2 a2=vec2(fbm(q+3.*a1+vec2(1.3,4.1)+t*1.3),fbm(q+3.*a1+vec2(6.2,.7)-t*1.1));
+  float f=fbm(q+3.*a2);
+  float dens=smoothstep(-.3,.45,f);
+  float glow=smoothstep(.15,.85,length(a2));
+  vec3 base=mix(vec3(.012,0.,.03),uTint*.22,dens);
+  vec3 hi=uTint*(.6+.7*glow);
+  vec2 fp=uFlash.xy*asp;
+  float fl=uFlash.z*exp(-dot(p-fp,p-fp)*3.2)*(.35+dens);
+  vec3 fc=mix(uTint,vec3(1.),.55)*fl;
+  float a0=clamp(dens*.72+.16,0.,1.)*uStr*(.75+.35*edge);
+  vec3 cD=mix(base,hi,glow*dens*.8)+fc,cL=mix(base,hi,glow*dens*.6)+fc;
+  float aD=clamp(a0*.8+fl*.5,0.,1.),aL=clamp(a0*.5+fl*.5,0.,1.);
+  o=mix(vec4(cL*aL,aL),vec4(cD*aD,aD),uDark);
+ }
+ gl_FragColor=o;
+}`;
+
+  function initGL() {
+    glTried = true;
+    try {
+      // (Round 26: its picture kept between frames: a theme switch copies what shows, THEME_JS's
+      // veil and the ghost below. A copy of ~150k pixels when drawn.)
+      gl = field.getContext('webgl', { alpha: true, premultipliedAlpha: true, antialias: false, depth: false, stencil: false, preserveDrawingBuffer: true, powerPreference: 'low-power' })
+        || field.getContext('experimental-webgl', { alpha: true, premultipliedAlpha: true, antialias: false, preserveDrawingBuffer: true });
+    } catch (e) { gl = null; }
+    if (!gl) { try { f2d = field.getContext('2d'); } catch (e) { f2d = null; } return; }
+    const sh = (type, src) => {
+      const s = gl.createShader(type);
+      gl.shaderSource(s, src);
+      gl.compileShader(s);
+      return gl.getShaderParameter(s, gl.COMPILE_STATUS) ? s : null;
+    };
+    const vs = sh(gl.VERTEX_SHADER, VS), fs = sh(gl.FRAGMENT_SHADER, FS);
+    if (!vs || !fs) { gl = null; return; }
+    prog = gl.createProgram();
+    gl.attachShader(prog, vs);
+    gl.attachShader(prog, fs);
+    gl.bindAttribLocation(prog, 0, 'p');
+    gl.linkProgram(prog);
+    if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) { gl = null; return; }
+    gl.useProgram(prog);
+    const buf = gl.createBuffer();
+    gl.bindBuffer(gl.ARRAY_BUFFER, buf);
+    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), gl.STATIC_DRAW);
+    gl.enableVertexAttribArray(0);
+    gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
+    for (const n of ['uRes', 'uTime', 'uMode', 'uStr', 'uSize', 'uDark', 'uCell', 'uDens', 'uTint', 'uFlash']) U[n] = gl.getUniformLocation(prog, n);
+    U.uRip = gl.getUniformLocation(prog, 'uRip[0]');
+    gl.viewport(0, 0, field.width, field.height);
+    gl.clearColor(0, 0, 0, 0);
+  }
+  // Round 39 — the field's context lost (the GPU reset, too many contexts in the browser, a phone
+  // putting the page away) clears it at once: a dark (or light) flash, then the field starting
+  // over. Its last picture is kept now and then (a small 2D copy, every few seconds: `keepField`)
+  // and shows in its place, still, until the context is back and has drawn again; then it fades
+  // out over the live one.
+  let kept = null, keptAt = 0, heldCv = null;
+  function keepField(now) {
+    if (!gl || now - keptAt < 4000 || !field.width) return;
+    keptAt = now;
+    try {
+      if (!kept) kept = document.createElement('canvas');
+      if (kept.width !== field.width || kept.height !== field.height) { kept.width = field.width; kept.height = field.height; }
+      const g = kept.getContext('2d');
+      g.clearRect(0, 0, kept.width, kept.height);
+      g.drawImage(field, 0, 0);
+    } catch (e) { kept = null; }
+  }
+  function holdField() {
+    if (!kept || !field.isConnected || !field.classList.contains('on')) return;
+    if (!heldCv) { heldCv = document.createElement('canvas'); heldCv.setAttribute('aria-hidden', 'true'); }
+    heldCv.className = 'fx-field on fx-held';
+    heldCv.width = kept.width; heldCv.height = kept.height;
+    heldCv.getContext('2d').drawImage(kept, 0, 0);
+    heldCv.style.transition = 'none'; heldCv.style.opacity = '1';
+    if (heldCv.previousSibling !== field) field.after(heldCv);
+  }
+  function unholdField() {
+    const h = heldCv;
+    if (!h || !h.isConnected) return;
+    h.style.transition = 'opacity .45s ease';
+    requestAnimationFrame(() => { h.style.opacity = '0'; setTimeout(() => { if (h.style.opacity === '0') h.remove(); }, 600); });
+  }
+  field.addEventListener('webglcontextlost', (e) => { e.preventDefault(); gl = null; holdField(); });
+  field.addEventListener('webglcontextrestored', () => { initGL(); fieldAt = 0; fieldOk = false; force = true; refreshAt = 0; if (gl && heldCv) requestAnimationFrame(() => requestAnimationFrame(unholdField)); kick(); });
+
+  // Storm lightning: a quick double pulse now and then.
+  let flashAt = 0, nextFlash = 0, flashPos = [0.5, 0.5];
+  const flashLevel = () => {
+    if (kind !== 'storm' || !cfg.flash) return 0;
+    // (Round 37: none starts while the storm comes to rest; see `napAt`.)
+    if (rt > nextFlash && napGoal) {
+      nextFlash = rt + rnd(5, 13) / Math.sqrt(K.spd) / K.fl;
+      flashAt = rt;
+      flashPos = [rnd(0.12, 0.88), rnd(0.15, 0.85)];
+    }
+    const t = rt - flashAt;
+    if (t > 1.2) return 0;
+    const pulse = (x) => (x < 0 ? 0 : x < 0.05 ? x / 0.05 : Math.exp(-(x - 0.05) * 10));
+    return (pulse(t) + 0.65 * pulse(t - 0.19)) * 0.9;
+  };
+
+  // Water: rings from the latest presses, which the field bends its light with.
+  const ripples = [];
+  const ripU = new Float32Array(16);
+
+  // The 2D fallback without WebGL: a few large soft puffs drifting (water shows none).
+  const fallbackPuffs = [];
+  let fieldAt = 0, fieldOk = false;
+  function drawField() {
+    if (!glTried) initGL();
+    if (gl) {
+      gl.clear(gl.COLOR_BUFFER_BIT);
+      gl.uniform2f(U.uRes, field.width, field.height);
+      gl.uniform1f(U.uTime, T % 3600);
+      gl.uniform1f(U.uMode, kind === 'water' ? 0 : kind === 'magic' ? 1 : 2);
+      gl.uniform1f(U.uStr, K.str * K.back);
+      gl.uniform1f(U.uSize, K.size);
+      // (Round 26: between 0 and 1 while a theme switch glides; see `glide`.)
+      gl.uniform1f(U.uDark, xf && xf.fu ? xf.fu[0] + (xf.fu[1] - xf.fu[0]) * xf.k : dark ? 1 : 0);
+      gl.uniform1f(U.uDens, kind === 'magic' ? K.smoke : 1);
+      // The water's light web: cells of about 140 pixels, whatever the window's size.
+      gl.uniform1f(U.uCell, Math.max(2.2, H / 140));
+      gl.uniform3f(U.uTint, tint[0] / 255, tint[1] / 255, tint[2] / 255);
+      gl.uniform3f(U.uFlash, flashPos[0], 1 - flashPos[1], flashLevel() * K.str * K.back);
+      ripU.fill(0);
+      if (kind === 'water') {
+        let j = 0;
+        for (let i = ripples.length - 1; i >= 0 && j < 4; i--) {
+          const r = ripples[i], age = (rt - r.t0) * K.spd;
+          if (age > 2.6) continue;
+          // A smaller press: its waves travel less far (and fade out by the end all the same).
+          ripU[j * 4] = r.x; ripU[j * 4 + 1] = r.y; ripU[j * 4 + 2] = age * r.c;
+          ripU[j * 4 + 3] = r.a * Math.sqrt(r.c) * Math.min(1, (2.6 - age) / 0.8);
+          j++;
+        }
+      }
+      if (U.uRip) gl.uniform4fv(U.uRip, ripU);
+      gl.drawArrays(gl.TRIANGLES, 0, 3);
+      return true;
+    }
+    if (!f2d) return false;
+    const fw = field.width, fh = field.height;
+    f2d.clearRect(0, 0, fw, fh);
+    if (kind === 'water') return true;
+    if (!fallbackPuffs.length) for (let i = 0; i < 9; i++) fallbackPuffs.push({ x: Math.random(), y: Math.random(), r: rnd(0.25, 0.5), v: rnd(-1, 1), s: (Math.random() * 3) | 0 });
+    f2d.globalAlpha = clamp(0.5 * K.str * K.back * (kind === 'magic' ? K.smoke : 1), 0, 1);
+    for (const p of fallbackPuffs) {
+      const x = ((p.x + T * 0.004 * p.v) % 1.4 + 1.4) % 1.4 - 0.2;
+      const r = p.r * Math.max(fw, fh) * K.size;
+      f2d.drawImage(sprites.smoke[p.s], x * fw - r, p.y * fh - r, r * 2, r * 2);
+    }
+    f2d.globalAlpha = 1;
+    if (kind === 'magic' && sprites.vig) { f2d.globalAlpha = 0.8; f2d.drawImage(sprites.vig, 0, 0, fw, fh); f2d.globalAlpha = 1; }
+    return true;
+  }
+
+  // ---- sprites (drawn once per colour / theme) ----
+  let sprites = {};
+  let C = {};
+  const mk = (n, m) => { const c = document.createElement('canvas'); c.width = n; c.height = m || n; return c; };
+  // A soft round light: bright core, a glow fading out.
+  function dot(col, core, n) {
+    const c = mk(n), g = c.getContext('2d'), m = n / 2;
+    const gr = g.createRadialGradient(m, m, 0, m, m, m);
+    gr.addColorStop(0, rgba(core, 1));
+    gr.addColorStop(0.18, rgba(col, 0.75));
+    gr.addColorStop(0.5, rgba(col, 0.18));
+    gr.addColorStop(1, rgba(col, 0));
+    g.fillStyle = gr; g.fillRect(0, 0, n, n);
+    return c;
+  }
+  // A drop of water on glass, lit from the top left: nearly clear, a darker refracting rim
+  // (heavier on the side of the light), light focused into a crescent inside its lower edge,
+  // a small sharp highlight, and its shadow on the glass. The drop fills DROP of the sprite.
+  const DROP = 0.72;
+  function dropSprite() {
+    const N = 96, c = mk(N), g = c.getContext('2d'), m = N / 2, R = (N * DROP) / 2;
+    let gr = g.createRadialGradient(m + R * 0.12, m + R * 0.28, R * 0.45, m + R * 0.12, m + R * 0.28, R * 1.3);
+    gr.addColorStop(0, rgba(C.shadow, C.shA));
+    gr.addColorStop(1, rgba(C.shadow, 0));
+    g.fillStyle = gr; g.fillRect(0, 0, N, N);
+    g.globalCompositeOperation = 'destination-out';
+    g.beginPath(); g.arc(m, m, R, 0, TAU); g.fill();
+    g.globalCompositeOperation = 'source-over';
+    g.save();
+    g.beginPath(); g.arc(m, m, R, 0, TAU); g.clip();
+    gr = g.createRadialGradient(m - R * 0.12, m - R * 0.18, 0, m, m, R);
+    gr.addColorStop(0, rgba(C.dropIn, C.inA));
+    gr.addColorStop(0.6, rgba(C.dropIn, C.inA * 1.4));
+    gr.addColorStop(0.84, rgba(C.edge, C.rimA * 0.5));
+    gr.addColorStop(1, rgba(C.edge, C.rimA));
+    g.fillStyle = gr; g.fillRect(0, 0, N, N);
+    gr = g.createRadialGradient(m + R * 0.1, m + R * 0.52, 0, m + R * 0.1, m + R * 0.52, R * 0.6);
+    gr.addColorStop(0, rgba(C.hi, C.focA));
+    gr.addColorStop(1, rgba(C.hi, 0));
+    g.fillStyle = gr; g.fillRect(0, 0, N, N);
+    g.restore();
+    const ln = g.createLinearGradient(m + LX * R, m + LY * R, m - LX * R, m - LY * R);
+    ln.addColorStop(0, rgba(C.edge, C.lineA));
+    ln.addColorStop(1, rgba(C.edge, C.lineA * 0.25));
+    g.strokeStyle = ln; g.lineWidth = R * 0.08;
+    g.beginPath(); g.arc(m, m, R * 0.96, 0, TAU); g.stroke();
+    gr = g.createRadialGradient(m - R * 0.34, m - R * 0.42, 0, m - R * 0.34, m - R * 0.42, R * 0.5);
+    gr.addColorStop(0, 'rgba(255,255,255,.26)');
+    gr.addColorStop(1, 'rgba(255,255,255,0)');
+    g.fillStyle = gr; g.fillRect(0, 0, N, N);
+    g.fillStyle = 'rgba(255,255,255,.95)';
+    g.beginPath(); g.ellipse(m - R * 0.33, m - R * 0.41, R * 0.17, R * 0.1, -0.62, 0, TAU); g.fill();
+    g.fillStyle = 'rgba(255,255,255,.5)';
+    g.beginPath(); g.arc(m + R * 0.36, m + R * 0.46, R * 0.06, 0, TAU); g.fill();
+    return c;
+  }
+  // Ink: a dense soft lump, a few lumps inside it.
+  function inkSprite(col, a) {
+    const N = 96, c = mk(N), g = c.getContext('2d');
+    let gr = g.createRadialGradient(48, 48, 0, 48, 48, 46);
+    gr.addColorStop(0, rgba(col, a));
+    gr.addColorStop(0.4, rgba(col, a * 0.62));
+    gr.addColorStop(0.75, rgba(col, a * 0.2));
+    gr.addColorStop(1, rgba(col, 0));
+    g.fillStyle = gr; g.fillRect(0, 0, N, N);
+    for (let i = 0; i < 6; i++) {
+      const an = Math.random() * TAU, d = rnd(6, 20), r = rnd(12, 24);
+      const x = 48 + Math.cos(an) * d, y = 48 + Math.sin(an) * d;
+      gr = g.createRadialGradient(x, y, 0, x, y, r);
+      gr.addColorStop(0, rgba(col, a * rnd(0.1, 0.22)));
+      gr.addColorStop(1, rgba(col, 0));
+      g.fillStyle = gr; g.fillRect(0, 0, N, N);
+    }
+    return c;
+  }
+  function buildPalette() {
+    const t = tint;
+    // (A new set: a theme switch's crossfade keeps drawing with the old one meanwhile.)
+    sprites = { glow: null, smoke: [], drop: null, spec: null, ink: [], fringe: null, violet: null, ember: null, vig: null };
+    if (kind === 'water') {
+      C = dark ? {
+        body: mix(t, WHITE, 0.35), bodyA: 0.13, edge: [3, 8, 14], edgeA: 0.42, hi: mix(t, WHITE, 0.82),
+        hiA: 0.9, shadow: BLACK, shA: 0.3, dropIn: mix(t, WHITE, 0.3), inA: 0.05,
+        rimA: 0.42, lineA: 0.55, focA: 0.42, wet: mix(t, WHITE, 0.55), wetA: 0.07,
+      } : {
+        body: mix(t, BLACK, 0.1), bodyA: 0.13, edge: mix(t, BLACK, 0.74), edgeA: 0.5, hi: WHITE,
+        hiA: 1, shadow: mix(t, BLACK, 0.75), shA: 0.17, dropIn: mix(t, WHITE, 0.35), inA: 0.04,
+        rimA: 0.36, lineA: 0.52, focA: 0.95, wet: mix(t, BLACK, 0.5), wetA: 0.055,
+      };
+      C.glow = t; C.core = C.hi;
+    } else if (kind === 'magic') {
+      C = dark ? {
+        ink: mix(BLACK, t, 0.08), inkA: 1, poolK: 1.3, lit: mix(t, WHITE, 0.4), litA: 1,
+        violet: mix([138, 92, 255], t, 0.25), ember: [255, 128, 64],
+      } : {
+        ink: mix([16, 11, 24], t, 0.16), inkA: 0.34, poolK: 0.85, lit: mix(t, WHITE, 0.45), litA: 0,
+        violet: mix([92, 50, 180], t, 0.2), ember: [208, 90, 38],
+      };
+      C.glow = t; C.core = C.lit;
+    } else {
+      C = { core: dark ? mix(t, WHITE, 0.55) : mix(t, BLACK, 0.25), glow: t, rim: dark ? mix(t, WHITE, 0.3) : mix(t, BLACK, 0.15) };
+    }
+    C.comp = dark ? 'lighter' : 'source-over';
+    // The pools' caches hold sprites of the old colours (Round 15 — perf).
+    pver++;
+    // Soft glow dot.
+    sprites.glow = dot(C.glow, mix(C.glow, WHITE, dark ? 0.6 : 0), 64);
+    if (kind === 'water') {
+      sprites.drop = dropSprite();
+      sprites.spec = dot(WHITE, WHITE, 32);
+    }
+    if (kind === 'magic') {
+      sprites.ink = [inkSprite(C.ink, 0.62), inkSprite(C.ink, 0.62), inkSprite(C.ink, 0.62)];
+      // In the dark the smoke shows by its rims, faintly lit.
+      sprites.fringe = inkSprite(C.lit, 0.5);
+      sprites.violet = dark ? dot(C.violet, mix(C.violet, WHITE, 0.55), 32) : dot(C.violet, C.violet, 32);
+      sprites.ember = dark ? dot(C.ember, mix(C.ember, WHITE, 0.5), 32) : dot(C.ember, C.ember, 32);
+      // The vignette: clear in the middle, ink in the corners.
+      const v = mk(160, 100), g = v.getContext('2d');
+      g.setTransform(1.6, 0, 0, 1, 0, 0);
+      const gr = g.createRadialGradient(50, 50, 18, 50, 50, 78);
+      gr.addColorStop(0, rgba(C.ink, 0));
+      gr.addColorStop(0.55, rgba(C.ink, 0.35));
+      gr.addColorStop(1, rgba(C.ink, 0.9));
+      g.fillStyle = gr; g.fillRect(0, 0, 100, 100);
+      sprites.vig = v;
+    }
+    // Smoke puffs (the field's fallback without WebGL): soft lumps, a faint lighter fringe.
+    sprites.smoke = [];
+    const sm = C.ink || C.smoke || mix(BLACK, t, 0.3), fr = C.fringe || mix(t, WHITE, 0.2);
+    for (let v = 0; v < 3; v++) {
+      const c = mk(96), g = c.getContext('2d');
+      let gr = g.createRadialGradient(48, 48, 0, 48, 48, 46);
+      gr.addColorStop(0, rgba(sm, 0.34));
+      gr.addColorStop(0.45, rgba(sm, 0.2));
+      gr.addColorStop(1, rgba(sm, 0));
+      g.fillStyle = gr; g.fillRect(0, 0, 96, 96);
+      for (let i = 0; i < 7; i++) {
+        const a = Math.random() * TAU, d = Math.random() * 16, r = rnd(16, 28);
+        const x = 48 + Math.cos(a) * d, y = 48 + Math.sin(a) * d;
+        gr = g.createRadialGradient(x, y, 0, x, y, r);
+        gr.addColorStop(0, rgba(sm, rnd(0.05, 0.11)));
+        gr.addColorStop(1, rgba(sm, 0));
+        g.fillStyle = gr; g.fillRect(0, 0, 96, 96);
+      }
+      for (let i = 0; i < 4; i++) {
+        const a = Math.random() * TAU, d = rnd(12, 22), r = rnd(10, 18);
+        const x = 48 + Math.cos(a) * d, y = 48 + Math.sin(a) * d;
+        gr = g.createRadialGradient(x, y, 0, x, y, r);
+        gr.addColorStop(0, rgba(fr, dark ? 0.07 : 0.05));
+        gr.addColorStop(1, rgba(fr, 0));
+        g.fillStyle = gr; g.fillRect(0, 0, 96, 96);
+      }
+      sprites.smoke.push(c);
+    }
+  }
+
+  // ---- panels ----
+  const SEL = '.glass, .stage, [data-fx-panel]';
+  const TOUCH = !!(window.matchMedia && matchMedia('(hover: none) and (pointer: coarse)').matches);
+  let panels = [];
+  let refreshAt = 0, modalZ = -1, modalSet = false;
+  const pstate = new WeakMap();
+  // Round 39 — a sheet, a card or the editor opening or closing never changes the effects in one
+  // frame (it read as the effect blinking, or starting over, each time Settings or an event
+  // opened or closed). Panels are read every frame while one comes or goes (`fastUntil`; else
+  // every 300 ms, as before), from their first faint frame on: a panel over others cuts what is
+  // under it as far as it shows (its opacity), and one that went (Settings closes at once, a card)
+  // leaves its cut to fade (`gone`). Under an open sheet the panels' effects ease down with its
+  // scrim (`ms`, about a third of a second, both ways): to nothing under Settings, whose stronger
+  // blur (style.css, Round 39) would show them sharp over a blurred calendar, to a third under
+  // the others, as before.
+  let fastUntil = 0, sigM = null, sigC = null, sigI = null, sigP = null, sigS = null, ms = 0, mz = -1, mSet = false;
+  const gone = [], GONE = 320, MS = 0.32;
+  function refreshPanels() {
+    const list = [];
+    modalZ = -1;
+    const mw = document.querySelector('.modal-wrap.open');
+    if (mw) { modalZ = parseInt(getComputedStyle(mw).zIndex) || 60; modalSet = mw.classList.contains('set-wrap'); }
+    // Round 32 — the first run on a touch screen: the setup card's backdrop (.onboard) dims and
+    // blurs the app under it, and this layer is above everything: the panels under it had their
+    // water, ink or sparks drawn over the backdrop, sharp. They have none until the card is gone;
+    // the card keeps its own.
+    const ob = TOUCH && document.querySelector('.onboard');
+    for (const el of document.querySelectorAll(SEL)) {
+      // Round 24 — the sidebar slide's copies of a panel's look (ui/mod.rs, sbGhost) are not panels.
+      if (el.closest('.sb-ghost-layer')) continue;
+      if (ob && !ob.contains(el)) continue;
+      let op = 1, z = 0, depth = 0, hidden = false;
+      for (let n = el; n && n !== document.body; n = n.parentElement) {
+        const cs = getComputedStyle(n);
+        if (cs.display === 'none' || cs.visibility === 'hidden') { hidden = true; break; }
+        op *= parseFloat(cs.opacity);
+        const zi = parseInt(cs.zIndex);
+        if (!isNaN(zi) && cs.position !== 'static' && zi > z) z = zi;
+        depth++;
+      }
+      if (hidden || !(op > 0.02)) continue;
+      const r = parseFloat(getComputedStyle(el).borderTopLeftRadius) || 0;
+      // The little panels of the preview keep their effects inside it.
+      const box = el.closest('.fx-preview');
+      // …and inside the pane the preview scrolls in (Settings).
+      let sc = null;
+      for (let n = box && box.parentElement; n && n !== document.body; n = n.parentElement) {
+        const o = getComputedStyle(n).overflowY;
+        if (o === 'auto' || o === 'scroll') { sc = n; break; }
+      }
+      list.push({ el, op, z, depth, r, box, sc, br: box ? parseFloat(getComputedStyle(box).borderTopLeftRadius) || 0 : 0 });
+    }
+    list.sort((a, b) => a.z - b.z || a.depth - b.depth);
+    // (A panel that cut what was under it and is gone now: its cut fades. Round 39.)
+    const now = performance.now();
+    for (const p of panels) if (p.cut && p.w > 0 && !list.some((q) => q.el === p.el)) gone.push({ x: p.x, y: p.y, w: p.w, h: p.h, rr: p.rr, a: p.cut, t: now });
+    panels = list;
+  }
+  // Round 39 — what comes or goes over the app, looked at every frame (five look-ups). (Verifier:
+  // also Settings' page, new with each tab and fading in — .set-content, in-fade — so the little
+  // stage's panels in Effects follow its fade frame by frame; read every 300 ms, their ink came in
+  // at a step a third of a second after the tab opened.)
+  function overlaysMoved(now) {
+    const m = document.querySelector('.modal-wrap.open'), c = document.querySelector('.event-card'), i = document.querySelector('.inspector.open'), p = document.querySelector('.palette-wrap.open');
+    const sc = m && m.querySelector('.set-content');
+    if (m === sigM && c === sigC && i === sigI && p === sigP && sc === sigS) return false;
+    sigM = m; sigC = c; sigI = i; sigP = p; sigS = sc;
+    fastUntil = now + 750;
+    return true;
+  }
+  // Rounded rectangle, walked by length along its border (clockwise from the top-left).
+  function shape(p, rc) {
+    p.x = rc.left; p.y = rc.top; p.w = rc.width; p.h = rc.height;
+    p.rr = Math.max(0, Math.min(p.r, p.w / 2, p.h / 2));
+    p.a = p.w - 2 * p.rr; p.b = p.h - 2 * p.rr; p.q = Math.PI * p.rr / 2;
+    p.P = 2 * p.a + 2 * p.b + 4 * p.q;
+  }
+  const PT = { x: 0, y: 0, nx: 0, ny: 0 };
+  // Round 24 — lengths along the border start where the top edge ends, at the top right corner
+  // (they once started at the top left): what lies along the top, the right side and the bottom
+  // keeps its place when the panel's left edge moves (the sidebar sliding in or out), and a
+  // length past half the way round (s > P / 2) is the way back from there (see `follow`).
+  function at(p, s, o) {
+    const P = p.P, r = p.rr, a = p.a, b = p.b, q = p.q;
+    s = (((s + a) % P) + P) % P;
+    let t;
+    if (s < a) { o.x = p.x + r + s; o.y = p.y; o.nx = 0; o.ny = -1; return o; } s -= a;
+    if (s < q) { t = s / r - Math.PI / 2; o.nx = Math.cos(t); o.ny = Math.sin(t); o.x = p.x + p.w - r + r * o.nx; o.y = p.y + r + r * o.ny; return o; } s -= q;
+    if (s < b) { o.x = p.x + p.w; o.y = p.y + r + s; o.nx = 1; o.ny = 0; return o; } s -= b;
+    if (s < q) { t = s / r; o.nx = Math.cos(t); o.ny = Math.sin(t); o.x = p.x + p.w - r + r * o.nx; o.y = p.y + p.h - r + r * o.ny; return o; } s -= q;
+    if (s < a) { o.x = p.x + p.w - r - s; o.y = p.y + p.h; o.nx = 0; o.ny = 1; return o; } s -= a;
+    if (s < q) { t = s / r + Math.PI / 2; o.nx = Math.cos(t); o.ny = Math.sin(t); o.x = p.x + r + r * o.nx; o.y = p.y + p.h - r + r * o.ny; return o; } s -= q;
+    if (s < b) { o.x = p.x; o.y = p.y + p.h - r - s; o.nx = -1; o.ny = 0; return o; } s -= b;
+    t = Math.min(s, q) / (r || 1) + Math.PI; o.nx = Math.cos(t); o.ny = Math.sin(t); o.x = p.x + r + r * o.nx; o.y = p.y + r + r * o.ny; return o;
+  }
+  const rrect = (x, y, w, h, r) => {
+    ctx.beginPath();
+    ctx.moveTo(x + r, y);
+    ctx.arcTo(x + w, y, x + w, y + h, r);
+    ctx.arcTo(x + w, y + h, x, y + h, r);
+    ctx.arcTo(x, y + h, x, y, r);
+    ctx.arcTo(x, y, x + w, y, r);
+    ctx.closePath();
+  };
+  const rrPath = (p, inset) => {
+    const i = inset || 0;
+    rrect(p.x + i, p.y + i, p.w - 2 * i, p.h - 2 * i, Math.max(0, p.rr - i));
+  };
+  // Points of a stretch of border [s0, s1] (offset outwards by `off(i, n)` pixels).
+  const pts = new Float32Array(2 * 400);
+  function trace(p, s0, s1, step, off) {
+    const len = s1 - s0;
+    const n = clamp(Math.ceil(len / step), 2, 399);
+    for (let i = 0; i <= n; i++) {
+      at(p, s0 + (len * i) / n, PT);
+      const o = off ? off(i, n) : 0;
+      pts[2 * i] = PT.x + PT.nx * o;
+      pts[2 * i + 1] = PT.y + PT.ny * o;
+    }
+    return n;
+  }
+  function strokeRange(n, from, to) {
+    ctx.beginPath();
+    ctx.moveTo(pts[2 * from], pts[2 * from + 1]);
+    for (let i = from + 1; i <= to; i++) ctx.lineTo(pts[2 * i], pts[2 * i + 1]);
+    ctx.stroke();
+  }
+  // A light that runs around the rim: a gradient whose bright spots move.
+  function rimShimmer(p, col, base, peak, speed, lw) {
+    const ph = (T * speed + p.seed) % 1;
+    // Round 24 — from the right end, over a width that eases to the panel's (p.gw): its lights
+    // drift on when the panel's width changes, never jump.
+    const gw = p.gw || p.w;
+    const g = ctx.createLinearGradient(p.x + p.w - gw, p.y, p.x + p.w, p.y + p.h);
+    const spots = [[ph, peak], [(ph + 0.47) % 1, peak * 0.6]];
+    const stops = [];
+    for (const [c, a] of spots) {
+      for (const d of [-0.14, 0, 0.14]) {
+        const x = c + d;
+        if (x >= 0 && x <= 1) stops.push([x, d === 0 ? a : base]);
+      }
+    }
+    stops.push([0, base], [1, base]);
+    stops.sort((a, b) => a[0] - b[0]);
+    for (const [x, a] of stops) g.addColorStop(x, rgba(col, a));
+    ctx.strokeStyle = g;
+    ctx.lineWidth = lw;
+    rrPath(p, 0.5);
+    ctx.stroke();
+  }
+
+  // A sprite centred on (x, y), turned by `rot` (no save / restore: cheaper).
+  function blit(img, x, y, rx, ry, rot) {
+    const c = Math.cos(rot) * dpr, n = Math.sin(rot) * dpr;
+    ctx.setTransform(c, n, -n, c, x * dpr, y * dpr);
+    ctx.drawImage(img, -rx, -ry, rx * 2, ry * 2);
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  }
+
+  // A soft strand through points P (x0, y0, x1, y1 …), as a filled outline whose width runs
+  // from w0 at the first point to w1 at the last. SL keeps its left side (for a lit edge).
+  const SL = new Float32Array(2 * 64), SR = new Float32Array(2 * 64);
+  function strandPath(P, w0, w1) {
+    const n = Math.min(64, P.length >> 1);
+    for (let i = 0; i < n; i++) {
+      const i0 = i > 0 ? i - 1 : 0, i1 = i < n - 1 ? i + 1 : n - 1;
+      let tx = P[2 * i1] - P[2 * i0], ty = P[2 * i1 + 1] - P[2 * i0 + 1];
+      const l = Math.hypot(tx, ty) || 1;
+      tx /= l; ty /= l;
+      const hw = 0.5 * (w0 + ((w1 - w0) * i) / (n - 1 || 1));
+      SL[2 * i] = P[2 * i] - ty * hw; SL[2 * i + 1] = P[2 * i + 1] + tx * hw;
+      SR[2 * i] = P[2 * i] + ty * hw; SR[2 * i + 1] = P[2 * i + 1] - tx * hw;
+    }
+    ctx.beginPath();
+    ctx.moveTo(SL[0], SL[1]);
+    for (let i = 1; i < n; i++) ctx.lineTo(SL[2 * i], SL[2 * i + 1]);
+    for (let i = n - 1; i >= 0; i--) ctx.lineTo(SR[2 * i], SR[2 * i + 1]);
+    ctx.closePath();
+    return n;
+  }
+  // Ink strand: a faint wide body, a denser middle, a dark core; in the dark a lit edge.
+  function inkStrand(P, w0, w1, a) {
+    if (P.length < 6 || a <= 0.003) return;
+    ctx.globalCompositeOperation = 'source-over';
+    ctx.fillStyle = rgba(C.ink, 0.07 * a);
+    strandPath(P, w0 * 2.6, w1 * 2.2 + 1);
+    ctx.fill();
+    ctx.fillStyle = rgba(C.ink, 0.13 * a);
+    strandPath(P, w0 * 1.4, w1 * 1.1 + 0.5);
+    ctx.fill();
+    ctx.fillStyle = rgba(C.ink, 0.22 * a);
+    const n = strandPath(P, w0 * 0.6, w1 * 0.45 + 0.2);
+    ctx.fill();
+    if (C.litA > 0) {
+      ctx.globalCompositeOperation = 'lighter';
+      ctx.strokeStyle = rgba(C.lit, 0.3 * a * C.litA);
+      ctx.lineWidth = 0.8;
+      ctx.beginPath();
+      ctx.moveTo(SL[0], SL[1]);
+      for (let i = 1; i < n; i++) ctx.lineTo(SL[2 * i], SL[2 * i + 1]);
+      ctx.stroke();
+      ctx.globalCompositeOperation = 'source-over';
+    }
+  }
+
+  // ---- ambient, per panel ----
+  function stateOf(p) {
+    let s = pstate.get(p.el);
+    if (!s || s.kind !== kind) {
+      s = { kind, flows: [], parts: [], arcs: [], drops: [], res: [], falls: [], ghosts: [], acc: 0, acc2: 0, seed: Math.random() };
+      pstate.set(p.el, s);
+    }
+    p.seed = s.seed;
+    return s;
+  }
+  // Round 19 — what lives along a panel stays with it. The loose bits drawn at page positions
+  // (Black magic's tendrils and motes, the storm's sparks, falling drops) move with the nearest
+  // side of their panel when it moves or changes size: the sidebar sliding away, the calendar
+  // widening after it, a window resize. Before, they stayed where they were born, and the
+  // calendar's old left edge left its tendrils over the schedule for seconds. (Drops on the
+  // glass, the film and the arcs are placed along the panel already.)
+  // Round 24 — `near`: while the sidebar slides, only what is near a side that moves goes with
+  // it (what lies along the top or the bottom stays where it is: those edges stand still); and
+  // what is placed by its length along the border keeps its place when that length changes
+  // (lengths from the top right corner, `at`; the way back past half of it).
+  function follow(p, s, near) {
+    const o = s.rc, P0 = s.P;
+    if (o && o[0] === p.x && o[1] === p.y && o[2] === p.w && o[3] === p.h) return;
+    s.rc = [p.x, p.y, p.w, p.h]; s.P = p.P;
+    if (!o) return;
+    if (P0 && Math.abs(P0 - p.P) > 0.01) for (const list of [s.flows, s.arcs]) for (const q of list) {
+      if (q.s === undefined) continue;
+      let v = ((q.s % P0) + P0) % P0;
+      if (v > P0 / 2) v += p.P - P0;
+      q.s = ((v % p.P) + p.P) % p.P;
+    }
+    const dl = p.x - o[0], dr = p.x + p.w - o[0] - o[2], dt = p.y - o[1], db = p.y + p.h - o[1] - o[3];
+    const mx = o[0] + o[2] / 2, my = o[1] + o[3] / 2, D = 90;
+    for (const list of [s.parts, s.arcs, s.falls]) {
+      for (const q of list) {
+        if (q.x === undefined) continue;
+        const dx = !near ? (q.x < mx ? dl : dr) : Math.abs(q.x - o[0]) < D ? dl : Math.abs(q.x - o[0] - o[2]) < D ? dr : 0;
+        const dy = !near ? (q.y < my ? dt : db) : Math.abs(q.y - o[1]) < D ? dt : Math.abs(q.y - o[1] - o[3]) < D ? db : 0;
+        q.x += dx; q.y += dy;
+        // A tendril moves whole, with its head.
+        if (q.P) for (let i = 0; i < q.P.length; i += 2) { q.P[i] += dx; q.P[i + 1] += dy; }
+      }
+    }
+  }
+
+  // Water. Along the border lies a thin film of water with a little thickness: thicker low
+  // down where it gathers, lumps of it trickling down the sides. Its slopes catch the light
+  // (a fine highlight), its inner edge refracts (a fine dark line). On the glass near the
+  // sides, drops condense, grow, slide down in little runs, leave a wet trail and smaller
+  // drops behind, merge when they touch, and join the film (or drip off) at the bottom.
+  const EN = 1400;
+  const ex = new Float32Array(EN + 2), ey = new Float32Array(EN + 2), enx = new Float32Array(EN + 2), eny = new Float32Array(EN + 2);
+  const SP = new Float32Array(EN + 2);
+  const eth = new Float32Array(EN + 2), hOut = new Float32Array(EN + 2), hIn = new Float32Array(EN + 2), tq = new Float32Array(EN + 2), ox = new Float32Array(EN + 2), oy = new Float32Array(EN + 2);
+  // Strokes the stretches of the polyline (xs, ys) whose value (0–1) rounds to each level.
+  function levels(n, xs, ys, val, col, alphas, lw) {
+    const L = alphas.length;
+    ctx.lineWidth = lw;
+    for (let b = 1; b <= L; b++) {
+      ctx.beginPath();
+      let pen = false, any = false;
+      for (let i = 1; i <= n; i++) {
+        const q = Math.min(L, Math.round(((val[i - 1] + val[i]) / 2) * L));
+        if (q === b) {
+          if (!pen) ctx.moveTo(xs[i - 1], ys[i - 1]);
+          ctx.lineTo(xs[i], ys[i]);
+          pen = true; any = true;
+        } else pen = false;
+      }
+      if (any) { ctx.strokeStyle = rgba(col, alphas[b - 1]); ctx.stroke(); }
+    }
+  }
+  function newFlow(p) {
+    let s0 = Math.random() * p.P;
+    at(p, s0, PT);
+    if (PT.ny > 0.6) { s0 = Math.random() * p.P; at(p, s0, PT); }
+    return { s: s0, dir: Math.random() < 0.5 ? -1 : 1, v: 0, amp: rnd(2, 3.8) * K.size, len: rnd(18, 40) * K.size, t: -rnd(0, 1.5), life: rnd(6, 12), e: 0, dn: 1, ny: 0, x: false };
+  }
+  function waterEdge(p, s, dt, A) {
+    const want = Math.max(1, Math.round((p.P / 650) * (0.35 + 0.65 * K.dens)));
+    let base = 0;
+    for (const f of s.flows) if (!f.x) base++;
+    for (; base < want; base++) s.flows.push(newFlow(p));
+    for (let i = s.flows.length - 1; i >= 0; i--) {
+      const f = s.flows[i];
+      f.t += dt * K.spd;
+      if (f.t > f.life) {
+        // A drop's water spreads out and is gone; a trickle starts again somewhere else.
+        if (f.x || base > want) { s.flows.splice(i, 1); if (!f.x) base--; } else Object.assign(f, newFlow(p));
+        continue;
+      }
+      at(p, f.s, PT);
+      // Gravity pulls it down the sides (the border's tangent points down by nx); along the
+      // top and bottom it only drifts, so it gathers low down and in the bottom corners.
+      const vt = f.dir * 10 + 78 * PT.nx;
+      f.v += (vt - f.v) * Math.min(1, dt * 2.5);
+      f.s = (((f.s + f.v * dt * K.spd) % p.P) + p.P) % p.P;
+      f.e = Math.min(1, Math.max(0, f.t) / 1.2, (f.life - f.t) / 1.6);
+      f.dn = f.v >= 0 ? 1 : -1;
+      f.ny = PT.ny;
+    }
+    // Round 24 — sampled every few pixels from the top right corner both ways round (`at`), so
+    // its ripples keep their places along the top, the right side and the bottom.
+    const half = p.P / 2, step = Math.max(Math.min(5, p.P / 16), p.P / (EN - 4)), sz = K.size, ph = s.seed * 7;
+    let n = 0;
+    SP[0] = -half;
+    for (let k = Math.floor(-half / step) + 1; k * step < half - 0.5; k++) SP[++n] = k * step;
+    SP[++n] = half;
+    for (let i = 0; i <= n; i++) {
+      const sp = SP[i];
+      at(p, sp, PT);
+      const down = Math.max(0, PT.ny);
+      let th = (0.9 + 1.9 * down) * sz + (0.28 * Math.sin(sp * 0.05 - T * 1.9 + ph) + 0.2 * Math.sin(sp * 0.13 + T * 2.6)) * sz * (0.5 + 0.5 * down);
+      for (const f of s.flows) {
+        if (f.e <= 0) continue;
+        let d = sp - f.s;
+        d -= p.P * Math.round(d / p.P);
+        const u = d * f.dn, wid = f.len * (1 + Math.max(0, f.ny) * 0.8) * (u > 0 ? 0.45 : 1);
+        if (Math.abs(u) < wid * 3) th += f.amp * f.e * Math.exp(-(u * u) / (wid * wid));
+      }
+      ex[i] = PT.x; ey[i] = PT.y; enx[i] = PT.nx; eny[i] = PT.ny; eth[i] = Math.max(0.35, th * K.edge);
+    }
+    // The film itself.
+    ctx.beginPath();
+    ctx.moveTo(ex[0] + enx[0] * 0.5, ey[0] + eny[0] * 0.5);
+    for (let i = 1; i <= n; i++) ctx.lineTo(ex[i] + enx[i] * 0.5, ey[i] + eny[i] * 0.5);
+    for (let i = n; i >= 0; i--) ctx.lineTo(ex[i] - enx[i] * eth[i], ey[i] - eny[i] * eth[i]);
+    ctx.closePath();
+    ctx.fillStyle = rgba(C.body, C.bodyA * A);
+    ctx.fill();
+    // Where it catches the light: the outer slope facing up, the inner slope facing down,
+    // and the slopes of the trickles; thicker water shines more.
+    for (let i = 0; i <= n; i++) {
+      const a = i > 0 ? i - 1 : n - 1, b = i < n ? i + 1 : 1;
+      const slope = (eth[b] - eth[a]) / (2 * step);
+      const face = enx[i] * LX + eny[i] * LY;
+      const along = -eny[i] * LX + enx[i] * LY;
+      const tf = clamp((eth[i] - 0.5 * sz) / (2.6 * sz), 0, 1);
+      const gl = Math.max(0, -slope * along) * 2.4;
+      hOut[i] = clamp((face > 0 ? face * face : 0) * (0.3 + 0.7 * tf) + gl, 0, 1);
+      hIn[i] = clamp((face < 0 ? face * face : 0) * tf * 0.95 + Math.max(0, slope * along) * 1.6 * tf, 0, 1);
+    }
+    ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+    // The fine dark line where its inner edge bends the light.
+    for (let i = 0; i <= n; i++) { ox[i] = ex[i] - enx[i] * eth[i]; oy[i] = ey[i] - eny[i] * eth[i]; tq[i] = clamp((eth[i] - 0.4 * sz) / (3 * sz), 0, 1); }
+    levels(n, ox, oy, tq, C.edge, [0.1 * A * C.edgeA / 0.42, 0.2 * A * C.edgeA / 0.42, 0.32 * A * C.edgeA / 0.42], 0.9);
+    // The highlights.
+    const hA = C.hiA * Math.min(1, A);
+    for (let i = 0; i <= n; i++) { ox[i] = ex[i] - enx[i] * eth[i] * 0.28; oy[i] = ey[i] - eny[i] * eth[i] * 0.28; }
+    levels(n, ox, oy, hOut, C.hi, [0.14 * hA, 0.3 * hA, 0.5 * hA, 0.78 * hA], 1);
+    for (let i = 0; i <= n; i++) { ox[i] = ex[i] - enx[i] * eth[i] * 0.72; oy[i] = ey[i] - eny[i] * eth[i] * 0.72; }
+    levels(n, ox, oy, hIn, C.hi, [0.12 * hA, 0.26 * hA, 0.44 * hA, 0.66 * hA], 1);
+    // A sharp glint on a trickle that faces the light.
+    for (const f of s.flows) {
+      if (f.e < 0.3) continue;
+      at(p, f.s, PT);
+      const face = PT.nx * LX + PT.ny * LY;
+      const tw = 0.65 + 0.35 * Math.sin(rt * 3.1 + f.len);
+      const g = (0.35 + 0.65 * Math.abs(face)) * f.e * tw * Math.min(1, A);
+      const o = (f.amp + 0.7) * (face > 0 ? 0.3 : 0.7);
+      const r = (1.6 + f.amp * 0.6);
+      ctx.globalAlpha = clamp(g * 0.85, 0, 1);
+      ctx.drawImage(sprites.spec, PT.x - PT.nx * o - r, PT.y - PT.ny * o - r, r * 2, r * 2);
+    }
+    ctx.globalAlpha = 1;
+  }
+  // Where the bottom edge is at x (panel-relative), as a length along the border.
+  const sBottom = (p, xr) => p.q + p.b + p.q + clamp(p.w - p.rr - xr, 0, p.a);
+  function waterDrops(p, s, dt, A) {
+    // Edge width: how far in from the sides drops form; rain: how many.
+    const band = Math.min(30, p.w * 0.12) * Math.sqrt(K.size) * K.edge;
+    const room = clamp(p.h / 420, 0.25, 1.4);
+    const cap = Math.round(13 * K.dens * room * K.rain);
+    const sz = K.size;
+    // The glass is already wet when the effect starts: drops of every size.
+    if (!s.seeded) { s.seeded = true; s.acc = cap * 0.7; }
+    const first = s.acc > 2;
+    s.acc += dt * K.spd * K.dens * room * 1.1 * K.rain;
+    while (s.acc > 1) {
+      s.acc -= 1;
+      if (s.drops.length >= cap || p.h < 44 || p.w < 60) continue;
+      const max = rnd(2.8, 7) * sz;
+      s.drops.push({
+        side: Math.random() < 0.5 ? 0 : 1, u: rnd(3, band), y: rnd(Math.max(p.rr * 0.7, 6), p.h * (first ? 0.9 : 0.72)),
+        r: first ? rnd(0.5, 1) * max : rnd(0.9, 1.8) * sz, max, grow: rnd(0.15, 0.4), t: first ? rnd(0, 0.6) : 0,
+        slide: false, v: 0, hold: 0, ph: Math.random() * TAU, tr: [], lay: 0, tc: 0,
+      });
+    }
+    const rs = 4.4 * sz, bottom = p.h - Math.max(5, p.rr * 0.45);
+    const X = (side, u) => (side ? p.x + p.w - u : p.x + u);
+    const ds = s.drops, res = s.res;
+    for (let i = ds.length - 1; i >= 0; i--) {
+      const d = ds[i], st = dt * K.spd;
+      d.t += st;
+      if (!d.slide) {
+        if (d.r < d.max) d.r = Math.min(d.max, d.r + d.grow * st);
+        if (d.r >= rs) d.slide = true;
+      } else {
+        // Stick and slip: a drop runs, catches on the glass for a moment, runs on.
+        if (d.hold > 0) { d.hold -= st; d.v *= Math.max(0, 1 - st * 10); }
+        else {
+          d.v += (14 + (d.r - rs * 0.8) * 20 - d.v) * Math.min(1, st * 4);
+          if (Math.random() < st * 0.7) d.hold = rnd(0.08, 0.45);
+        }
+        const dy = d.v * st;
+        d.y += dy;
+        d.u = clamp(d.u + Math.sin(d.t * 1.7 + d.ph) * 3 * st, 2, band + 6);
+        d.r = Math.max(rs * 0.72, d.r - dy * 0.006);
+        d.lay += dy;
+        if (d.lay > 11) {
+          d.lay = 0;
+          if (res.length < 70) res.push({ side: d.side, u: d.u + rnd(-0.6, 0.6), y: d.y - d.r * 0.9, r: d.r * rnd(0.16, 0.3), t: 0, life: rnd(3, 7) });
+        }
+        const tr = d.tr;
+        if (!tr.length || d.y - tr[tr.length - 1] > 4) { tr.push(d.u, d.y); if (tr.length > 80) tr.splice(0, 2); }
+        // The trail dries from its far end.
+        d.tc += st;
+        if (d.tc > 0.2 && tr.length > 4) { d.tc = 0; tr.splice(0, 2); }
+        // Smaller drops on its way join it.
+        for (let j = res.length - 1; j >= 0; j--) {
+          const q = res[j];
+          if (q.side === d.side && Math.abs(q.u - d.u) < d.r && Math.abs(q.y - d.y) < d.r) {
+            d.r = Math.min(9 * sz, Math.cbrt(d.r ** 3 + q.r ** 3));
+            res.splice(j, 1);
+          }
+        }
+      }
+      if (d.y + d.r > bottom) {
+        // Into the film along the bottom; now and then one drips off.
+        const f = newFlow(p);
+        Object.assign(f, { s: sBottom(p, d.side ? p.w - d.u : d.u), amp: d.r * 0.7, len: d.r * 5, t: 0.6, life: rnd(2.5, 4), x: true });
+        if (s.flows.length < 12) s.flows.push(f);
+        if (Math.random() < 0.3 && s.falls.length < 8) s.falls.push({ x: X(d.side, d.u), y: p.y + p.h + d.r * 0.3, vy: 12, r: d.r * 0.85, t: 0 });
+        if (d.tr.length >= 4) s.ghosts.push({ side: d.side, tr: d.tr, r: d.r, a: 1 });
+        ds.splice(i, 1);
+      }
+    }
+    // Drops that touch merge into one (the volume adds up).
+    for (let i = 0; i < ds.length; i++) {
+      for (let j = i + 1; j < ds.length; j++) {
+        const a = ds[i], b = ds[j];
+        if (a.side !== b.side) continue;
+        const du = a.u - b.u, dy = a.y - b.y, rr = (a.r + b.r) * 0.82;
+        if (du * du + dy * dy < rr * rr) {
+          const va = a.r ** 3, vb = b.r ** 3, k = vb / (va + vb);
+          a.u += (b.u - a.u) * k; a.y += (b.y - a.y) * k;
+          a.r = Math.min(9 * sz, Math.cbrt(va + vb));
+          a.max = Math.max(a.max, b.max);
+          a.slide = a.slide || b.slide || a.r >= rs;
+          a.v = Math.max(a.v, b.v);
+          a.t = Math.max(a.t, b.t);
+          if (b.tr.length > a.tr.length) a.tr = b.tr;
+          ds.splice(j, 1); j--;
+        }
+      }
+    }
+    // Wet trails.
+    ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+    const trail = (side, tr, hy, r, a) => {
+      if (tr.length < 4) return;
+      const g = ctx.createLinearGradient(0, p.y + tr[1], 0, p.y + hy);
+      g.addColorStop(0, rgba(C.wet, 0));
+      g.addColorStop(1, rgba(C.wet, C.wetA * a));
+      ctx.strokeStyle = g;
+      ctx.lineWidth = r * 0.9;
+      ctx.beginPath();
+      ctx.moveTo(X(side, tr[0]), p.y + tr[1]);
+      for (let j = 2; j < tr.length; j += 2) ctx.lineTo(X(side, tr[j]), p.y + tr[j + 1]);
+      ctx.stroke();
+    };
+    for (let i = s.ghosts.length - 1; i >= 0; i--) {
+      const g = s.ghosts[i];
+      g.a -= dt * 0.7;
+      if (g.a <= 0) { s.ghosts.splice(i, 1); continue; }
+      trail(g.side, g.tr, g.tr[g.tr.length - 1], g.r, g.a * A);
+    }
+    for (const d of ds) if (d.slide) trail(d.side, d.tr, d.y, d.r, A);
+    // Small drops left behind, drying.
+    const dk = 1 / DROP;
+    for (let i = res.length - 1; i >= 0; i--) {
+      const q = res[i];
+      q.t += dt * K.spd;
+      if (q.t > q.life) { res.splice(i, 1); continue; }
+      const k = q.t / q.life, r = q.r * (1 - 0.4 * k) * dk;
+      ctx.globalAlpha = clamp(Math.min(1, (1 - k) * 2.5) * 0.9 * A, 0, 1);
+      ctx.drawImage(sprites.drop, X(q.side, q.u) - r, p.y + q.y - r, r * 2, r * 2);
+    }
+    for (const d of ds) {
+      const rx = d.r * dk, st = d.slide ? 1 + Math.min(0.22, d.v / 170) : 1;
+      ctx.globalAlpha = clamp(Math.min(1, d.t * 1.2) * A, 0, 1);
+      ctx.drawImage(sprites.drop, X(d.side, d.u) - rx, p.y + d.y - rx * (2 * st - 1), rx * 2, rx * 2 * st);
+    }
+    for (let i = s.falls.length - 1; i >= 0; i--) {
+      const f = s.falls[i];
+      f.t += dt;
+      f.vy += 900 * dt; f.y += f.vy * dt;
+      if (f.t > 0.9 || f.y > H + 20) { s.falls.splice(i, 1); continue; }
+      const rx = f.r * dk, st = 1 + Math.min(0.7, f.vy / 700);
+      ctx.globalAlpha = clamp(Math.min(1, (0.9 - f.t) * 3) * A, 0, 1);
+      ctx.drawImage(sprites.drop, f.x - rx, f.y - rx * st, rx * 2, rx * 2 * st);
+    }
+    ctx.globalAlpha = 1;
+  }
+  function water(p, s, dt, A) {
+    ctx.globalCompositeOperation = 'source-over';
+    waterEdge(p, s, dt, A);
+    waterDrops(p, s, dt, A);
+  }
+
+  // Black magic: dark ink pooled along the border (heavier low down and in the corners, its
+  // pools slowly moving), a dark seam, slow tendrils curling out of it, and now and then a
+  // faint violet or ember spark rising from the edge.
+  // Round 15 — perf: the pooled ink along a border is some 150 soft sprites on a big panel
+  // (about 300 a frame in all, and as many lit fringes in the dark), and it changes by a
+  // fraction of a pixel a frame. It is drawn into a cache — bands along the border, a layer
+  // for the ink and one for the lit fringes — every third frame (at once when the panel
+  // moves, resizes or fades), and laid down from there in a few copies in between: the same
+  // sprites at the same places, blended the same way (ink over, fringes added), pixel for
+  // pixel where they are drawn.
+  const POOL_EVERY = 3;
+  let pcache = new WeakMap(), pver = 0;
+  // The sprites of one panel's pools: [x, y, rx, ry, rot, alpha, sprite] and the fringes'.
+  const POOLS = new Float32Array(300 * 7), FRINGES = new Float32Array(120 * 6);
+  let npools = 0, nfr = 0;
+  function poolSprites(p, s, ia, A) {
+    // Round 24 — at fixed steps from the top right corner both ways round (`at`), each pool
+    // numbered by its place: those along the top, the right side and the bottom stay as they are
+    // when the panel's left edge moves.
+    const step = Math.max(22 * K.size, p.P / 296);
+    const k0 = Math.ceil(-p.P / 2 / step - 0.5), k1 = Math.floor(p.P / 2 / step - 0.5);
+    let nf = 0, n = 0;
+    for (let k = k0; k <= k1 && n < 300; k++, n++) {
+      const s0 = (k + 0.5) * step, i = n;
+      at(p, s0 + Math.sin(T * 0.11 + k * 1.7 + s.seed * 9) * step * 0.5, PT);
+      const w = 0.5 + 0.5 * Math.sin(s0 * 0.0105 + T * 0.085 + s.seed * 6) * Math.cos(s0 * 0.0043 - T * 0.055 + s.seed * 3);
+      const pool = clamp(w * w * 0.95 + 0.3 * Math.max(0, PT.ny) + 0.6 * Math.abs(PT.nx * PT.ny), 0, 1);
+      const r = (10 + 30 * pool) * K.size * K.edge;
+      const off = r * 0.2 - 1;
+      const rot = Math.atan2(PT.ny, PT.nx) + Math.PI / 2 + Math.sin(T * 0.07 + k) * 0.6;
+      const k7 = i * 7;
+      POOLS[k7] = PT.x + PT.nx * off; POOLS[k7 + 1] = PT.y + PT.ny * off; POOLS[k7 + 2] = r * 1.55; POOLS[k7 + 3] = r; POOLS[k7 + 4] = rot;
+      POOLS[k7 + 5] = clamp((0.14 + 0.5 * pool) * ia * C.poolK, 0, 1); POOLS[k7 + 6] = ((k % 3) + 3) % 3;
+      if (C.litA > 0 && pool > 0.35 && nf < 120) {
+        const o = off + r * 0.55, j = nf * 6;
+        FRINGES[j] = PT.x + PT.nx * o; FRINGES[j + 1] = PT.y + PT.ny * o; FRINGES[j + 2] = r * 0.8 * 1.4; FRINGES[j + 3] = r * 0.8; FRINGES[j + 4] = rot + 1.3;
+        FRINGES[j + 5] = clamp((pool - 0.35) * 0.22 * A, 0, 1);
+        nf++;
+      }
+    }
+    npools = n; nfr = nf;
+  }
+  // Draws sprites (B: POOLS or FRINGES, n of them, `st` numbers each) on g, whose top left is page
+  // device pixel (dx, dy); only those reaching into the device rect R (or all, R null). BB:
+  // grown to the device box they cover (within R).
+  const BB = [0, 0, 0, 0];
+  function spritesOn(g, B, n, st, imgs, dx, dy, R) {
+    for (let i = 0; i < n; i++) {
+      const k = i * st, x = B[k] * dpr, y = B[k + 1] * dpr;
+      if (R) {
+        const e = Math.hypot(B[k + 2], B[k + 3]) * dpr + 2;
+        if (x + e < R[0] || x - e > R[2] || y + e < R[1] || y - e > R[3]) continue;
+        if (x - e < BB[0]) BB[0] = x - e;
+        if (y - e < BB[1]) BB[1] = y - e;
+        if (x + e > BB[2]) BB[2] = x + e;
+        if (y + e > BB[3]) BB[3] = y + e;
+      }
+      const c = Math.cos(B[k + 4]) * dpr, sn = Math.sin(B[k + 4]) * dpr;
+      g.globalAlpha = B[k + 5];
+      g.setTransform(c, sn, -sn, c, x - dx, y - dy);
+      g.drawImage(st === 7 ? imgs[B[k + 6]] : imgs, -B[k + 2], -B[k + 3], B[k + 2] * 2, B[k + 3] * 2);
+    }
+    g.globalAlpha = 1;
+  }
+  // The device rects the pools of `p` can reach: four bands along its border (or one).
+  function poolRects(p) {
+    const m = 2.15 * 40 * K.size * K.edge + 4, band = m + p.rr + 1;
+    const x0 = Math.floor((p.x - m) * dpr), y0 = Math.floor((p.y - m) * dpr);
+    const x3 = Math.ceil((p.x + p.w + m) * dpr), y3 = Math.ceil((p.y + p.h + m) * dpr);
+    const x1 = Math.ceil((p.x + band) * dpr), x2 = Math.floor((p.x + p.w - band) * dpr);
+    const y1 = Math.ceil((p.y + band) * dpr), y2 = Math.floor((p.y + p.h - band) * dpr);
+    if (x2 <= x1 || y2 <= y1) return [[x0, y0, x3, y3]];
+    return [[x0, y0, x3, y1], [x0, y2, x3, y3], [x0, y1, x1, y2], [x2, y1, x3, y2]];
+  }
+  function pools(p, s, A, ia) {
+    const lit = C.litA > 0;
+    // (Round 26: a theme switch's ghost, `direct`, draws them straight: the cache is the live colours'.)
+    if (direct) {
+      poolSprites(p, s, ia, A);
+      ctx.globalCompositeOperation = 'source-over';
+      spritesOn(ctx, POOLS, npools, 7, sprites.ink, 0, 0, null);
+      if (nfr) { ctx.globalCompositeOperation = 'lighter'; spritesOn(ctx, FRINGES, nfr, 6, sprites.fringe, 0, 0, null); ctx.globalCompositeOperation = 'source-over'; }
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      return;
+    }
+    const key = p.x + ',' + p.y + ',' + p.w + ',' + p.h + ',' + p.rr + ',' + dpr + ',' + K.size + ',' + K.edge + ',' + pver;
+    let c = pcache.get(p.el);
+    if (!c || c.key !== key || Math.abs(c.A - A) > 0.004 || --c.left <= 0) {
+      poolSprites(p, s, ia, A);
+      if (!c || c.key !== key) {
+        const rects = poolRects(p);
+        let px = 0;
+        for (const R of rects) px += (R[2] - R[0]) * (R[3] - R[1]);
+        // A panel too big for a cache: straight onto the page, as before.
+        if (px > 4e6) {
+          pcache.delete(p.el);
+          ctx.globalCompositeOperation = 'source-over';
+          spritesOn(ctx, POOLS, npools, 7, sprites.ink, 0, 0, null);
+          if (nfr) { ctx.globalCompositeOperation = 'lighter'; spritesOn(ctx, FRINGES, nfr, 6, sprites.fringe, 0, 0, null); ctx.globalCompositeOperation = 'source-over'; }
+          ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+          return;
+        }
+        const old = c && c.bands;
+        c = { key, bands: rects.map((R, i) => {
+          const b = old && old[i] ? old[i] : { ink: mk(1), lit: null };
+          b.R = R;
+          if (b.ink.width !== R[2] - R[0] || b.ink.height !== R[3] - R[1]) { b.ink.width = R[2] - R[0]; b.ink.height = R[3] - R[1]; }
+          return b;
+        }) };
+        pcache.set(p.el, c);
+      }
+      c.A = A; c.left = POOL_EVERY; c.nf = nfr;
+      for (const b of c.bands) {
+        const R = b.R, g = b.ink.getContext('2d');
+        g.setTransform(1, 0, 0, 1, 0, 0);
+        g.clearRect(0, 0, b.ink.width, b.ink.height);
+        BB[0] = BB[1] = Infinity; BB[2] = BB[3] = -Infinity;
+        spritesOn(g, POOLS, npools, 7, sprites.ink, R[0], R[1], R);
+        if (lit && nfr) {
+          if (!b.lit) b.lit = mk(1);
+          if (b.lit.width !== b.ink.width || b.lit.height !== b.ink.height) { b.lit.width = b.ink.width; b.lit.height = b.ink.height; }
+          const gl = b.lit.getContext('2d');
+          gl.setTransform(1, 0, 0, 1, 0, 0);
+          gl.clearRect(0, 0, b.lit.width, b.lit.height);
+          gl.globalCompositeOperation = 'lighter';
+          spritesOn(gl, FRINGES, nfr, 6, sprites.fringe, R[0], R[1], R);
+          gl.globalCompositeOperation = 'source-over';
+        }
+        // Only the part with ink in it is laid down (band pixels, whole).
+        b.u = Math.max(0, Math.floor(BB[0]) - R[0]); b.v = Math.max(0, Math.floor(BB[1]) - R[1]);
+        b.uw = Math.min(b.ink.width, Math.ceil(BB[2]) - R[0]) - b.u; b.vh = Math.min(b.ink.height, Math.ceil(BB[3]) - R[1]) - b.v;
+      }
+    }
+    // Laid down 1:1 on whole device pixels: no resampling.
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.globalAlpha = 1;
+    ctx.globalCompositeOperation = 'source-over';
+    for (const b of c.bands) if (b.uw > 0 && b.vh > 0) ctx.drawImage(b.ink, b.u, b.v, b.uw, b.vh, b.R[0] + b.u, b.R[1] + b.v, b.uw, b.vh);
+    if (lit && c.nf) {
+      ctx.globalCompositeOperation = 'lighter';
+      for (const b of c.bands) if (b.lit && b.uw > 0 && b.vh > 0) ctx.drawImage(b.lit, b.u, b.v, b.uw, b.vh, b.R[0] + b.u, b.R[1] + b.v, b.uw, b.vh);
+      ctx.globalCompositeOperation = 'source-over';
+    }
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  }
+
+  function magic(p, s, dt, A) {
+    ctx.globalCompositeOperation = 'source-over';
+    const ia = C.inkA * A;
+    pools(p, s, A, ia);
+    ctx.globalAlpha = 1;
+    ctx.lineJoin = 'round';
+    ctx.strokeStyle = rgba(C.ink, 0.3 * ia);
+    ctx.lineWidth = 2.5;
+    rrPath(p, 0.5);
+    ctx.stroke();
+    if (C.litA > 0) {
+      ctx.globalCompositeOperation = 'lighter';
+      rimShimmer(p, C.lit, 0.02 * A, 0.16 * A, 0.016, 1);
+      ctx.globalCompositeOperation = 'source-over';
+    }
+    // Tendrils.
+    s.acc += dt * K.spd * (p.P / 900) * K.dens;
+    const cap = Math.round(11 * K.dens * Math.min(1.5, p.P / 2400)) + 1;
+    while (s.acc > 1) {
+      s.acc -= 1;
+      if (s.parts.length >= cap) continue;
+      at(p, Math.random() * p.P, PT);
+      // Longer tendrils: they set off faster (and so reach further before they slow down).
+      s.parts.push({
+        x: PT.x + PT.nx * 2, y: PT.y + PT.ny * 2, a: Math.atan2(PT.ny, PT.nx) + rnd(-0.6, 0.6), v: rnd(10, 22) * Math.sqrt(K.size) * K.tend,
+        c: rnd(0.35, 1.1) * (Math.random() < 0.5 ? -1 : 1), ph: Math.random() * TAU, t: 0, life: rnd(5, 9), w: rnd(3.5, 7) * K.size, P: [], gap: 0,
+      });
+    }
+    // Points further apart on a longer tendril: the same number of them carry all of it.
+    const tGap = 3 * Math.max(1, K.tend * 0.8);
+    for (let i = s.parts.length - 1; i >= 0; i--) {
+      const q = s.parts[i], st = dt * K.spd;
+      q.t += st;
+      if (q.t > q.life) { s.parts.splice(i, 1); continue; }
+      const k = q.t / q.life;
+      q.a += (q.c * (0.4 + k) + Math.sin(q.t * 0.9 + q.ph) * 0.5) * st;
+      q.v *= Math.exp(-0.18 * st);
+      const dx = Math.cos(q.a) * q.v * st, dy = Math.sin(q.a) * q.v * st - 3 * st;
+      q.x += dx; q.y += dy; q.gap += Math.hypot(dx, dy);
+      if (q.gap > tGap || q.P.length < 4) { q.gap = 0; q.P.push(q.x, q.y); if (q.P.length > 96) q.P.splice(0, 2); }
+      inkStrand(q.P, q.w, 0.4, Math.pow(Math.sin(Math.PI * k), 0.7) * ia * 1.4);
+    }
+    // Sparks, rare and faint.
+    s.acc2 += dt * K.spd * (p.P / 9000) * (0.3 + 0.7 * K.dens);
+    while (s.acc2 > 1) {
+      s.acc2 -= 1;
+      if (s.arcs.length > 6) continue;
+      at(p, Math.random() * p.P, PT);
+      const o = rnd(3, 16);
+      s.arcs.push({ x: PT.x + PT.nx * o, y: PT.y + PT.ny * o, vx: PT.nx * rnd(3, 9) + rnd(-4, 4), vy: PT.ny * rnd(3, 9) - rnd(8, 16), t: 0, life: rnd(1.5, 2.8), e: Math.random() < 0.3, r: rnd(0.9, 1.7) * Math.sqrt(K.size), ph: Math.random() * TAU });
+    }
+    motes(s.arcs, dt, A);
+  }
+  function motes(list, dt, A) {
+    ctx.globalCompositeOperation = C.comp;
+    for (let i = list.length - 1; i >= 0; i--) {
+      const q = list[i];
+      q.t += dt * K.spd;
+      if (q.t > q.life) { list.splice(i, 1); continue; }
+      const k = q.t / q.life;
+      q.x += (q.vx + Math.sin(q.t * 2.3 + q.ph) * 4) * dt * K.spd; q.y += q.vy * dt * K.spd;
+      const fl = 0.6 + 0.4 * Math.sin(q.t * 13 + q.ph) * Math.sin(q.t * 5.3);
+      ctx.globalAlpha = clamp(Math.sin(Math.PI * k) * fl * A * (dark ? 0.75 : 0.55), 0, 1);
+      const r = q.r * 5;
+      ctx.drawImage(q.e ? sprites.ember : sprites.violet, q.x - r, q.y - r, r * 2, r * 2);
+    }
+    ctx.globalAlpha = 1;
+    ctx.globalCompositeOperation = 'source-over';
+  }
+
+  function storm(p, s, dt, A) {
+    ctx.globalCompositeOperation = C.comp;
+    ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+    const fl = 0.75 + 0.25 * Math.sin(rt * 23 + p.seed * 9) * Math.sin(rt * 7.3);
+    rimShimmer(p, C.rim, 0.07 * A * fl, 0.32 * A, 0.06, 1.1 * Math.sqrt(K.edge));
+    // Arcs crawling along the border: jagged, re-drawn every few frames, with sparks.
+    s.acc += dt * K.spd * (p.P / 1500) * (0.35 + 0.65 * K.dens) * 1.4;
+    while (s.acc > 1) {
+      s.acc -= 1;
+      if (s.arcs.length < 8 * K.dens + 1) {
+        s.arcs.push({ s: Math.random() * p.P, v: rnd(70, 190) * (Math.random() < 0.5 ? -1 : 1), len: rnd(34, 110) * K.size, t: 0, life: rnd(0.3, 1.1), jit: [], next: 0, flick: 1 });
+      }
+    }
+    for (let i = s.arcs.length - 1; i >= 0; i--) {
+      const a = s.arcs[i];
+      a.t += dt * K.spd;
+      if (a.t > a.life) { s.arcs.splice(i, 1); continue; }
+      a.s += a.v * dt * K.spd;
+      if (rt > a.next) {
+        a.next = rt + rnd(0.04, 0.09);
+        a.flick = rnd(0.55, 1);
+        const m = Math.ceil(a.len / 6) + 1;
+        a.jit.length = 0;
+        for (let j = 0; j <= m; j++) a.jit.push(rnd(-1, 1));
+        if (Math.random() < 0.35 * K.dens) {
+          at(p, a.s, PT);
+          const sp = rnd(50, 140);
+          s.parts.push({ x: PT.x, y: PT.y, vx: PT.nx * sp + rnd(-40, 40), vy: PT.ny * sp + rnd(-40, 40), t: 0, life: rnd(0.25, 0.55) });
+        }
+      }
+      const env = Math.sin(Math.PI * (a.t / a.life));
+      const amp = 4.5 * K.size * K.edge;
+      const n = trace(p, a.s - a.len / 2, a.s + a.len / 2, 6, (j, nn) => {
+        const k = j / nn;
+        const jj = a.jit[Math.min(a.jit.length - 1, j)] || 0;
+        return 1.5 + jj * amp * Math.sin(Math.PI * k);
+      });
+      const al = env * a.flick * A;
+      ctx.strokeStyle = rgba(C.glow, 0.18 * al); ctx.lineWidth = 7 * K.size * K.edge;
+      strokeRange(n, 0, n);
+      ctx.strokeStyle = rgba(C.glow, 0.55 * al); ctx.lineWidth = 2.2;
+      strokeRange(n, 0, n);
+      ctx.strokeStyle = rgba(C.core, 0.95 * al); ctx.lineWidth = 1;
+      strokeRange(n, 0, n);
+    }
+    sparks(s.parts, dt, A);
+  }
+
+  function sparks(list, dt, A) {
+    ctx.lineCap = 'round';
+    for (let i = list.length - 1; i >= 0; i--) {
+      const q = list[i];
+      q.t += dt;
+      if (q.t > q.life) { list.splice(i, 1); continue; }
+      const drag = Math.exp(-3.2 * dt);
+      q.vx *= drag; q.vy = q.vy * drag + 120 * dt;
+      q.x += q.vx * dt; q.y += q.vy * dt;
+      const k = 1 - q.t / q.life;
+      ctx.strokeStyle = rgba(C.core, k * A);
+      ctx.lineWidth = 1.3;
+      ctx.beginPath();
+      ctx.moveTo(q.x - q.vx * 0.035, q.y - q.vy * 0.035);
+      ctx.lineTo(q.x, q.y);
+      ctx.stroke();
+    }
+  }
+
+  // ---- clicks ----
+  const bursts = [];
+  const HIT = 'button, a[href], [role="button"], [role="switch"], [role="radio"], [role="tab"], [role="menuitem"], [role="option"], [role="checkbox"], label, select, summary, .ev, .mv-chip, .fx-preview';
+  function burst(x, y) {
+    // Click size C: lengths and reach go with it, small particles with its square root (so a
+    // small burst keeps visible drops and a big one no blobs), their number in between.
+    const C = K.click, rC = Math.sqrt(C), nC = Math.pow(C, 0.75);
+    const n = (k) => Math.max(2, Math.round(k * (0.35 + 0.65 * K.dens) * nC));
+    const S = K.size, L = S * C;
+    if (kind === 'water') {
+      // Rings of waves on the surface, lit on their slopes; a small dome of water where it
+      // struck; a splash of drops that fly, fall, land on the glass and dry.
+      for (const [d0, r, a] of [[0, 62, 1], [0.11, 46, 0.75], [0.22, 32, 0.5]]) bursts.push({ k: 'wring', x, y, t: -d0, life: 1.05, r: r * L, a, w: Math.sqrt(S * C) });
+      bursts.push({ k: 'dome', x, y, t: 0, life: 0.3, r: 6 * S * rC });
+      for (let i = 0, m = n(9); i < m; i++) {
+        // Thrown up and pulled down: how far a drop gets goes with its speed squared.
+        const a = -Math.PI / 2 + rnd(-1.15, 1.15), v = rnd(110, 260) * Math.sqrt(S) * rC;
+        bursts.push({ k: 'splash', x, y, vx: Math.cos(a) * v, vy: Math.sin(a) * v, t: 0, life: rnd(1.6, 2.6), r: rnd(1.4, 3.2) * S * rC, land: y + rnd(-4, 46) * C, landed: -1 });
+      }
+      ripples.push({ x: x / Math.max(1, W), y: 1 - y / Math.max(1, H), t0: rt, a: 1, c: C });
+      if (ripples.length > 4) ripples.shift();
+    } else if (kind === 'magic') {
+      // A drop of ink: a dark cloud blooming out, fingers of it curling away, dissolving.
+      bursts.push({ k: 'ink', x, y, t: 0, life: 2.1, r: 46 * L, rot: Math.random() * TAU });
+      for (let i = 0, m = n(7); i < m; i++) {
+        // Only the water slows them: how far a finger gets goes with its speed.
+        const a = (i / m) * TAU + rnd(-0.35, 0.35);
+        bursts.push({ k: 'finger', x, y, a, v: rnd(110, 200) * Math.sqrt(S) * C, c: rnd(-2.4, 2.4), t: 0, life: rnd(1.4, 2.1), w: rnd(3, 5.5) * S * rC, P: [x, y], gap: 0, sp: i % 3, cz: C });
+      }
+      for (let i = 0, m = Math.max(1, Math.round(2 * K.dens * nC)); i < m; i++) {
+        bursts.push({ k: 'ember', x: x + rnd(-6, 6) * C, y: y + rnd(-6, 6) * C, vx: rnd(-20, 20) * C, vy: rnd(-40, -18) * C, t: 0, life: rnd(0.9, 1.5), e: Math.random() < 0.4, r: rnd(1, 1.6) * rC, ph: Math.random() * TAU });
+      }
+    } else if (kind === 'storm') {
+      bursts.push({ k: 'glint', x, y, t: 0, life: 0.2, r: 30 * L });
+      for (let i = 0, m = Math.max(2, Math.round((3 + ((Math.random() * 2) | 0)) * nC)); i < m; i++) {
+        bursts.push({ k: 'bolt', x, y, a: Math.random() * TAU, len: rnd(18, 46) * L, t: 0, life: rnd(0.1, 0.2), pts: null, next: 0, wk: rC });
+      }
+      for (let i = 0, m = n(20); i < m; i++) {
+        // Drag only (gravity hardly counts in their short life): reach goes with speed.
+        const a = Math.random() * TAU, v = rnd(140, 380) * Math.sqrt(S) * C;
+        bursts.push({ k: 'spark', x, y, vx: Math.cos(a) * v, vy: Math.sin(a) * v, t: 0, life: rnd(0.3, 0.65) });
+      }
+    }
+    if (bursts.length > 400) bursts.splice(0, bursts.length - 400);
+    kick();
+  }
+  const embers = [];
+  function drawBursts(dt) {
+    const A = K.str;
+    const dk = 1 / DROP;
+    embers.length = 0;
+    for (let i = bursts.length - 1; i >= 0; i--) {
+      const b = bursts[i];
+      b.t += dt;
+      if (b.t > b.life) { bursts.splice(i, 1); continue; }
+      if (b.t < 0) continue;
+      const k = b.t / b.life;
+      switch (b.k) {
+        case 'wring': {
+          // A crest: its outer slope lit where it faces the light, shadowed opposite; the
+          // inner slope the other way round; a fine refracting line along its top.
+          ctx.globalCompositeOperation = 'source-over';
+          const r = 3 + (b.r - 3) * (1 - Math.pow(1 - k, 2.2));
+          const f = Math.pow(1 - k, 1.3) * b.a * Math.min(1.4, A);
+          const w = (3 + 4.5 * k) * b.w;
+          const gx = LX * r, gy = LY * r;
+          let g = ctx.createLinearGradient(b.x + gx, b.y + gy, b.x - gx, b.y - gy);
+          g.addColorStop(0, rgba(C.hi, 0.9 * f)); g.addColorStop(0.5, rgba(C.hi, 0.12 * f)); g.addColorStop(0.5, rgba(C.edge, 0.12 * f)); g.addColorStop(1, rgba(C.edge, 0.6 * f));
+          ctx.strokeStyle = g; ctx.lineWidth = w * 0.55;
+          ctx.beginPath(); ctx.arc(b.x, b.y, r + w * 0.3, 0, TAU); ctx.stroke();
+          g = ctx.createLinearGradient(b.x + gx, b.y + gy, b.x - gx, b.y - gy);
+          g.addColorStop(0, rgba(C.edge, 0.5 * f)); g.addColorStop(0.5, rgba(C.edge, 0.1 * f)); g.addColorStop(0.5, rgba(C.hi, 0.1 * f)); g.addColorStop(1, rgba(C.hi, 0.7 * f));
+          ctx.strokeStyle = g; ctx.lineWidth = w * 0.5;
+          ctx.beginPath(); ctx.arc(b.x, b.y, Math.max(1, r - w * 0.3), 0, TAU); ctx.stroke();
+          ctx.strokeStyle = rgba(C.edge, 0.2 * f); ctx.lineWidth = 0.8;
+          ctx.beginPath(); ctx.arc(b.x, b.y, r, 0, TAU); ctx.stroke();
+          break;
+        }
+        case 'dome': {
+          ctx.globalCompositeOperation = 'source-over';
+          const r = b.r * (1 - k * 0.7) * dk;
+          ctx.globalAlpha = clamp((1 - k) * A, 0, 1);
+          ctx.drawImage(sprites.drop, b.x - r, b.y - r, r * 2, r * 2);
+          ctx.globalAlpha = 1;
+          break;
+        }
+        case 'splash': {
+          ctx.globalCompositeOperation = 'source-over';
+          let al = 1, st = 1, rot = 0;
+          if (b.landed < 0) {
+            b.vy += 900 * dt; b.x += b.vx * dt; b.y += b.vy * dt;
+            if (b.vy > 0 && b.y >= b.land) { b.landed = b.t; b.r *= 1.15; }
+            const sp = Math.hypot(b.vx, b.vy);
+            st = 1 + Math.min(0.7, sp / 650);
+            rot = Math.atan2(b.vy, b.vx) - Math.PI / 2;
+          } else {
+            al = 1 - (b.t - b.landed) / (b.life - b.landed);
+          }
+          const rx = b.r * dk * (b.landed < 0 ? 1 : 0.75 + 0.25 * al);
+          ctx.globalAlpha = clamp(Math.min(1, al * 2) * Math.min(1, A), 0, 1);
+          blit(sprites.drop, b.x, b.y, rx, rx * st, rot);
+          ctx.globalAlpha = 1;
+          break;
+        }
+        case 'ink': {
+          ctx.globalCompositeOperation = 'source-over';
+          const e = 1 - Math.exp(-4.5 * k);
+          const r = b.r * (0.25 + 0.75 * e);
+          const al = Math.pow(1 - k, 1.4) * Math.min(1, k * 12) * A * C.inkA;
+          // In the dark, its rim lit faintly first; the ink then darkens the middle.
+          if (C.litA > 0) {
+            ctx.globalCompositeOperation = 'lighter';
+            ctx.globalAlpha = clamp(al * 0.55, 0, 1);
+            blit(sprites.fringe, b.x, b.y, r * 1.4, r * 1.25, b.rot + k);
+            ctx.globalCompositeOperation = 'source-over';
+          }
+          for (let j = 0; j < 3; j++) {
+            ctx.globalAlpha = clamp(al * (0.95 - j * 0.2), 0, 1);
+            const a = b.rot + j * 2.1;
+            blit(sprites.ink[j], b.x + Math.cos(a) * r * 0.22, b.y + Math.sin(a) * r * 0.22, r * (1 + j * 0.2), r * (0.85 + j * 0.15), a + k * 0.8);
+          }
+          ctx.globalAlpha = 1;
+          break;
+        }
+        case 'finger': {
+          b.a += b.c * dt * (0.3 + k);
+          b.v *= Math.exp(-2.6 * dt);
+          const dx = Math.cos(b.a) * b.v * dt, dy = Math.sin(b.a) * b.v * dt - 6 * dt * b.cz;
+          b.x += dx; b.y += dy; b.gap += Math.hypot(dx, dy);
+          if (b.gap > 2.5 * Math.max(1, b.cz)) { b.gap = 0; b.P.push(b.x, b.y); if (b.P.length > 80) b.P.splice(0, 2); }
+          const env = Math.pow(1 - k, 1.2) * Math.min(1, k * 10) * A * C.inkA;
+          inkStrand(b.P, b.w * 0.45, b.w * 1.2, env * 1.8);
+          ctx.globalAlpha = clamp(env * 0.6, 0, 1);
+          const r = b.w * 2.2 * (0.6 + k);
+          blit(sprites.ink[b.sp], b.x, b.y, r, r * 0.85, b.a);
+          ctx.globalAlpha = 1;
+          break;
+        }
+        case 'ember': {
+          b.vy *= Math.exp(-0.8 * dt);
+          embers.push(b);
+          break;
+        }
+        case 'glint': {
+          ctx.globalCompositeOperation = C.comp;
+          ctx.globalAlpha = clamp((1 - k) * 0.9 * A, 0, 1);
+          const r = b.r * (0.6 + 0.4 * k);
+          ctx.drawImage(sprites.glow, b.x - r, b.y - r, r * 2, r * 2);
+          ctx.globalAlpha = 1;
+          break;
+        }
+        case 'bolt': {
+          ctx.globalCompositeOperation = C.comp;
+          if (!b.pts || rt > b.next) {
+            b.next = rt + 0.04;
+            b.pts = [];
+            const m = 6;
+            for (let j = 0; j <= m; j++) {
+              const d = (b.len * j) / m, side = j && j < m ? rnd(-1, 1) * b.len * 0.16 : 0;
+              b.pts.push(b.x + Math.cos(b.a) * d - Math.sin(b.a) * side, b.y + Math.sin(b.a) * d + Math.cos(b.a) * side);
+            }
+          }
+          const al = (1 - k) * A;
+          for (const [w, c, a] of [[5 * b.wk, C.glow, 0.22], [1.2 * Math.max(0.75, b.wk), C.core, 1]]) {
+            ctx.strokeStyle = rgba(c, a * al); ctx.lineWidth = w;
+            ctx.beginPath(); ctx.moveTo(b.pts[0], b.pts[1]);
+            for (let j = 2; j < b.pts.length; j += 2) ctx.lineTo(b.pts[j], b.pts[j + 1]);
+            ctx.stroke();
+          }
+          break;
+        }
+        case 'spark': {
+          ctx.globalCompositeOperation = C.comp;
+          const drag = Math.exp(-3.5 * dt);
+          b.vx *= drag; b.vy = b.vy * drag + 140 * dt;
+          b.x += b.vx * dt; b.y += b.vy * dt;
+          ctx.strokeStyle = rgba(C.core, (1 - k) * A);
+          ctx.lineWidth = 1.4; ctx.lineCap = 'round';
+          ctx.beginPath(); ctx.moveTo(b.x - b.vx * 0.03, b.y - b.vy * 0.03); ctx.lineTo(b.x, b.y); ctx.stroke();
+          break;
+        }
+      }
+    }
+    // The embers go on top, moved by the same rules as the edge sparks (which age them).
+    if (embers.length) {
+      for (const b of embers) b.t -= dt * K.spd;
+      motes(embers, dt, A);
+    }
+    ctx.globalCompositeOperation = 'source-over';
+    ctx.globalAlpha = 1;
+  }
+
+  document.addEventListener('pointerdown', (e) => {
+    if (kind === 'off' || !cfg.clicks || blocked() || document.hidden) return;
+    // On buttons and the like, or (by choice) wherever you press.
+    const el = e.target && e.target.closest ? e.target : null;
+    const t = el && (cfg.click_any ? el : el.closest(HIT));
+    if (!t || t.disabled) return;
+    burst(e.clientX, e.clientY);
+  }, { capture: true, passive: true });
+
+  // ---- previews (Settings → Effects) ----
+  // Round 39 — a preview is a 2D copy of the one field (never a canvas of its own on the GPU: the
+  // field keeps the page's only WebGL context), at most about 20 times a second (each copy reads
+  // the field back from the GPU). A new one fades in once it has its first picture (style.css),
+  // so the stage never shows empty and then filled.
+  let prevBlank = false, prevAt = 0;
+  function drawPreviews(fresh) {
+    if (!fresh && prevBlank) return;
+    const now = performance.now(), due = now - prevAt >= 48;
+    if (fresh && due) prevAt = now;
+    for (const c of document.querySelectorAll('canvas.fx-prev-bg')) {
+      const w = c.clientWidth, h = c.clientHeight;
+      if (!w || !h) continue;
+      if (fresh && c.__drawn && !due) continue;
+      if (c.width !== Math.round(w * 0.6) || c.height !== Math.round(h * 0.6)) { c.width = Math.round(w * 0.6); c.height = Math.round(h * 0.6); }
+      const g = c.getContext('2d');
+      g.clearRect(0, 0, c.width, c.height);
+      if (!fresh) continue;
+      c.__drawn = true;
+      if (!c.classList.contains('on')) requestAnimationFrame(() => c.classList.add('on'));
+      // The middle of the field, at the preview's proportions.
+      const fw = field.width, fh = field.height;
+      let sw = fw * 0.85, sh = (sw * h) / w;
+      if (sh > fh) { sh = fh; sw = (sh * w) / h; }
+      g.drawImage(field, (fw - sw) / 2, (fh - sh) / 2, sw, sh, 0, 0, c.width, c.height);
+      // The smoke's vignette lies at the window's edges: give the little stage its own.
+      if (kind === 'magic' && sprites.vig) {
+        g.globalAlpha = clamp((dark ? 0.55 : 0.5) * K.str * K.back, 0, 1);
+        g.drawImage(sprites.vig, 0, 0, c.width, c.height);
+        g.globalAlpha = 1;
+      }
+    }
+    prevBlank = !fresh;
+  }
+
+  // ---- the loop ----
+  const blocked = () => kind === 'off' || root.classList.contains('low-power') || !!(reduce && reduce.matches);
+  const resting = () => document.hidden || root.classList.contains('idle');
+  const ambient = () => cfg.edges || cfg.back;
+  // Round 19 — the sidebar slides in or out (style.css, "sb-main-*"): the panels move on the
+  // compositor at the display's own rate, which this canvas (about 30 frames a second) would
+  // trail behind, a step at a time. What lives along the edges fades out for the move
+  // (holdK → 0, nothing drawn and nothing to compute) and back in once the panels rest, where
+  // they now are (`follow`). Until about the end of the slide (or its `animationend`).
+  let holdUntil = 0, holdK = 1;
+  const SLIDE = /^sb-main-/;
+  document.addEventListener('animationstart', (e) => { if (SLIDE.test(e.animationName)) holdUntil = performance.now() + 700; }, true);
+  // (A quick second toggle cancels the slide for a new one: that one still holds.)
+  const settled = (e) => {
+    if (!SLIDE.test(e.animationName)) return;
+    const t = e.target;
+    if (!(t && t.getAnimations && t.getAnimations().some((a) => SLIDE.test(a.animationName || '')))) holdUntil = 0;
+  };
+  document.addEventListener('animationend', settled, true);
+  document.addEventListener('animationcancel', settled, true);
+  // Round 24 — the effects' own layer while the sidebar slides (see the loop), and the shape a
+  // panel over others cuts out of what is underneath it (the vignette too): its own; while it
+  // slides, where it stood as the slide started, and (fading with the rest) all it covers.
+  let lay = null, lctx = null;
+  function layer() {
+    if (!lay) { lay = document.createElement('canvas'); lctx = lay.getContext('2d'); }
+    if (lay.width !== top.width || lay.height !== top.height) { lay.width = top.width; lay.height = top.height; }
+    lctx.setTransform(1, 0, 0, 1, 0, 0);
+    lctx.globalAlpha = 1;
+    lctx.globalCompositeOperation = 'source-over';
+    lctx.clearRect(0, 0, lay.width, lay.height);
+    lctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    return lctx;
+  }
+  const rrOn = (g, x, y, w, h, r) => {
+    r = Math.max(0, Math.min(r, w / 2, h / 2));
+    g.beginPath();
+    g.moveTo(x + r, y);
+    g.arcTo(x + w, y, x + w, y + h, r);
+    g.arcTo(x + w, y + h, x, y + h, r);
+    g.arcTo(x, y + h, x, y, r);
+    g.arcTo(x, y, x + w, y, r);
+    g.closePath();
+  };
+  function cutOut(g, p, fx, live, a = 1) {
+    g.globalCompositeOperation = 'destination-out';
+    g.fillStyle = '#000';
+    g.globalAlpha = a;
+    if (!fx) { rrOn(g, p.x, p.y, p.w, p.h, p.rr); g.fill(); }
+    else {
+      const r0 = live ? fx.s : [p.x, p.y, p.w, p.h];
+      rrOn(g, r0[0], r0[1], r0[2], r0[3], p.r); g.fill();
+      if (holdK < 1) {
+        const x0 = Math.min(fx.s[0], fx.e[0]), y0 = Math.min(fx.s[1], fx.e[1]);
+        const x1 = Math.max(fx.s[0] + fx.s[2], fx.e[0] + fx.e[2]), y1 = Math.max(fx.s[1] + fx.s[3], fx.e[1] + fx.e[3]);
+        g.globalAlpha = (1 - holdK) * a;
+        rrOn(g, x0, y0, x1 - x0, y1 - y0, p.r); g.fill();
+      }
+    }
+    g.globalAlpha = 1;
+    g.globalCompositeOperation = 'source-over';
+  }
+  // Round 37 — energy: three minutes without input (html.untouched, ui::Root; the drift rests
+  // then too) and the effects come to rest, on a phone as on a computer (they drew some 30
+  // frames a second for as long as the window stayed in front: a fifth of a core in WebKit).
+  // Everything slows down together, a slow-motion stop of about 1.6 s, and once it stands
+  // still nothing more is drawn: the last frame stays as it is. Any input brings it back from
+  // where it stood, easing up to speed in about 0.9 s. A burst (a press) keeps its own pace;
+  // no lightning starts while the storm settles, nor right as it wakes.
+  let napK = 1, napGoal = 1, napK0 = 1, napT0 = 0;
+  const NAP_OUT = 1600, NAP_IN = 900;
+  const drowsy = () => root.classList.contains('untouched');
+  function napAt(now) {
+    const g = drowsy() ? 0 : 1;
+    if (g !== napGoal) {
+      napGoal = g; napK0 = napK; napT0 = now;
+      if (g && kind === 'storm' && nextFlash < rt + 2) nextFlash = rt + rnd(2, 5);
+    }
+    if (napK === napGoal) return napK;
+    const span = (napGoal ? NAP_IN : NAP_OUT) * Math.abs(napGoal - napK0);
+    const x = span > 0 ? clamp((now - napT0) / span, 0, 1) : 1;
+    napK = x >= 1 ? napGoal : napK0 + (napGoal - napK0) * x * x * (3 - 2 * x);
+    return napK;
+  }
+  function kick() {
+    if (raf || blocked() || resting()) return;
+    last = performance.now();
+    // (A rest broken off part-way, the window hidden or in the background: it goes on easing
+    // from where it was, not from where its clock says.)
+    napK0 = napK; napT0 = last;
+    raf = requestAnimationFrame(frame);
+  }
+  function frame(now) {
+    raf = 0;
+    if (blocked() || resting()) return;
+    let busy = false;
+    for (const b of bursts) if (b.t < 0.8) { busy = true; break; }
+    if (!ambient() && !bursts.length) { ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.clearRect(0, 0, top.width, top.height); drawPreviews(false); return; }
+    raf = requestAnimationFrame(frame);
+    if (!force && now - last < (busy ? QL.burst : QL.frame)) return;
+    force = false;
+    const rdt = Math.min(0.1, (now - last) / 1000);
+    last = now;
+    const nap = napAt(now), dt = rdt * nap;
+    rt += dt;
+    T += dt * K.spd;
+    if (overlaysMoved(now) || now > refreshAt || now < fastUntil) { refreshAt = now + 300; refreshPanels(); }
+    // Round 39 — the open sheet's share, eased (see `ms`).
+    if (modalZ >= 0) { mz = modalZ; mSet = modalSet; }
+    ms = modalZ >= 0 ? Math.min(1, ms + Math.min(rdt, 0.05) / MS) : Math.max(0, ms - Math.min(rdt, 0.05) / MS);
+    if (ms === 0 && modalZ < 0) mz = -1;
+    while (ripples.length && (rt - ripples[0].t0) * K.spd > 2.6) ripples.shift();
+
+    // The field: every frame; the slow smoke at about 15 a second (it hardly moves in between).
+    // Balanced and Saver keep their own pace (Balanced still runs water's rings smoothly).
+    // Round 39 — under Settings (its strong blur and scrim) at most about 15 a second too, while
+    // no preview of it shows (Effects).
+    let fresh = false;
+    // (Round 26: during a theme switch's glide, the field every frame, blended as far as it has come.)
+    if (xf) xf.k = kOf(xf);
+    if (cfg.back) {
+      let gap = xf && xf.fu ? 0 : kind === 'magic' ? Math.max(60, QL.field) : kind === 'water' && Q === 'balanced' && ripples.length ? 0 : QL.field;
+      if (gap < 64 && mSet && ms === 1 && !(xf && xf.fu) && !document.querySelector('canvas.fx-prev-bg')) gap = 64;
+      if (now - fieldAt > gap || !fieldOk) { fieldOk = drawField(); fieldAt = now; fresh = fieldOk; }
+      if (fieldOk && !field.classList.contains('on')) field.classList.add('on');
+    } else if (field.classList.contains('on')) field.classList.remove('on');
+    paint(dt, now, rdt);
+    // Round 26 — during a theme switch's crossfade, the same again in the old colours, onto the
+    // ghost (dt 0: nothing moves on twice; see `glide`).
+    if (xf && xf.live) {
+      const o = xf.old, c0 = ctx, C0 = C, s0 = sprites, d0 = dark;
+      ctx = xf.gt.getContext('2d'); C = o.C; sprites = o.sprites; dark = o.dark; direct = true;
+      try { paint(0, now); } finally { ctx = c0; C = C0; sprites = s0; dark = d0; direct = false; }
+    }
+    if (cfg.back) { if (fresh) { drawPreviews(true); keepField(now); } } else drawPreviews(false);
+    // Round 15 — perf: the glow's slow drift steps with this frame (backdrop.js), so the
+    // glass re-blurs once for both.
+    if (window.__monoDrift) window.__monoDrift.frame(now);
+    // Round 37 — come to rest (see `napAt`): this frame is the one before again; it stays.
+    if (nap === 0 && napGoal === 0 && !bursts.length && !xf && raf) { cancelAnimationFrame(raf); raf = 0; }
+  }
+  // What a frame draws on the top canvas (`ctx`), its things moved on by dt (rdt: real time,
+  // for what follows the panels and for bursts, which keep their pace while the rest naps).
+  function paint(dt, now, rdt = dt) {
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, W, H);
+    // The smoke's deep vignette, over everything at the window's edges.
+    if (kind === 'magic' && cfg.back && sprites.vig) {
+      ctx.globalAlpha = clamp((dark ? 0.55 : 0.26) * K.str * K.back, 0, 1);
+      ctx.drawImage(sprites.vig, 0, 0, W, H);
+      ctx.globalAlpha = 1;
+    }
+    // Round 19 — the edges rest while the sidebar slides (see `holdUntil`): out quickly, back
+    // gently once the panels stand still.
+    // Round 24 — only near the edges that move. All of it resting looked like the effect starting
+    // over (and its ink came back laid out anew), and the smoke's vignette, cut out of the
+    // toolbar's glass at rest (a panel over others), lay over it meanwhile: the glass went darker
+    // for the slide. Now a panel that slides (ui/mod.rs, sbGhost: el.__sbFx, where it stands as
+    // the slide starts and ends) keeps its effects where its look ends, the right end and the top
+    // and bottom edges standing still, from the slide's first frame: they go on as they were.
+    // What lies left of where its left edge moves (the sidebar too) rests as before (`xb`: they
+    // are drawn on their own layer, faded out there). A panel over others still hides what is
+    // underneath it: where it stood as the slide started and, with the rest, all it covers.
+    // Round 25 — the editor opening or closing (ui/mod.rs, inspGlide: el.__sbFx with `ig`): the
+    // panels' right ends move (and the toolbar's bottom and the sheet's top when the toolbar
+    // changes rows), their looks drawn by copies meanwhile. Their effects were drawn along their
+    // boxes, which take the new place at once: an outline and sparks stood where the glass was
+    // not yet (or no longer). Now as for the sidebar: where they end from the first frame, and
+    // what lies near the edges that move (right of where the right ends go, the editor sliding
+    // in or out with them; along a top or bottom that moves) rests meanwhile.
+    let ig = false;
+    for (const p of panels) if (p.el.__sbFx && p.el.__sbFx.ig) { ig = true; break; }
+    const held = now < holdUntil || ig;
+    // (Round 39: a step of at most 40 / 50 ms each frame: the editor's first frames are long, up to
+    // 150 ms, and the edges went in one frame, which read as the effect blinking as an event opened.)
+    // (Round 39, final pass: out at that pace for the editor only. The sidebar's slide rests what
+    // lies left of where the edges move at once, as before: at a third a frame, the sidebar's ink
+    // stood where it ends, over the calendar, for the slide's first two long frames, a flash.)
+    holdK = held ? Math.max(0, holdK - (ig ? Math.min(rdt, 0.04) : rdt) / 0.12) : Math.min(1, holdK + Math.min(rdt, 0.05) / 0.45);
+    const sliding = held || holdK < 1;
+    let xb = -Infinity, xr = Infinity;
+    const yb = [];
+    if (cfg.edges && sliding) for (const p of panels) {
+      const f = p.el.__sbFx || (pstate.get(p.el) || {}).fx;
+      if (!f) continue;
+      if (!f.ig) { xb = Math.max(xb, f.s[0], f.e[0]); continue; }
+      const r0 = f.s[0] + f.s[2], r1 = f.e[0] + f.e[2], b0 = f.s[1] + f.s[3], b1 = f.e[1] + f.e[3];
+      if (Math.abs(r0 - r1) > 1) xr = Math.min(xr, r0, r1);
+      if (Math.abs(f.s[0] - f.e[0]) > 1) xb = Math.max(xb, f.s[0], f.e[0]);
+      if (Math.abs(f.s[1] - f.e[1]) > 1) yb.push([Math.min(f.s[1], f.e[1]), Math.max(f.s[1], f.e[1])]);
+      if (Math.abs(b0 - b1) > 1) yb.push([Math.min(b0, b1), Math.max(b0, b1)]);
+    }
+    const banded = xb > -Infinity || xr < Infinity || yb.length > 0;
+    if (!banded && lay && lay.width) { lay.width = 0; lay.height = 0; }
+    if (cfg.edges && (holdK > 0 || banded)) {
+      const base = ctx;
+      if (banded) ctx = layer();
+      let zTop = -Infinity;
+      // (Round 39: the open sheet's share, eased; see `ms`.)
+      const me = ms * ms * (3 - 2 * ms), under = 1 - (mSet ? 1 : 0.65) * me;
+      for (const p of panels) {
+        if (!p.el.isConnected) continue;
+        const live = p.el.__sbFx;
+        const rc = live ? { left: live.e[0], top: live.e[1], width: live.e[2], height: live.e[3], right: live.e[0] + live.e[2], bottom: live.e[1] + live.e[3] } : p.el.getBoundingClientRect();
+        if (rc.width < 24 || rc.height < 24 || rc.right < 0 || rc.bottom < 0 || rc.left > W || rc.top > H) continue;
+        shape(p, rc);
+        const s = stateOf(p);
+        if (live) s.fx = live; else if (!sliding) s.fx = null;
+        const fx = sliding ? s.fx : null;
+        // A panel over others hides their effects underneath it (Round 39: as far as it shows).
+        if (p.z > zTop && zTop > -Infinity) {
+          p.cut = Math.min(1, p.op);
+          if (banded) cutOut(base, p, fx, live, p.cut);
+          cutOut(ctx, p, fx, live, p.cut);
+        }
+        zTop = Math.max(zTop, p.z);
+        follow(p, s, !!fx);
+        s.gw = s.gw > 0 ? s.gw + (p.w - s.gw) * Math.min(1, dt * 2.5) : p.w;
+        p.gw = s.gw;
+        // Under an open sheet (behind its dim layer) everything is quieter (Round 39: eased; none
+        // under Settings).
+        let A = K.str * Math.min(1, p.op) * (mz >= 0 && p.z < mz ? under : 1);
+        // (Round 39: a panel that comes while the effect runs — the little stage in Settings →
+        // Effects, a menu — has its effects ease in over 0.4 s, not all at once.)
+        if (s.born === undefined) s.born = now;
+        const age = (now - s.born) / 400;
+        if (age < 1) A *= age > 0 ? age * age * (3 - 2 * age) : 0;
+        if (!banded || (sliding && !fx && p.el.closest('.main, .sidebar'))) A *= holdK;
+        if (!(A > 0)) continue;
+        let clipped = false;
+        if (p.box && p.box.isConnected) {
+          const b = p.box.getBoundingClientRect();
+          // Scrolled out of its pane: nothing of it shows outside the pane (over its title).
+          const v = p.sc && p.sc.isConnected ? p.sc.getBoundingClientRect() : null;
+          if (v && (b.bottom <= v.top || b.top >= v.bottom)) { ctx.globalCompositeOperation = 'source-over'; continue; }
+          ctx.save();
+          if (v) { ctx.beginPath(); ctx.rect(v.left, v.top, v.width, v.height); ctx.clip(); }
+          if (kind !== 'storm') {
+            rrect(b.left, b.top, b.width, b.height, Math.min(p.br, b.width / 2, b.height / 2));
+            ctx.clip();
+          }
+          clipped = true;
+        }
+        ctx.globalCompositeOperation = C.comp;
+        if (kind === 'water') water(p, s, dt, A);
+        else if (kind === 'magic') magic(p, s, dt, A);
+        else storm(p, s, dt, A);
+        if (clipped) ctx.restore();
+        ctx.globalCompositeOperation = 'source-over';
+        ctx.globalAlpha = 1;
+      }
+      // Round 39 — a panel that went (Settings closing, a card): its cut fades out (see `gone`).
+      for (let i = gone.length - 1; i >= 0; i--) {
+        const g = gone[i], k = 1 - (now - g.t) / GONE;
+        if (!(k > 0) || g.t > now + 50) { gone.splice(i, 1); continue; }
+        const q = { x: g.x, y: g.y, w: g.w, h: g.h, rr: g.rr };
+        const a = g.a * k * k * (3 - 2 * k);
+        if (banded) cutOut(base, q, null, null, a);
+        cutOut(ctx, q, null, null, a);
+      }
+      if (banded) {
+        // Left of where the moving edges go (and a little past), the effects rest.
+        if (holdK < 1) {
+          const k = 'rgba(0,0,0,' + (1 - holdK).toFixed(3) + ')', z = 'rgba(0,0,0,0)', f = 56;
+          ctx.globalCompositeOperation = 'destination-out';
+          if (xb > -Infinity) {
+            const x1 = xb + 70, g = ctx.createLinearGradient(x1 - f, 0, x1, 0);
+            g.addColorStop(0, k); g.addColorStop(1, z);
+            ctx.fillStyle = g;
+            ctx.fillRect(-20, -20, x1 + 20, H + 40);
+          }
+          // (Round 25: right of where the right ends go; along a top or bottom that moves.)
+          if (xr < Infinity) {
+            const x0 = xr - 70, g = ctx.createLinearGradient(x0, 0, x0 + f, 0);
+            g.addColorStop(0, z); g.addColorStop(1, k);
+            ctx.fillStyle = g;
+            ctx.fillRect(x0, -20, W - x0 + 20, H + 40);
+          }
+          for (const [y0, y1] of yb) {
+            const a = y0 - 40 - f / 2, b = y1 + 40 + f / 2, g = ctx.createLinearGradient(0, a, 0, b), e = Math.min(0.5, f / 2 / (b - a));
+            g.addColorStop(0, z); g.addColorStop(e, k); g.addColorStop(1 - e, k); g.addColorStop(1, z);
+            ctx.fillStyle = g;
+            ctx.fillRect(-20, a, W + 40, b - a);
+          }
+          ctx.globalCompositeOperation = 'source-over';
+        }
+        ctx = base;
+        ctx.setTransform(1, 0, 0, 1, 0, 0);
+        ctx.drawImage(lay, 0, 0);
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      }
+    }
+    drawBursts(rdt);
+  }
+
+  // Round 39 — the canvases drawn again right now, nothing moved on (after a resize cleared them).
+  function redrawNow() {
+    if (blocked() || !top.isConnected) return;
+    const now = performance.now();
+    try {
+      if (cfg.back && field.classList.contains('on')) { fieldOk = drawField(); fieldAt = now; }
+      if (ambient() || bursts.length) paint(0, now, 0);
+    } catch (e) {}
+  }
+
+  function update() {
+    applyQuality();
+    if (blocked()) {
+      if (raf) { cancelAnimationFrame(raf); raf = 0; }
+      endXf();
+      top.classList.remove('on');
+      field.classList.remove('on');
+      if (heldCv) heldCv.remove();
+      bursts.length = 0;
+      ripples.length = 0;
+      pcache = new WeakMap();
+      return;
+    }
+    mount();
+    if (!W) resize();
+    top.classList.add('on');
+    if (resting()) { if (raf) { cancelAnimationFrame(raf); raf = 0; } stillField(); return; }
+    kick();
+  }
+
+  // Light or dark: read from the page's resolved background colour (palettes differ). Round 26 —
+  // the colour it has after a switch, at once: the page's own glides there meanwhile (or is held
+  // while the sidebar slides), so a hidden element's, of the same --bg (as html, body; style.css).
+  let probe = null;
+  function readTheme() {
+    let d = dark;
+    try {
+      if (!probe) { probe = document.createElement('i'); probe.setAttribute('aria-hidden', 'true'); probe.style.cssText = 'display:none;background-color:var(--bg)'; }
+      if (!probe.isConnected) document.body.appendChild(probe);
+      const m = /rgba?\(([\d.]+)[, ]+([\d.]+)[, ]+([\d.]+)/.exec(getComputedStyle(probe).backgroundColor);
+      if (m) d = (0.2126 * m[1] + 0.7152 * m[2] + 0.0722 * m[3]) / 255 < 0.5;
+    } catch (e) {}
+    if (d === dark) return;
+    // A switch that glides (THEME_JS, launch.rs: window.__monoThemeFade): the effects with it.
+    const f = window.__monoThemeFade;
+    if (f && f.at && f !== seenFade) { seenFade = f; glide(f, d); return; }
+    endXf(); dark = d; buildPalette(); fieldAt = 0;
+  }
+  // Round 26 — light or dark changing glides with the rest of the switch. Before, the effects
+  // took their new colours in one frame: at the switch's start with the circle (the page's
+  // background is new at once under it), at its end without (the system turning light or dark
+  // under Auto). Now each canvas has a copy over it (a ghost: .fx-ghost) that goes on drawing
+  // the effects in the old colours, the same things at the same places (each frame is drawn
+  // twice meanwhile, the second time with dt 0), while the canvas under it draws the new: the
+  // ghost fades out as the canvas fades in, on the switch's curve and clock (THEME_JS starts
+  // them with its own colour glide: `at`). The field blends the two itself, on the same
+  // curve (its shader's dark and light, uDark between 0 and 1), unless the circle sweeps the
+  // new background in: it lies under the veil then, which copies the old. A second switch
+  // meanwhile (a double click) undoes the first: the canvas and its ghost trade colours (`swap`,
+  // in `glide`). While the effects rest (html.idle, a hidden window) the new is drawn once, and
+  // the ghosts are still copies (the field's too); a second switch then flattens what shows onto
+  // the ghost, which fades out.
+  let xf = null, seenFade = null, force = false, direct = false, gTop = null, gFld = null;
+  const ghost = (live, c) => {
+    if (!c) { c = document.createElement('canvas'); c.setAttribute('aria-hidden', 'true'); }
+    c.className = live.className + ' fx-ghost';
+    if (c.width !== live.width || c.height !== live.height) { c.width = live.width; c.height = live.height; }
+    if (c.previousSibling !== live) live.after(c);
+    return c;
+  };
+  // Onto the ghost g (shown at opacity a, over `live` at b), what shows now; `fresh`: g is new.
+  const flatten = (g, live, a, b, fresh) => {
+    const x = g.getContext('2d');
+    x.setTransform(1, 0, 0, 1, 0, 0);
+    x.globalAlpha = 1;
+    if (fresh) x.clearRect(0, 0, g.width, g.height);
+    else { x.globalCompositeOperation = 'destination-in'; x.fillStyle = 'rgba(0,0,0,' + a + ')'; x.fillRect(0, 0, g.width, g.height); }
+    x.globalCompositeOperation = 'destination-over';
+    if (!fresh) x.globalAlpha = b;
+    x.drawImage(live, 0, 0);
+    x.globalAlpha = 1;
+    x.globalCompositeOperation = 'source-over';
+  };
+  const opOf = (el) => { const v = parseFloat(getComputedStyle(el).opacity); return isNaN(v) ? 1 : v; };
+  // How far a crossfade has come: the canvas's opacity on its way from where it started (k0) to 1.
+  const kOf = (x) => x.k0 > 0.998 ? 1 : clamp((opOf(top) - x.k0) / (1 - x.k0), 0, 1);
+  function glide(f, d) {
+    const now = performance.now();
+    if (kind === 'off' || blocked() || !W || !top.isConnected || !top.classList.contains('on')) { endXf(); dark = d; buildPalette(); fieldAt = 0; return; }
+    // (Round 37: at rest after a while untouched, as while the window rests: no frames come.)
+    const was = xf, run = !resting() && !(napK === 0 && napGoal === 0), fieldOn = cfg.back && gl && field.isConnected && field.classList.contains('on');
+    const a = was ? opOf(gTop) : 1, b = was ? opOf(top) : 1;
+    // Round 26 — a switch undone while its glide runs (a double click): the canvas and its ghost
+    // trade colours, both still drawn live, each from the other's opacity, so what shows stays
+    // as it is and glides back from there (a still copy stood frozen over the moving effects).
+    // Undone before the glide began, nothing new shows yet: the ghost, unseen, rests (`rest`).
+    // The glide isn't ended there and then: an opacity animation cancelled on its own starts
+    // the canvas's CSS opacity transition from where it held it (0), in WebKit.
+    const swap = !!(was && run && (was.live || was.rest)), rest = swap && b < 0.002;
+    const x = { old: { C, sprites, dark }, live: (!was || swap) && run && !rest, rest, anims: [], gt: null, gf: null, fu: null, k: 0, k0: swap ? a : 0 };
+    x.gt = gTop = ghost(top, gTop);
+    if (!swap) flatten(gTop, top, a, b, !was);
+    if (fieldOn && !f.reveal) {
+      const had = !!(was && was.gf);
+      // The field blends dark and light itself (uDark), from where it is; while the effects rest
+      // (or it has a ghost already), a still ghost.
+      if (run && !had) x.fu = [was && was.fu ? was.fu[0] + (was.fu[1] - was.fu[0]) * kOf(was) : dark ? 1 : 0, d ? 1 : 0];
+      else {
+        const ga = had ? opOf(gFld) : 1, gb = had ? opOf(field) : 1;
+        x.gf = gFld = ghost(field, gFld);
+        flatten(gFld, field, ga, gb, !had);
+      }
+    }
+    if (!x.gf && gFld && gFld.isConnected) { gFld.remove(); gFld.width = gFld.height = 0; }
+    if (was) for (const q of was.anims) q.cancel();
+    xf = x;
+    dark = d; buildPalette(); fieldAt = 0;
+    const o = x.o = f.opt || { duration: 650, easing: 'ease' };
+    const fade = (el, out, from) => { const q = el.animate([{ opacity: from }, { opacity: out ? 0 : 1 }], out ? { ...o, fill: 'forwards' } : o); q.pause(); x.anims.push(q); return q; };
+    const end = fade(gTop, true, swap ? b : 1);
+    fade(top, false, swap ? a : 0);
+    if (x.gf) { fade(x.gf, true, 1); fade(field, false, 0); }
+    f.at((tl) => {
+      if (xf !== x) return;
+      for (const q of x.anims) q.startTime = tl;
+      end.finished.then(() => { if (xf === x) endXf(); }, () => {});
+    });
+    // The canvases in the new colours before the glide starts: on the next frame, or now while
+    // the effects rest.
+    if (raf && !resting()) { force = true; return; }
+    if (now > refreshAt) { refreshAt = now + 300; refreshPanels(); }
+    if (cfg.back && drawField()) fieldAt = now;
+    paint(0, now);
+  }
+  function endXf() {
+    const x = xf;
+    if (!x) return;
+    xf = null;
+    for (const q of x.anims) q.cancel();
+    for (const c of [x.gt, x.gf]) if (c && c.isConnected) { c.remove(); c.width = c.height = 0; }
+    fieldAt = 0;
+  }
+  // The effects coming to rest during the glide: the field, blending itself, would stop part-way.
+  // What shows is copied onto a ghost that fades out for the rest of the glide, over the new.
+  function stillField() {
+    const x = xf;
+    if (!x || !x.fu || !gl) return;
+    x.k = kOf(x);
+    drawField();
+    x.gf = gFld = ghost(field, gFld);
+    flatten(gFld, field, 1, 1, true);
+    x.fu = null;
+    drawField();
+    fieldAt = performance.now();
+    const t = x.anims[0].currentTime || 0, q = gFld.animate([{ opacity: 1 }, { opacity: 0 }], { ...x.o, duration: Math.max(50, (x.o.duration || 650) - t), fill: 'forwards' });
+    if (x.anims[0].startTime == null) q.pause();
+    x.anims.push(q);
+  }
+  let themeTimer = 0;
+  // The background glides to its new colour: read it once now and once it has arrived.
+  const themeSoon = () => { clearTimeout(themeTimer); readTheme(); themeTimer = setTimeout(readTheme, 700); };
+
+  new MutationObserver((ms) => {
+    let cls = false, theme = false;
+    for (const m of ms) { if (m.attributeName === 'class') cls = true; else theme = true; }
+    if (cls) update();
+    if (theme) themeSoon();
+  }).observe(root, { attributes: true, attributeFilter: ['class', 'data-theme', 'data-palette'] });
+  document.addEventListener('visibilitychange', update);
+  if (reduce && reduce.addEventListener) reduce.addEventListener('change', update);
+  if (window.matchMedia) {
+    const mq = matchMedia('(prefers-color-scheme: dark)');
+    if (mq.addEventListener) mq.addEventListener('change', () => setTimeout(themeSoon, 0));
+  }
+
+  window.__monoFx = {
+    set(c) {
+      const k = c.kind || 'off';
+      const changed = k !== kind || c.colour !== cfg.colour;
+      const sooner = c.flash_rate > cfg.flash_rate || (c.flash && !cfg.flash);
+      cfg = c;
+      kind = k;
+      const pc = (v, d, lo, hi) => clamp((v == null ? d : v) / 100, lo, hi);
+      K = {
+        str: clamp((c.strength || 100) / 100, 0.1, 2), spd: clamp((c.speed || 100) / 100, 0.25, 2), size: clamp((c.size || 100) / 100, 0.5, 2),
+        dens0: pc(c.density, 100, 0, 2), dens: 1, click: pc(c.click_size, 70, 0.25, 2), back: pc(c.back_strength, 100, 0.1, 2),
+        edge: pc(c.edge_width, 100, 0.5, 2), rain: pc(c.rain, 100, 0, 2), smoke: pc(c.smoke, 100, 0.25, 2), tend: pc(c.tendrils, 100, 0.25, 2),
+        fl: pc(c.flash_rate, 100, 0.25, 2.5),
+      };
+      applyQuality();
+      // More lightning asked for: the next flash comes soon, not after the old long wait.
+      if (!changed && sooner && k === 'storm') nextFlash = Math.min(nextFlash, rt + rnd(0.8, 1.6));
+      tint = hex(c.colour) || [127, 200, 220];
+      if (changed) {
+        endXf();
+        if (k === 'storm') nextFlash = rt + 1.6;
+        readTheme();
+        buildPalette();
+        bursts.length = 0;
+        ripples.length = 0;
+        fallbackPuffs.length = 0;
+        refreshAt = 0;
+        fieldAt = 0;
+        pcache = new WeakMap();
+        keptAt = 0;
+        if (heldCv) heldCv.remove();
+      }
+      if (!c.edges && raf === 0) { ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.clearRect(0, 0, top.width, top.height); }
+      if (!c.back) field.classList.remove('on');
+      update();
+    },
+    // The desktop apps: on battery or not (asked from the system).
+    power(b) {
+      nativePower = true;
+      setBattery(b);
+    },
+    // Settings → Effects: a burst to show the click size, in the live preview (beside the
+    // slider when the preview is scrolled out of sight). A moment later: the slider's new
+    // value is on its way to set().
+    sample() {
+      clearTimeout(sampleTimer);
+      sampleTimer = setTimeout(() => {
+        if (kind === 'off' || !cfg.clicks || blocked() || document.hidden) return;
+        const box = document.querySelector('.fx-preview');
+        const r = box ? box.getBoundingClientRect() : null;
+        let vt = 0, vb = H;
+        for (let n = box && box.parentElement; n && n !== document.body; n = n.parentElement) {
+          const o = getComputedStyle(n).overflowY;
+          if (o === 'auto' || o === 'scroll') { const v = n.getBoundingClientRect(); vt = v.top; vb = v.bottom; break; }
+        }
+        if (r && r.width && r.bottom > vt + 40 && r.top < vb - 40) {
+          const m = box.querySelector('.fx-mini.main');
+          const q = m ? m.getBoundingClientRect() : r;
+          burst(q.left + q.width * 0.55, q.top + q.height * 0.5);
+          return;
+        }
+        const a = document.activeElement;
+        if (!a || a.type !== 'range') return;
+        const ar = a.getBoundingClientRect(), f = (a.value - a.min) / ((a.max - a.min) || 1);
+        burst(ar.left + 8 + f * Math.max(0, ar.width - 16), ar.top + ar.height / 2);
+      }, 90);
+    },
+    // For a quick look in the browser: the level drawn at now.
+    level: () => Q,
+  };
+  let sampleTimer = 0;
+  readTheme();
+  buildPalette();
+  if (window.__monoFxPower != null) { const b = window.__monoFxPower; window.__monoFxPower = null; window.__monoFx.power(b); }
+  if (window.__monoFxPending) { const c = window.__monoFxPending; window.__monoFxPending = null; window.__monoFx.set(c); }
+})();
