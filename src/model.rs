@@ -2322,12 +2322,21 @@ impl Data {
         d
     }
 
+    /// A brand-new Mono: the default calendars, no events, no tasks — the first-run setup
+    /// (not yet done) then asks for a name, uses and time. Nothing pretend to delete first.
+    pub fn fresh() -> Data {
+        let mut d = Data::default();
+        d.migrate(&HashMap::new());
+        d
+    }
+
     #[cfg(test)]
     pub fn demo(now: NaiveDateTime) -> Data {
         Data::demo_in(now, Lang::En)
     }
 
     /// Round 18 — the starter set with its titles in `lang`, the language Mono starts in.
+    #[cfg_attr(not(test), allow(dead_code))] // new users start empty (`fresh`); kept for tests
     pub fn demo_in(now: NaiveDateTime, lang: Lang) -> Data {
         let tr = crate::i18n::tr(lang);
         let (ev, tk) = (&tr.demo_events, &tr.demo_tasks);

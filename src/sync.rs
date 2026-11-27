@@ -481,6 +481,7 @@ impl Doc {
 
 /// Fingerprints of the example events and tasks a first run starts with (see
 /// [`Doc::without_starter`]). An item the user changed no longer matches its mark.
+#[cfg_attr(not(test), allow(dead_code))] // the examples are only built in tests now
 pub fn starter_marks(d: &Data) -> Vec<(Id, u64)> {
     d.events.iter().map(|e| (e.id, fingerprint(e))).chain(d.tasks.iter().map(|t| (t.id, fingerprint(t)))).collect()
 }

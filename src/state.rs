@@ -410,8 +410,8 @@ impl App {
         let mut data = match loaded {
             Some(d) => d,
             None if unreadable.is_some() => Data::blank(),
-            // Round 18 — the examples in the language Mono is about to start in (below).
-            None => Data::demo_in(now, platform::system_lang().and_then(|t| crate::model::Lang::from_tag(&t)).unwrap_or_default()),
+            // A new user starts with an empty calendar: no example events or tasks.
+            None => Data::fresh(),
         };
         let trash = data.trash.len();
         data.purge_trash(now);
