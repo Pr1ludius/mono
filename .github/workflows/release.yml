@@ -64,7 +64,15 @@ jobs:
           MONO_REQUIRE_DOCKTILE: "1"
           # The app's own version (Settings → About, the updater) and Info.plist's: the tag's.
           MONO_VERSION: ${{ needs.version.outputs.version }}
-        run: ./build-desktop.sh --universal
+        run: |
+          # When the build fails, its last lines also go into the run's annotations: they can be
+          # read on the run's page (and through the API) without opening the whole log.
+          set -o pipefail
+          if ! ./build-desktop.sh --universal 2>&1 | tee build.log; then
+            msg=$(tail -n 40 build.log | sed -e 's/%/%25/g' | awk '{ printf "%s%%0A", $0 }')
+            echo "::error title=build-desktop.sh failed::$msg"
+            exit 1
+          fi
       - name: Check the bundle
         run: |
           lipo -info dist-desktop/Mono.app/Contents/MacOS/Mono

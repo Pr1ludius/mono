@@ -6,7 +6,14 @@
 # The Windows app is built with cargo alone; see docs/RELEASING.md.
 set -euo pipefail
 cd "$(dirname "$0")"
-source "$HOME/.cargo/env" 2>/dev/null || true
+# cargo may not be on PATH in a shell started by an app. Only then read rustup's own setup, and
+# without -e and -u for that one line: the file isn't ours, and on GitHub's macOS runners it
+# stops a `set -u` shell at once (the first release build ended right here).
+if ! command -v cargo >/dev/null 2>&1; then
+  set +eu
+  source "$HOME/.cargo/env" 2>/dev/null
+  set -eu
+fi
 
 UNIVERSAL=0
 for arg in "$@"; do
