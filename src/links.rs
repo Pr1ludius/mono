@@ -19,7 +19,7 @@ pub const UPDATES: &str = "https://dl.monocalendar.app/mono-e93691";
 /// prints). Placeholder until the owner makes the real key; updates stay off while it is.
 /// Two keys only while one replaces the other (docs/RELEASING.md, "Rotating the key").
 #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
-pub const UPDATE_KEYS: &[&str] = &["YOUR-UPDATE-PUBLIC-KEY"];
+pub const UPDATE_KEYS: &[&str] = &["otQhDyKFdm+FwpIesc12mzmWvPT5OCD/lqdSnsWskiA="];
 
 /// Round 18 — the author's Telegram handle (Settings → About: "Author & contact").
 pub const AUTHOR_TELEGRAM: &str = "Pr1ludius";
