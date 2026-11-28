@@ -6,9 +6,10 @@
 Reads  legal/{terms,privacy,aup}.{en,ru}.md and NOTICE.md  (repository root)
 Writes site/terms.html, site/privacy.html, site/aup.html, site/license.html
 
-Each page holds both languages; site/main.js shows one (EN/RU switch, default from the
-browser language). The footer and icon sprite are copied from site/index.html, so the
-pages stay in step with the home page. Standard library only, no dependencies.
+Each page holds both languages; site/legal.js shows English, and Russian only when a link
+asks for it (?lang=ru or a #ru-… anchor): the website itself is English only. The footer,
+backdrop and icon sprite are copied from site/tools/legal-shell.html (the previous home page,
+kept for this), and the pages use their own site/legal.css and site/legal.js. Standard library only, no dependencies.
 
 Re-run it whenever the Markdown changes, e.g. after filling in the placeholders.
 """
@@ -252,7 +253,7 @@ def parse_notice(md):
 def extract(pattern, text, what):
     m = re.search(pattern, text, flags=re.S)
     if not m:
-        sys.exit(f"build_legal: could not find the {what} in site/index.html")
+        sys.exit(f"build_legal: could not find the {what} in site/tools/legal-shell.html")
     return m.group(0)
 
 
@@ -318,8 +319,8 @@ def page_html(page, titles, desc, articles, sprite, backdrop, footer, sources):
   <link rel="icon" href="assets/favicon.svg" type="image/svg+xml">
   <link rel="icon" href="assets/favicon-192.png" sizes="192x192" type="image/png">
   <link rel="apple-touch-icon" href="assets/apple-touch-icon.png">
-  <link rel="stylesheet" href="style.css">
-  <script src="main.js"></script>
+  <link rel="stylesheet" href="legal.css">
+  <script src="legal.js"></script>
 </head>
 <body>
 <!--
@@ -343,10 +344,6 @@ def page_html(page, titles, desc, articles, sprite, backdrop, footer, sources):
     </ul>
   </nav>
   <div class="nav-tools">
-    <div class="seg" role="group" aria-label="Language" data-tr data-ru-aria-label="Язык">
-      <button type="button" data-set-lang="en" aria-pressed="true" lang="en">EN</button>
-      <button type="button" data-set-lang="ru" aria-pressed="false" lang="ru">RU</button>
-    </div>
     <button type="button" class="icon-btn" data-theme-toggle aria-label="Switch to light theme">
       <svg class="i to-light" aria-hidden="true"><use href="#i-sun"/></svg>
       <svg class="i to-dark" aria-hidden="true"><use href="#i-moon"/></svg>
@@ -366,7 +363,7 @@ def page_html(page, titles, desc, articles, sprite, backdrop, footer, sources):
 
 
 def main():
-    index = open(os.path.join(SITE, "index.html"), encoding="utf-8").read()
+    index = open(os.path.join(SITE, "tools", "legal-shell.html"), encoding="utf-8").read()
     sprite = extract(r'<svg class="sprite".*?</svg>\n', index, "icon sprite").rstrip()
     backdrop = extract(r'<div class="backdrop".*?<div class="grain"></div>\s*</div>', index, "backdrop")
     footer = extract(r'<footer class="footer">.*?</footer>', index, "footer")

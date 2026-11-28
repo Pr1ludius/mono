@@ -1,12 +1,13 @@
 # Mono website
 
-A one-page site for Mono plus its legal pages, made of plain static files. There's no build step and no framework, and nothing is loaded from other servers: no web fonts, CDNs, analytics or embeds. It works on GitHub Pages or any other static host.
+A one-page site for Mono plus its legal pages, made of plain static files. There's no build step and no framework, and nothing is loaded from other servers: no web fonts, CDNs, analytics or embeds. It works on Cloudflare Pages, GitHub Pages or any other static host.
 
 ```
 site/
-├── index.html          the one-pager (EN/RU)
-├── style.css           all styles: liquid glass, Glass palette, dark by default, light theme
-├── main.js             theme and language switch, scroll reveals, animated product tour, legal-page contents
+├── index.html          the one-pager (English only)
+├── style.css           the home page's styles: liquid glass over daylight, light and dark theme
+├── main.js             the home page's script: theme, drawn previews, quick-add demo, clip carousel, screen recording, download buttons
+├── legal.css, legal.js the legal pages' own styles and script (the site's look before the redesign)
 ├── app-sw-retired.js   served as /app/sw.js: retires the old web app's service worker (it moved to web/)
 ├── app-moved.js        the old /app/ page: on to web/ in a tab, runs in place in an app installed from /app/
 ├── terms.html          generated from legal/terms.{en,ru}.md
@@ -14,9 +15,11 @@ site/
 ├── aup.html            generated from legal/aup.{en,ru}.md
 ├── license.html        generated from NOTICE.md (licence summary, name and icon terms)
 ├── LICENSE.txt         copy of ../LICENSE (GPL-3.0 text)
-├── assets/             app icon (1024, 512, 192, apple-touch); favicon.svg + favicon-192.png (frameless, full-bleed)
+├── assets/             app icon, light and dark (192, 512, 1024, apple-touch); favicon.svg + favicon-192.png
+├── assets/clips/       the screen recordings in "Make it yours" and their first frames (see below)
 ├── web/                placeholder page; the Website workflow puts the real web app here
-├── tools/build_legal.py  renders the legal Markdown into the pages above
+├── tools/build_legal.py     renders the legal Markdown into the pages above
+├── tools/legal-shell.html   the previous home page: the legal pages take their sprite, backdrop and footer from it
 └── .nojekyll           tells GitHub Pages to serve the files as they are
 ```
 
@@ -29,16 +32,18 @@ python3 -m http.server 8090 --directory site
 
 Opening `index.html` straight from disk works too.
 
-## Languages and theme
+## Language and theme
 
-Every page holds both English and Russian. `main.js` shows one of them: `?lang=en|ru` if it's in the URL, then the language of an `#en-…`/`#ru-…` anchor (legal pages), otherwise the visitor's saved choice, otherwise the browser language (Russian if `ru` comes before `en` in the browser's list, English in every other case). Without JavaScript, the page shows English.
+The website is **English only**. The legal pages still hold their Russian text, shown only when a link asks for it (`?lang=ru` or a `#ru-…` anchor, as the app's Russian interface may link); there is no language switch.
 
-- Text: each phrase appears twice, once as `<span data-l="en">…</span>` and once as `<span data-l="ru" lang="ru">…</span>`. To add text, add both.
-- Attributes such as `alt`, `aria-label`, `<title>` and the meta description: the English value goes in the normal attribute and the Russian one in `data-ru-<attribute>`, and the element is marked with `data-tr` (see the hero icon for an example).
-- Switching the language rewrites the address in place (`#en-s3` becomes `#ru-s3`, a `?lang=` is dropped), so a reload keeps the language picked last.
-- Theme: the visitor's saved choice, otherwise the system setting, otherwise dark. The toggle switches theme with a circular reveal where the browser supports it.
+Theme: the visitor's saved choice, otherwise the system setting; it follows the system until the visitor picks one. The toggle switches theme with a circular reveal where the browser supports it, and the app icon and the screen recording change with it. The only thing stored is that choice, in `localStorage` under `mono-site.theme`, and it never leaves the browser.
 
-The only things stored are the theme and the language, and only after the visitor picks one. They go in `localStorage` under `mono-site.theme` and `mono-site.lang` and never leave the browser.
+## The home page
+
+- **No inline styles or scripts.** The page's Content-Security-Policy allows styles and scripts only from the site's own files, so everything visual is a class in `style.css`; `main.js` only sets classes, a few CSS variables and the positions of the demo events.
+- **The previews are drawn, the recording is real.** The Mac window and phone in the first screen, the "Try it" calendar and the carousel clips are HTML and CSS. The clips in "Make it yours" (`assets/clips/`) are screen recordings of the real web app with a demo calendar over a video backdrop: 1280×800 for computers and 588×1200 for phones, each in a light (blur 7) and a dark (blur 10) version. Only the one on show is fetched, and only when the section is near. They were made with `.wip/site-redesign/rec.mjs` (a separate headless Chrome with its own throw-away profile). **Check that you have the rights to the backdrop video before publishing**, and re-record with another one if not.
+- **Phones.** Below 700 px the first button opens the web app, the Web card comes first in Download and says a phone runs Mono in the browser, the Mac preview is left out and the phone recording replaces the desktop one.
+- **Less motion.** With "reduce motion" on, the animations stand still, the field stops typing examples and the recording waits for a tap on its controls.
 
 ## Placeholders to replace
 
@@ -115,12 +120,12 @@ Upload the contents of `site/`, with `web/` filled in, to the web root. That wor
 
 ## Keep the site honest
 
-- **No third parties.** Each page has a Content-Security-Policy `<meta>` that blocks connections (`connect-src 'none'`) and allows scripts, styles and images only from the site itself. If you ever add something external, the Trust section, the Privacy Policy and the CSP all have to change.
-- **Features say only what the app does.** The Features section is grouped (plan · make it yours · all your calendars · all your devices · the little things), and every card was checked against the code. When a feature changes, change its card in both languages. Platform differences are spelled out: reminders arrive while Mono is closed only on the Mac; subscriptions in the browser work only where the calendar's server allows it.
+- **No third parties.** Each page has a Content-Security-Policy `<meta>` that blocks connections (`connect-src 'none'`) and allows scripts, styles, images and video only from the site itself. If you ever add something external, the home page's claims (0 trackers, 0 ads, 0 accounts), the Privacy Policy and the CSP all have to change.
+- **The page says only what the app does.** Every clip in "See it move" and every line of the home page was checked against the code: quick add in seven languages, six palettes, the focus timer and eight ambient sounds, assistants over MCP on the desktop apps, end-to-end encrypted sync, the living effects. When a feature changes, change its text here.
 - **Sync needs the relay.** The site describes sync as working. Deploy `relay/` (see `relay/README.md`) and set `SYNC_RELAY` in `src/links.rs` before you publish, or the app will say sync isn't available yet. The Website workflow won't publish while `SYNC_RELAY` (or any other address) is still a placeholder; `docs/RELEASING.md` gives the order.
-- **Downloads.** The Download section links straight to the latest GitHub release's files, so they work once the first `v*` tag has been released. `main.js` marks the visitor's system (macOS or Windows, from the browser's own description of the device; nothing is sent anywhere) and points the hero's button at that file; other visitors get both. Each card carries a one-line first-launch note.
+- **Downloads.** The Download section links straight to the latest GitHub release's files, so they work once the first `v*` tag has been released. `main.js` marks the visitor's system (macOS or Windows, from the browser's own description of the device; nothing is sent anywhere) and points the first screen's button at that file; other visitors get the Download section. Each card links to its first-launch answer in the questions below it.
 - **macOS and Windows FAQ.** They explain how to open an app that isn't notarized (macOS) or code-signed (Windows SmartScreen). If Mono gets signed later, shorten those answers and the notes in the Download section. Until then, ad-hoc signing the bundle in `build-desktop.sh` (`codesign --force --deep -s - dist-desktop/Mono.app`) usually turns the "damaged" message into the ordinary "unidentified developer" prompt.
 - **Build steps in the FAQ** pin `wasm-bindgen-cli 0.2.130`, the version in `Cargo.lock` today. Update the FAQ when that version changes.
 - **Icon files.** `site/assets/` holds copies of the app icon. NOTICE.md reserves the icon artwork and lists them (`site/assets/favicon.svg`, `site/assets/*.png`); keep that list in step if you add icon files here.
 - **LICENSE.txt** is a copy of `../LICENSE`. Re-copy it if that file ever changes: `cp LICENSE site/LICENSE.txt`.
-- **Accessibility.** The animated product tour has a pause button and stays still for visitors who prefer reduced motion. Keep both if you change the animation.
+- **Accessibility.** The moving previews stand still for visitors who prefer reduced motion, and the carousel and the quick-add demo work from the keyboard. Keep both if you change them.
