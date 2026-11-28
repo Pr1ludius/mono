@@ -715,8 +715,12 @@ pub struct Look {
     pub fx: Effects,
 }
 
+/// Round 43 — 10 px (was 12: a photo or a video read as too blurred).
+pub const DEFAULT_BLUR: u8 = 10;
+/// The default blur before round 43.
+pub const OLD_DEFAULT_BLUR: u8 = 12;
 fn default_blur() -> u8 {
-    12
+    DEFAULT_BLUR
 }
 /// The old default "darken 30 %".
 fn default_bright() -> i8 {
@@ -1596,6 +1600,9 @@ pub struct Settings {
     /// every setting; off until the user turns it on.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub mcp_enabled: bool,
+    /// Round 43 — ⌘K's "how to write a line" table was folded away (per device; shown until then).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub pal_guide_hidden: bool,
 }
 
 fn is_yes(b: &bool) -> bool {
@@ -1922,6 +1929,7 @@ impl Default for Settings {
             fx_quality: FxQuality::Auto,
             auto_update: true,
             mcp_enabled: false,
+            pal_guide_hidden: false,
         }
     }
 }
@@ -2512,10 +2520,16 @@ pub struct FxTune {
     pub flash_rate: u8,
 }
 
+/// Round 43 — an effect's intensity when nothing was chosen (was 100).
+pub const DEFAULT_FX_STRENGTH: u8 = 80;
+/// The intensity every effect came with before round 43.
+pub const OLD_FX_STRENGTH: u8 = 100;
+
 impl Default for FxTune {
     fn default() -> Self {
         FxTune {
-            strength: 100,
+            // Round 43 — 80 (was 100: over a photo or a video it covered too much at first).
+            strength: DEFAULT_FX_STRENGTH,
             speed: 100,
             size: 100,
             density: 100,
@@ -2540,7 +2554,7 @@ impl FxTune {
     /// Round 39 — exactly as every effect's tuning came before round 39 (bursts on, the rest
     /// at its defaults): nothing in it was chosen.
     pub fn as_it_came_before_round_39(&self) -> bool {
-        *self == FxTune { clicks: true, ..FxTune::default() }
+        *self == FxTune { clicks: true, strength: OLD_FX_STRENGTH, ..FxTune::default() }
     }
     pub fn from_value(v: &serde_json::Value) -> FxTune {
         let mut t = FxTune::default();
@@ -3135,7 +3149,8 @@ mod tests {
         assert!(!FxTune::from_value(&serde_json::json!({ "strength": 140 })).clicks, "no key: off");
         assert!(FxTune::from_value(&serde_json::json!({ "clicks": true })).clicks, "read as saved");
         assert!(Settings::default().fx_clicks_done);
-        let old = serde_json::to_value(FxTune { clicks: true, ..FxTune::default() }).unwrap();
+        // (Files from before round 43 have the intensity of then, 100.)
+        let old = serde_json::to_value(FxTune { clicks: true, strength: OLD_FX_STRENGTH, ..FxTune::default() }).unwrap();
         let tuned = serde_json::to_value(FxTune { clicks: true, strength: 150, ..FxTune::default() }).unwrap();
         let sized = serde_json::to_value(FxTune { clicks: true, click_size: 120, ..FxTune::default() }).unwrap();
         let raw = serde_json::json!({ "settings": { "theme_auto_done": true, "sidebar_next_done": true, "launch_off_done": true, "looks": [

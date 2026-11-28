@@ -9,7 +9,8 @@ use crate::model::Lang;
 use crate::state::{use_app, App};
 use crate::ui::icons::{Icon, I};
 
-const STEPS: usize = 4;
+// Round 43 — a fifth step: a living effect, or none (the default).
+const STEPS: usize = 5;
 
 /// The setup sheet shown until `settings.onboarded`.
 #[component]
@@ -87,7 +88,8 @@ fn OnboardingBody() -> Element {
                         0 => rsx! { Welcome {} },
                         1 => rsx! { NameStep { need: show_need, on_next: move |_| next() } },
                         2 => rsx! { UseStep { need: show_need } },
-                        _ => rsx! { TimeStep {} },
+                        3 => rsx! { TimeStep {} },
+                        _ => rsx! { FxStep {} },
                     }
                 }
                 div { class: "ob-foot",
@@ -357,6 +359,48 @@ fn UseStep(need: bool) -> Element {
             }
         }
         NeedHint { on: need, text: t.ob_use_need }
+    }
+}
+
+/// Round 43 — "Add a living effect?": none (chosen until another is picked), water, smoke or
+/// a storm, as the cards of Settings → Effects. A pick shows at once around the card.
+#[component]
+fn FxStep() -> Element {
+    use crate::model::FxKind;
+    let app = use_app();
+    let t = app.t();
+    let k = app.data.read().settings.active_look().fx.kind;
+    let cards = FxKind::ALL.map(|x| {
+        (x, match x {
+            FxKind::Off => t.fx_off,
+            FxKind::Water => t.fx_water,
+            FxKind::Magic => t.fx_magic,
+            FxKind::Storm => t.fx_storm,
+        })
+    });
+    rsx! {
+        div { class: "ob-q",
+            span { class: "ob-q-ic t-purple", Icon { i: I::Wand, size: 20.0 } }
+            h2 { "{t.ob_fx_q}" }
+            p { "{t.ob_fx_hint}" }
+        }
+        div { class: "fx-cards ob-fx", role: "radiogroup", aria_label: "{t.fx_tab}",
+            for (x, name) in cards {
+                button {
+                    key: "{x.attr()}",
+                    class: if x == k { "fx-card on fx-{x.attr()}" } else { "fx-card fx-{x.attr()}" },
+                    role: "radio",
+                    aria_checked: "{x == k}",
+                    onclick: move |_| crate::ui::customize::edit_look(app, move |l| l.fx.kind = x),
+                    span { class: "fx-art",
+                        span { class: "fx-art-p side" }
+                        span { class: "fx-art-p main" }
+                        span { class: "fx-art-glint" }
+                    }
+                    span { class: "fx-name", "{name}" }
+                }
+            }
+        }
     }
 }
 

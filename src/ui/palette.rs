@@ -548,7 +548,50 @@ fn PaletteBody() -> Element {
                 kbd { "esc" }
             }
             if ql.is_empty() && !picking() && !task_mode_on {
-                div { class: "pal-hint", Icon { i: I::Bolt, size: 13.0 } if tasks_on { "{t.palette_hint}" } else { "{t.palette_hint_events}" } }
+                {
+                    // Round 43 — how a line is written: a colon makes an exact time ("13 00" alone
+                    // used to leave "00" in the title), "!!" importance, "#" a calendar… In two
+                    // columns whose keys line up (one in a narrow palette), folded away from the
+                    // button beside the examples once learned (remembered on this device).
+                    let guide_hidden = app.data.read().settings.pal_guide_hidden;
+                    let shown: Vec<(&'static str, &'static str)> =
+                        t.pal_guide.iter().enumerate().filter(|(i, _)| tasks_on || i + 1 < t.pal_guide.len()).map(|(_, p)| *p).collect();
+                    let fold = move |_| {
+                        crate::state::user_changed();
+                        let mut d = app.data;
+                        let h = d.peek().settings.pal_guide_hidden;
+                        d.write().settings.pal_guide_hidden = !h;
+                        document::eval("document.getElementById('palette-input')?.focus({ preventScroll: true })");
+                    };
+                    rsx! {
+                        div { class: "pal-hint",
+                            Icon { i: I::Bolt, size: 13.0 }
+                            span { class: "pal-hint-text", if tasks_on { "{t.palette_hint}" } else { "{t.palette_hint_events}" } }
+                            button {
+                                class: if guide_hidden { "pal-guide-toggle" } else { "pal-guide-toggle open" },
+                                r#type: "button",
+                                tabindex: "-1",
+                                aria_expanded: "{!guide_hidden}",
+                                onmousedown: move |e: MouseEvent| e.prevent_default(),
+                                onclick: fold,
+                                if guide_hidden { "{t.pal_guide_show}" } else { "{t.pal_guide_hide}" }
+                                Icon { i: I::ChevronDown, size: 11.0 }
+                            }
+                        }
+                        if !guide_hidden {
+                            div { class: "pal-guide",
+                                // (One grid, read across: two pairs a row, each column of keys
+                                // lined up; one pair a row in a narrow palette, style.css.)
+                                div { class: "pal-guide-grid",
+                                    for (k, v) in shown {
+                                        code { class: "pal-guide-k", "{k}" }
+                                        span { class: "pal-guide-v", "{v}" }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
             }
             div { class: "pal-list",
                 for (i, it) in items.into_iter().enumerate() {

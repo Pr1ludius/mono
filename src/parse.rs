@@ -2184,9 +2184,25 @@ impl<'t> P<'t> {
         let (pw, plen) = self.time_prep(i, TIME_PREPS).unwrap_or(("", 0));
         let prep = plen > 0;
         let en_at = EN_AT.contains(&pw);
-        let t = self.time_lit(i, prep || self.ctx(i), prep)?;
+        let mut t = self.time_lit(i, prep || self.ctx(i), prep)?;
         if !t.strong && STRICT_PREPS.contains(&pw) && !self.strict_ok(i, plen, i + t.len) {
             return None;
+        }
+        // "завтра 13 00", "обід завтра 13 45": an hour, a space and exactly two digits 00–59
+        // are its minutes (they used to stay in the title as "00" / "45"). Not before a unit
+        // ("13 30 хв") or a meridiem ("1 30 pm" is left as it was).
+        if !t.minutes && t.mer.is_none() && t.raw <= 23 {
+            let j = i + t.len;
+            let two = self.toks.get(j).is_some_and(|k| k.kind == Tk::Word && k.low.len() == 2 && k.low.bytes().all(|b| b.is_ascii_digit()));
+            let next_ok = self.w(j + 1).is_none_or(|x| dur_unit(x).is_none() && ampm(x).is_none() && hour_word(x).is_none());
+            if two && self.free(j) && !self.adj(j - 1, j) && next_ok {
+                let mm: u32 = self.toks[j].low.parse().unwrap_or(99);
+                if mm < 60 {
+                    t.m = mm;
+                    t.minutes = true;
+                    t.len += 1;
+                }
+            }
         }
         let (h, soft) = match t.mer {
             Some(mm) => (apply_mer(t.raw, mm)?, false),
@@ -5177,4 +5193,26 @@ mod tests {
         }
     }
 
+}
+
+#[cfg(test)]
+mod hour_space_minutes {
+    use chrono::{NaiveDate, NaiveTime};
+
+    /// "завтра 13 00 !!" used to make an event called "00".
+    #[test]
+    fn hour_then_two_digits_is_a_time() {
+        let t = NaiveDate::from_ymd_opt(2026, 11, 28).unwrap();
+        let tm = |h, m| Some(NaiveTime::from_hms_opt(h, m, 0).unwrap());
+        for (s, title, start) in [
+            ("завтра 13 00 !!", "", tm(13, 0)),
+            ("обід завтра 13 45", "обід", tm(13, 45)),
+            ("завтра о 13 00 обід", "обід", tm(13, 0)),
+            ("lunch tomorrow at 13 30", "lunch", tm(13, 30)),
+            ("купити 2 15", "купити 2 15", None),
+        ] {
+            let p = super::parse(s, t);
+            assert_eq!((p.title.as_str(), p.start), (title, start), "{s}");
+        }
+    }
 }

@@ -140,6 +140,19 @@ pub fn Toolbar() -> Element {
                     onclick: move |_| crate::ui::now_mode::open(app),
                     Icon { i: I::NowMode, size: 17.0 }
                 }
+                // Round 43 — a focus sound plays: stop it from here (it was only in Now mode's
+                // sound picker). Shown only while one plays; the bars move with it.
+                if let Some(a) = crate::ui::widgets::amb_now() {
+                    button {
+                        class: "icon-btn amb-btn",
+                        title: "{t.pal_sound_off}",
+                        aria_label: "{t.pal_sound_off}",
+                        onclick: move |_| crate::ui::widgets::amb_off(),
+                        span { class: "amb-btn-ic", Icon { i: crate::ui::widgets::amb_icon(a), size: 16.0 } }
+                        span { class: "amb-btn-stop", Icon { i: I::Close, size: 14.0 } }
+                        span { class: "amb-eq", aria_hidden: "true", span {} span {} span {} }
+                    }
+                }
                 // A search field to look at: a click opens ⌘K; typing while it has the focus
                 // (Tab) starts the search with that letter.
                 button {

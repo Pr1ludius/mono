@@ -738,6 +738,15 @@ pub async fn choose(app: App, idx: usize, f: FileData, input_id: &str) -> Result
         l.backdrop = Backdrop::Photo;
         l.media = mime;
         l.paused = false;
+        // Round 43 — a blur and an effect intensity still at the old defaults take the new,
+        // softer ones with a new file (the picture was too blurred, and covered by the effect).
+        if l.blur == crate::model::OLD_DEFAULT_BLUR {
+            l.blur = crate::model::DEFAULT_BLUR;
+        }
+        let k = l.fx.kind;
+        if k != crate::model::FxKind::Off && l.fx.tune(k).strength == crate::model::OLD_FX_STRENGTH {
+            l.fx.tune_mut(k).strength = crate::model::DEFAULT_FX_STRENGTH;
+        }
     });
     Ok(())
 }

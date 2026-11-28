@@ -567,7 +567,9 @@ void main(){
   }
 
   // ---- panels ----
-  const SEL = '.glass, .stage, [data-fx-panel]';
+  // (The calendar ⋯ menu and the "+" menu are panels too: over the sidebar, the sidebar's effect
+  // was drawn over them and hid the menu's left side.)
+  const SEL = '.glass, .stage, .cal-menu, [data-fx-panel]';
   const TOUCH = !!(window.matchMedia && matchMedia('(hover: none) and (pointer: coarse)').matches);
   let panels = [];
   let refreshAt = 0, modalZ = -1, modalSet = false;
@@ -581,7 +583,7 @@ void main(){
   // scrim (`ms`, about a third of a second, both ways): to nothing under Settings, whose stronger
   // blur (style.css, Round 39) would show them sharp over a blurred calendar, to a third under
   // the others, as before.
-  let fastUntil = 0, sigM = null, sigC = null, sigI = null, sigP = null, sigS = null, ms = 0, mz = -1, mSet = false;
+  let fastUntil = 0, sigM = null, sigC = null, sigI = null, sigP = null, sigS = null, sigCm = null, ms = 0, mz = -1, mSet = false;
   const gone = [], GONE = 320, MS = 0.32;
   function refreshPanels() {
     const list = [];
@@ -592,7 +594,9 @@ void main(){
     // blurs the app under it, and this layer is above everything: the panels under it had their
     // water, ink or sparks drawn over the backdrop, sharp. They have none until the card is gone;
     // the card keeps its own.
-    const ob = TOUCH && document.querySelector('.onboard');
+    // (Round 43 — on every screen now: the first run can pick an effect (its last step), and
+    // the card's backdrop blurs the app on a desktop too.)
+    const ob = document.querySelector('.onboard');
     for (const el of document.querySelectorAll(SEL)) {
       // Round 24 — the sidebar slide's copies of a panel's look (ui/mod.rs, sbGhost) are not panels.
       if (el.closest('.sb-ghost-layer')) continue;
@@ -630,9 +634,9 @@ void main(){
   // at a step a third of a second after the tab opened.)
   function overlaysMoved(now) {
     const m = document.querySelector('.modal-wrap.open'), c = document.querySelector('.event-card'), i = document.querySelector('.inspector.open'), p = document.querySelector('.palette-wrap.open');
-    const sc = m && m.querySelector('.set-content');
-    if (m === sigM && c === sigC && i === sigI && p === sigP && sc === sigS) return false;
-    sigM = m; sigC = c; sigI = i; sigP = p; sigS = sc;
+    const sc = m && m.querySelector('.set-content'), cm = document.querySelector('.cal-menu');
+    if (m === sigM && c === sigC && i === sigI && p === sigP && sc === sigS && cm === sigCm) return false;
+    sigM = m; sigC = c; sigI = i; sigP = p; sigS = sc; sigCm = cm;
     fastUntil = now + 750;
     return true;
   }

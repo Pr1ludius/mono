@@ -382,7 +382,7 @@ fn edit_widgets(app: App, f: impl FnOnce(&mut crate::model::WidgetPrefs)) {
 /// The focus sound playing now, as last asked for (drawn by the pickers).
 static AMB: GlobalSignal<Option<Ambient>> = Signal::global(|| None);
 
-fn amb_icon(a: Ambient) -> I {
+pub fn amb_icon(a: Ambient) -> I {
     match a {
         Ambient::Rain => I::Rain,
         Ambient::Thunder => I::Storm,
@@ -493,6 +493,16 @@ pub fn let_go_of_focus(e: &MouseEvent) {
 /// Is a focus sound playing?
 pub fn amb_playing() -> bool {
     AMB.peek().is_some()
+}
+
+/// Round 43 — the focus sound playing now; subscribes the caller (the toolbar's stop button).
+pub fn amb_now() -> Option<Ambient> {
+    AMB()
+}
+
+/// Round 43 — stop the focus sound (the toolbar's button).
+pub fn amb_off() {
+    amb_stop();
 }
 
 /// "Play during focus sessions" on / off. Off: what plays now plays on past the session's end.

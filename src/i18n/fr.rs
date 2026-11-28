@@ -456,7 +456,7 @@ pub static LOCALE: Locale = Locale {
         backdrop: "Arrière-plan",
         bd_glow: "Lueur",
         bd_plain: "Uni",
-        bd_photo: "Photo",
+        bd_photo: "Fichier",
         choose_photo: "Choisir…",
         remove_photo: "Retirer",
         photo_failed: "Impossible d’utiliser cette photo",
@@ -1010,6 +1010,11 @@ pub static LOCALE: Locale = Locale {
         qc_add_title: "Ajouter un titre",
         qc_save: "Enregistrer",
         qc_more: "Plus d’options",
+        ob_fx_q: "Ajouter un effet vivant ?",
+        ob_fx_hint: "De l’eau, de la fumée ou un orage autour du verre. À changer ou désactiver à tout moment dans Réglages → Effets.",
+        pal_guide: [("13:45", "heure exacte, avec deux-points"), ("demain · vendredi · 5 déc", "le jour"), ("1h · 30min", "la durée"), ("!! · !!!", "important · urgent"), ("chaque lundi", "se répète"), ("#travail", "dans le calendrier de ce nom"), ("tâche …", "une tâche plutôt qu’un événement")],
+        pal_guide_show: "Comment écrire",
+        pal_guide_hide: "Masquer",
     },
     // Standalone (titles): capitalised. In-phrase forms below stay lowercase.
     months: [

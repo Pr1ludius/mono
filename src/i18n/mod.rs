@@ -1343,6 +1343,16 @@ pub struct Tr {
     pub qc_save: &'static str,
     /// Its grabber: what pulling it up does (VoiceOver, tooltip).
     pub qc_more: &'static str,
+    // ---- Round 43 ----
+    /// First run: the living-effect step (none / water / smoke / storm).
+    pub ob_fx_q: &'static str,
+    pub ob_fx_hint: &'static str,
+    /// ⌘K with an empty field: how to write a line, (what to type, what it does). The last
+    /// pair (a task) shows only while the to-do list is on. Every example must parse.
+    pub pal_guide: [(&'static str, &'static str); 7],
+    /// Its fold: the title while folded ("How to write"), and the button that folds it.
+    pub pal_guide_show: &'static str,
+    pub pal_guide_hide: &'static str,
 }
 
 impl Tr {
