@@ -17,3 +17,6 @@ mono-update.key*
 .claude/
 .wrangler/
 node_modules/
+
+# The update files that are online (dl/publish.sh fills it; see dl/README.md)
+dl/public/
