@@ -44,8 +44,20 @@ jobs:
         run: |
           if (-not (Get-Command makensis -ErrorAction SilentlyContinue)) {
             $dir = Join-Path ${env:ProgramFiles(x86)} 'NSIS'
-            if (-not (Test-Path (Join-Path $dir 'makensis.exe'))) { choco install nsis -y --no-progress }
+            $exe = Join-Path $dir 'makensis.exe'
+            # Chocolatey's servers now and then refuse a runner or time out. Three tries; and
+            # if NSIS still isn't there, this step fails and says so. (It used to pass, and the
+            # next step then failed at once for want of makensis: v0.1.1's first run.)
+            for ($i = 1; $i -le 3 -and -not (Test-Path $exe); $i++) {
+              if ($i -gt 1) { Start-Sleep -Seconds (20 * $i) }
+              choco install nsis -y --no-progress
+            }
+            if (-not (Test-Path $exe)) {
+              Write-Output '::error title=NSIS::NSIS could not be installed: Chocolatey failed three times. Run the failed jobs again.'
+              exit 1
+            }
             $dir | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding utf8
+            $global:LASTEXITCODE = 0
           }
       - id: stage
         name: Get Mono.exe from the latest release
