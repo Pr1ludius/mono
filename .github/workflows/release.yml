@@ -138,7 +138,10 @@ jobs:
   windows:
     name: Windows app
     needs: version
-    runs-on: windows-latest
+    # Windows Server 2022, not windows-latest (2025): its image has NSIS in it. On 2025 NSIS has to
+    # come from Chocolatey at build time, which failed for v0.1.1 and v0.1.2 (the step below is
+    # kept for the day this image goes).
+    runs-on: windows-2022
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
