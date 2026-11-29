@@ -48,9 +48,13 @@ APP=dist-desktop/Mono.app
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp "$BIN" "$APP/Contents/MacOS/Mono"
-cp assets/icon/Mono.icns "$APP/Contents/Resources/Mono.icns"
-# The dark icon: Mono puts it in the Dock while macOS is dark (src/desktop.rs, `app_icon`).
+# The bundle's own icon is the dark one (CFBundleIconFile below): what the disk image, Finder,
+# Launchpad, Spotlight and the Dock show before Mono has ever run.
 cp assets/icon/MonoDark.icns "$APP/Contents/Resources/MonoDark.icns"
+# The light icon: Mono puts it in the Dock, and on its bundle, while macOS is light
+# (src/desktop.rs, `app_icon`). Both files keep these names: Mono and its Dock tile plug-in
+# load them by name, and after an update the Dock still runs the earlier plug-in for a while.
+cp assets/icon/Mono.icns "$APP/Contents/Resources/Mono.icns"
 # Each sound pack's reminder and morning-summary sound, for notifications that macOS shows
 # while Mono is closed (src/mac_notify.rs, `pack_file`; how they were made: src/sound.rs).
 cp assets/sounds/mono-*.caf "$APP/Contents/Resources/"
@@ -59,9 +63,9 @@ mkdir -p "$APP/Contents/Resources/ambient"
 cp assets/sounds/ambient/*.m4a "$APP/Contents/Resources/ambient/"
 # The licence and the name and icon terms travel with the app (GPL §4 and §7; NOTICE.md).
 cp LICENSE NOTICE.md "$APP/Contents/Resources/"
-# The Dock tile plug-in: the Dock runs it to show MonoDark.icns while macOS is dark, also while
+# The Dock tile plug-in: the Dock runs it to show Mono.icns while macOS is light, also while
 # Mono is quit (packaging/macos/dock-tile/, docs/RELEASING.md). Needs clang (the Command Line
-# Tools); without it Mono is built without the plug-in (the Dock then shows the light icon
+# Tools); without it Mono is built without the plug-in (the Dock then shows the dark icon
 # while Mono is quit). MONO_REQUIRE_DOCKTILE=1 (the release workflow) makes that an error.
 DOCKTILE_KEY=""
 if bash packaging/macos/dock-tile/build.sh "$APP/Contents/PlugIns/MonoDockTile.docktileplugin" "$VERSION"; then
@@ -72,7 +76,7 @@ else
     echo "error: the Dock tile plug-in could not be built" >&2
     exit 1
   fi
-  echo "warning: the Dock tile plug-in could not be built; the Dock shows the light icon while Mono is quit" >&2
+  echo "warning: the Dock tile plug-in could not be built; the Dock shows the dark icon while Mono is quit" >&2
 fi
 cat > "$APP/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
@@ -85,7 +89,7 @@ cat > "$APP/Contents/Info.plist" <<PLIST
   <key>CFBundleVersion</key><string>$VERSION</string>
   <key>CFBundleShortVersionString</key><string>$VERSION</string>
   <key>CFBundleExecutable</key><string>Mono</string>
-  <key>CFBundleIconFile</key><string>Mono</string>
+  <key>CFBundleIconFile</key><string>MonoDark</string>
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>LSMinimumSystemVersion</key><string>11.0</string>
   <key>NSHighResolutionCapable</key><true/>
@@ -96,7 +100,7 @@ cat > "$APP/Contents/Info.plist" <<PLIST
 PLIST
 # codesign refuses a bundle with Finder info, resource forks or similar extended attributes
 # ("resource fork, Finder information, or similar detritus not allowed"). They can come with
-# a copied file, or from a Mono running from this same path: while macOS is dark it gives its
+# a copied file, or from a Mono running from this same path: while macOS is light it gives its
 # bundle a custom icon, an "Icon\r" file plus Finder info (src/desktop.rs, `bundle_icon`).
 # Strip them all; the attributes macOS protects (com.apple.provenance) stay, and codesign
 # accepts those.

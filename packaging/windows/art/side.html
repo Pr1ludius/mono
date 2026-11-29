@@ -1,0 +1,69 @@
+<!doctype html>
+<!-- The installer's side picture (the Welcome page's left part). render.py turns this page
+     into side.bmp; see its notes. 170 x 314 CSS px, rendered at 3x.
+     ?icon=light shows the light app icon instead of the dark one.
+     The right edge must end in the plain background colour (#060914): the page's text part
+     beside it is painted in exactly that colour, and the installer may crop a few percent off
+     both sides (installer.nsi, SmoothImage). So nothing that matters sits in the outer 12%. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Mono installer: side picture</title>
+<style>
+  html, body { margin: 0; background: #060914; }
+  .art {
+    position: relative; width: 170px; height: 314px; overflow: hidden; background: #060914;
+    font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "Inter", "Segoe UI", system-ui, sans-serif;
+  }
+  /* Soft washes of light, the website's dark-mode blue and violet. */
+  .wash { position: absolute; border-radius: 50%; filter: blur(34px); }
+  .w1 { left: -70px; top: -50px; width: 190px; height: 190px; background: #0B5BD6; opacity: .62; }
+  .w2 { left: -36px; top: 150px; width: 170px; height: 190px; background: #5B3FE0; opacity: .46; }
+  .w3 { left: 34px; top: 52px; width: 96px; height: 96px; background: #2F7BFF; opacity: .30; filter: blur(26px); }
+  /* Everything of the washes ends before the right edge. */
+  .edge { position: absolute; inset: 0; background: linear-gradient(90deg, rgba(6, 9, 20, 0) 22%, rgba(6, 9, 20, .3) 44%, rgba(6, 9, 20, .72) 64%, rgba(6, 9, 20, .94) 80%, #060914 90%); }
+  .floor { position: absolute; inset: 0; background: linear-gradient(180deg, rgba(6, 9, 20, 0) 62%, rgba(6, 9, 20, .9) 100%); }
+
+  .icon { position: absolute; left: 31px; top: 34px; width: 108px; height: 108px; filter: drop-shadow(0 10px 18px rgba(0, 0, 0, .55)); }
+  .word { position: absolute; left: 0; right: 0; top: 148px; text-align: center; color: #F4F6FB; font-size: 22px; font-weight: 590; letter-spacing: -.02em; }
+
+  /* A piece of a day: glass event blocks and the red "now" line, as in the app. They are as
+     wide as the icon's squircle (41 to 129 px); the now line starts a little before them. */
+  .day { position: absolute; left: 0; top: 198px; width: 170px; height: 104px; -webkit-mask-image: linear-gradient(180deg, #000 34%, rgba(0, 0, 0, .1) 100%); mask-image: linear-gradient(180deg, #000 34%, rgba(0, 0, 0, .1) 100%); }
+  .ev { position: absolute; left: 41px; width: 88px; border-radius: 7px; overflow: hidden; background: linear-gradient(180deg, rgba(255, 255, 255, .17), rgba(255, 255, 255, .06)); box-shadow: inset 0 0 0 .5px rgba(255, 255, 255, .22), inset 0 1px 0 rgba(255, 255, 255, .2); }
+  .ev::before { content: ""; position: absolute; left: 0; top: 0; bottom: 0; width: 3.5px; background: var(--c); }
+  .ev::after { content: ""; position: absolute; inset: 0; background: var(--c); opacity: .2; }
+  .ev i { position: absolute; left: 10px; height: 3px; border-radius: 2px; background: rgba(255, 255, 255, .62); }
+  .ev i + i { background: rgba(255, 255, 255, .28); }
+  .e1 { top: 0; height: 30px; --c: #0091FF; }
+  .e2 { top: 35px; height: 40px; --c: #6D7CFF; }
+  .e3 { top: 80px; height: 24px; --c: #30D158; }
+  .now { position: absolute; left: 31px; width: 98px; top: 52px; height: 1.5px; border-radius: 1px; background: #FF4245; box-shadow: 0 0 6px rgba(255, 66, 69, .8); }
+  .now::before { content: ""; position: absolute; left: 0; top: -3px; width: 7.5px; height: 7.5px; border-radius: 50%; background: #FF4245; box-shadow: 0 0 7px rgba(255, 66, 69, .8); }
+
+  /* A little grain, so the dark gradients don't band in 24-bit colour; none over the plain edge. */
+  .grain { position: absolute; inset: 0; width: 100%; height: 100%; mix-blend-mode: overlay; opacity: .2; -webkit-mask-image: linear-gradient(90deg, #000 58%, transparent 86%); mask-image: linear-gradient(90deg, #000 58%, transparent 86%); }
+</style>
+</head>
+<body>
+<div class="art">
+  <div class="wash w1"></div>
+  <div class="wash w2"></div>
+  <div class="wash w3"></div>
+  <div class="edge"></div>
+  <div class="floor"></div>
+  <img class="icon" id="icon" alt="" src="../../../assets/icon/icon-dark.svg">
+  <div class="word">Mono</div>
+  <div class="day">
+    <div class="ev e1"><i style="top: 8px; width: 40px"></i><i style="top: 16px; width: 24px"></i></div>
+    <div class="ev e2"><i style="top: 9px; width: 52px"></i><i style="top: 17px; width: 30px"></i></div>
+    <div class="ev e3"><i style="top: 8px; width: 34px"></i></div>
+    <div class="now"></div>
+  </div>
+  <svg class="grain" xmlns="http://www.w3.org/2000/svg"><filter id="n"><feTurbulence type="fractalNoise" baseFrequency="1.1" numOctaves="2" seed="11" stitchTiles="stitch"/><feColorMatrix type="saturate" values="0"/></filter><rect width="100%" height="100%" filter="url(#n)"/></svg>
+</div>
+<script>
+  if (new URLSearchParams(location.search).get('icon') === 'light') document.getElementById('icon').src = '../../../assets/icon/icon.svg';
+</script>
+</body>
+</html>

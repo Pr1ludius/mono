@@ -1,6 +1,8 @@
 //! Build script. A Windows (MSVC) build embeds the app icon and the version details into
 //! Mono.exe, so Explorer, the taskbar, the window and Task Manager show "Mono" with its icon
-//! (dioxus also picks the icon up for the window: resource 32512). Round 19 — every build
+//! (dioxus also picks the icon up for the window: resource 32512). The icon is the dark one,
+//! assets/icon/MonoDark.ico; the light one is carried inside the program for a light taskbar
+//! (src/win.rs, `LIGHT_ICO`). Round 19 — every build
 //! (web too) takes this version's release notes, `release-notes/<version>.json`, when there
 //! are some (src/update/whats_new.rs).
 //!
@@ -12,9 +14,13 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+/// Mono.exe's own icon, in assets/icon/: the dark variant (what Explorer, the Start menu and a
+/// pinned taskbar button show, also before Mono has ever run).
+const APP_ICON: &str = "MonoDark.ico";
+
 fn main() {
     println!("cargo:rerun-if-changed=build.rs");
-    println!("cargo:rerun-if-changed=assets/icon/Mono.ico");
+    println!("cargo:rerun-if-changed=assets/icon/{APP_ICON}");
     println!("cargo:rerun-if-env-changed=RC");
     println!("cargo:rerun-if-env-changed=MONO_REQUIRE_ICON");
     // The app's version may come from the release workflow instead of Cargo.toml (src/update.rs).
@@ -66,7 +72,7 @@ fn windows_resources() {
     };
     let script = out.join("mono.rc");
     let res = out.join("mono.res");
-    if std::fs::write(&script, resource_script(&manifest.join("assets").join("icon").join("Mono.ico"))).is_err() {
+    if std::fs::write(&script, resource_script(&manifest.join("assets").join("icon").join(APP_ICON))).is_err() {
         fail("could not write the resource script: Mono.exe gets no icon.");
         return;
     }

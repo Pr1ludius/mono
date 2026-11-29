@@ -1,0 +1,130 @@
+# Checks the Windows installer (packaging/windows/installer.nsi) on a real Windows, without
+# building Mono: it packs the Mono.exe of the latest release.
+#
+#   a push or pull request that touches packaging/windows/   → runs
+#   Actions → Installer check → Run workflow                 → the same, by hand
+#
+# What it does: compiles the installer (so a mistake in the script shows here, not on release
+# day), installs it without a window, checks the files, the shortcut and the registry,
+# uninstalls it and checks that nothing is left (packaging/windows/check/check-install.ps1).
+# Then, best effort and never failing the run, it opens the installer normally, clicks
+# through it and keeps a picture of each page (packaging/windows/check/screenshots.ps1).
+# The pictures and the built Mono-Windows-Setup.exe are in the run's "installer-check"
+# artifact: look at them after changing the installer's look. See docs/RELEASING.md,
+# "The Windows installer".
+name: Installer check
+
+on:
+  push:
+    paths:
+      - "packaging/windows/**"
+      - ".github/workflows/installer-check.yml"
+  pull_request:
+    paths:
+      - "packaging/windows/**"
+      - ".github/workflows/installer-check.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: installer-check-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    name: Build, install, uninstall
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Make sure NSIS is there
+        shell: pwsh
+        run: |
+          if (-not (Get-Command makensis -ErrorAction SilentlyContinue)) {
+            $dir = Join-Path ${env:ProgramFiles(x86)} 'NSIS'
+            if (-not (Test-Path (Join-Path $dir 'makensis.exe'))) { choco install nsis -y --no-progress }
+            $dir | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding utf8
+          }
+      - id: stage
+        name: Get Mono.exe from the latest release
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $url = 'https://github.com/Pr1ludius/mono/releases/latest/download/Mono-Windows.zip'
+          Invoke-WebRequest -Uri $url -OutFile Mono-Windows.zip -MaximumRetryCount 3 -RetryIntervalSec 5
+          Expand-Archive -Path Mono-Windows.zip -DestinationPath stage
+          # The zip holds one folder, Mono, with what the installer packs.
+          foreach ($f in 'Mono.exe', 'LICENSE.txt', 'NOTICE.txt') {
+            if (-not (Test-Path "stage\Mono\$f")) { Write-Output "::error::$f is not in Mono-Windows.zip"; Get-ChildItem -Recurse stage; exit 1 }
+          }
+          if (-not (Get-ChildItem stage\Mono\ambient\*.m4a -ErrorAction SilentlyContinue)) { Write-Output '::error::no ambient\*.m4a in Mono-Windows.zip'; exit 1 }
+          # The version the installer is labelled with: this checkout's (Cargo.toml).
+          $version = (Select-String -Path Cargo.toml -Pattern '^version = "(.*)"$' | Select-Object -First 1).Matches[0].Groups[1].Value
+          if (-not $version) { Write-Output '::error::No version in Cargo.toml'; exit 1 }
+          "version=$version" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          "number=$(($version -split '-')[0])" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+      - name: Check the installer's pictures
+        shell: pwsh
+        run: |
+          # NSIS (Windows' LoadImage) takes only plain bitmaps: a 40-byte header, 24 bits per
+          # pixel, no compression, rows bottom-up (packaging/windows/art/render.py).
+          $bad = $false
+          foreach ($name in 'side', 'header') {
+            $file = "packaging\windows\art\$name.bmp"
+            $b = [System.IO.File]::ReadAllBytes($file)
+            $header = [BitConverter]::ToInt32($b, 14); $width = [BitConverter]::ToInt32($b, 18); $height = [BitConverter]::ToInt32($b, 22)
+            $bits = [BitConverter]::ToInt16($b, 28); $compression = [BitConverter]::ToInt32($b, 30)
+            Write-Output "${file}: $width x $height, $bits bits, header $header bytes, compression $compression"
+            if ($b[0] -ne 0x42 -or $b[1] -ne 0x4D -or $header -ne 40 -or $bits -ne 24 -or $compression -ne 0 -or $width -le 0 -or $height -le 0) {
+              Write-Output "::error file=packaging/windows/art/$name.bmp::Not a 24-bit uncompressed bottom-up BMP with a 40-byte header: render it again with packaging/windows/art/render.py"
+              $bad = $true
+            }
+          }
+          if ($bad) { exit 1 }
+      - name: Build the installer
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path out | Out-Null
+          makensis /V3 /INPUTCHARSET UTF8 `
+            "/DVERSION=${{ steps.stage.outputs.version }}" `
+            "/DVERSION_NUM=${{ steps.stage.outputs.number }}" `
+            "/DSTAGE=$PWD\stage\Mono" `
+            "/DOUTFILE=$PWD\out\Mono-Windows-Setup.exe" `
+            packaging\windows\installer.nsi | Tee-Object -Variable log
+          $code = $LASTEXITCODE
+          # The compiler's warnings, where the run's page shows them.
+          $log | Where-Object { "$_" -match '^\s*(warning|\d+ warnings?)\b' } | ForEach-Object { Write-Output "::warning title=makensis::$_" }
+          if ($code -ne 0) { Write-Output '::error::makensis failed: see the log above.'; exit $code }
+          Get-ChildItem out
+      - name: Install and uninstall without a window
+        shell: pwsh
+        run: |
+          & packaging\windows\check\check-install.ps1 -Setup out\Mono-Windows-Setup.exe -Stage stage\Mono -Version "${{ steps.stage.outputs.version }}"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Pictures of each page (best effort)
+        if: always() && hashFiles('out/Mono-Windows-Setup.exe') != ''
+        continue-on-error: true
+        shell: pwsh
+        run: |
+          # Windows PowerShell: it has the drawing and window classes the script uses.
+          powershell -NoProfile -ExecutionPolicy Bypass -File packaging\windows\check\screenshots.ps1 -Setup out\Mono-Windows-Setup.exe -Out shots
+          if (Test-Path shots\notes.txt) {
+            $notes = Get-Content shots\notes.txt
+            "### Installer pictures`n`nIn this run's **installer-check** artifact.`n`n``````text" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+            $notes | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+            '```' | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+            $notes | Where-Object { $_ -like 'PROBLEM:*' } | ForEach-Object { Write-Output "::warning title=Installer pictures::$_" }
+          } else {
+            Write-Output '::warning title=Installer pictures::The script left no notes: no pictures this time.'
+          }
+          exit 0
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: installer-check
+          path: |
+            out/Mono-Windows-Setup.exe
+            shots/**
+          if-no-files-found: warn

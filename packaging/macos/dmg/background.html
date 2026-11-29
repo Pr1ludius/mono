@@ -1,0 +1,163 @@
+<!doctype html>
+<!--
+  The picture behind the icons in Mono's disk image (Mono-macOS.dmg). render.sh turns this page
+  into background.png (1x) and background@2x.png; build.sh joins the two into the TIFF Finder shows.
+
+  The page is 660 x 428 points: the size of the Finder window with its title bar (settings.py,
+  WINDOW). Finder pins the picture to the top left of the window's content and never scales it,
+  so the top 400 points are what is seen and the rest lies below the window's edge.
+
+  Finder draws the two icons and their names itself. Where they land (settings.py has the same
+  numbers; change them together):
+    Mono          icon centre (190, 204)
+    Applications  icon centre (470, 204)
+    icons are 128 points; a name's line is centred about 83 points below its icon's centre.
+  The names are always drawn in black here: Finder shows a window that has a picture in its
+  light look, also while macOS is dark (README.md, "The names under the icons"). So the lowest
+  part of each tile is a lighter, frosted strip of the same glass (.shelf) for the name to lie
+  on, and nothing dark may come under a name.
+-->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Mono disk image background</title>
+<style>
+  :root {
+    /* The website's dark theme (site/style.css): the page colour and its two colour lights. */
+    --bg: #060914;
+    --blue: #0B5BD6;
+    --violet: #5B3FE0;
+    --fg: #F4F6FB;
+    --icon-y: 204px;
+  }
+  html, body { margin: 0; width: 660px; height: 428px; overflow: hidden; background: var(--bg); }
+  body {
+    position: relative;
+    font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "Helvetica Neue", sans-serif;
+    -webkit-font-smoothing: antialiased;
+    color: var(--fg);
+  }
+
+  /* ---------- The room: colour lights on a deep blue-black ---------- */
+  .light { position: absolute; border-radius: 50%; }
+  .l-blue   { left: -210px; top: 150px; width: 560px; height: 470px; background: var(--blue); opacity: .56; filter: blur(70px); }
+  .l-violet { left: 330px; top: -230px; width: 560px; height: 440px; background: var(--violet); opacity: .58; filter: blur(70px); }
+  .l-sky    { left: 150px; top: 250px; width: 300px; height: 200px; background: #2E9BFF; opacity: .2; filter: blur(60px); }
+  .l-rose   { left: 470px; top: 250px; width: 260px; height: 200px; background: #8A4BFF; opacity: .22; filter: blur(60px); }
+  /* A soft fall-off towards the edges keeps the middle the brightest place. */
+  .shade {
+    position: absolute; inset: 0;
+    background:
+      radial-gradient(120% 90% at 50% 46%, rgba(6, 9, 20, 0) 40%, rgba(6, 9, 20, .55) 100%),
+      linear-gradient(180deg, rgba(6, 9, 20, .5), rgba(6, 9, 20, 0) 26%);
+  }
+  /* Fine grain: the long dark gradients would show steps without it. */
+  .grain { position: absolute; inset: 0; width: 100%; height: 100%; opacity: .3; mix-blend-mode: soft-light; }
+
+  /* ---------- The words ---------- */
+  h1 {
+    position: absolute; left: 0; right: 0; top: 37px; margin: 0;
+    text-align: center; font-weight: 600; font-size: 25px; line-height: 30px; letter-spacing: -.022em;
+    text-shadow: 0 1px 12px rgba(6, 9, 20, .35);
+  }
+  h1 .to { color: rgba(244, 246, 251, .66); font-weight: 500; }
+  .sub {
+    position: absolute; left: 0; right: 0; top: 71px; margin: 0;
+    text-align: center; font-size: 13px; line-height: 18px; letter-spacing: -.003em;
+    color: rgba(244, 246, 251, .7);
+  }
+  .foot {
+    position: absolute; left: 0; right: 0; top: 352px; margin: 0;
+    text-align: center; font-size: 11.5px; line-height: 16px; letter-spacing: .01em;
+    color: rgba(244, 246, 251, .5);
+  }
+
+  /* ---------- A glass tile under each icon ---------- */
+  .tile {
+    position: absolute; top: calc(var(--icon-y) - 78px); width: 176px; height: 180px; margin-left: -88px;
+    border-radius: 36px; overflow: hidden;
+    background: linear-gradient(180deg, rgba(255, 255, 255, .17), rgba(255, 255, 255, .06));
+    -webkit-backdrop-filter: blur(28px) saturate(125%);
+    backdrop-filter: blur(28px) saturate(125%);
+    box-shadow:
+      inset 0 1px 0 rgba(255, 255, 255, .22),
+      0 26px 50px rgba(2, 4, 12, .5),
+      0 2px 8px rgba(2, 4, 12, .35);
+  }
+  /* The fine light rim: bright at the top left, gone in the middle, faint at the bottom right. */
+  .tile::before {
+    content: ""; position: absolute; inset: 0; border-radius: inherit; padding: 1.25px; z-index: 2;
+    background: linear-gradient(135deg, rgba(255, 255, 255, .75), rgba(255, 255, 255, 0) 32%, rgba(255, 255, 255, 0) 68%, rgba(255, 255, 255, .5));
+    -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+    -webkit-mask-composite: xor;
+    mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0);
+  }
+  /* A pool of light behind the icon, so a dark icon keeps its outline. */
+  .tile::after {
+    content: ""; position: absolute; left: 16px; top: 22px; width: 144px; height: 116px; border-radius: 50%;
+    background: radial-gradient(closest-side, rgba(255, 255, 255, .17), rgba(255, 255, 255, 0)); filter: blur(10px);
+  }
+  .t-mono { left: 190px; --shelf-a: #B4C3F0; --shelf-b: #A0B1E4; }
+  .t-apps { left: 470px; --shelf-a: #C5BBF3; --shelf-b: #B1A6E7; }
+
+  /* The shelf a name lies on: the tile's lowest 38 points, in the tile's own colour but light,
+     as if the glass were frosted there. Finder's line of text is centred 83 points below the
+     icon's centre, which is the middle of the shelf. The name is black (README.md), so the
+     shelf has to stay light: render.sh checks the contrast of what it rendered. */
+  .shelf {
+    position: absolute; left: 0; right: 0; bottom: 0; height: 38px;
+    background:
+      linear-gradient(102deg, rgba(255, 255, 255, .26), rgba(255, 255, 255, 0) 46%),
+      linear-gradient(180deg, var(--shelf-a), var(--shelf-b));
+    box-shadow:
+      inset 0 1px 0 rgba(255, 255, 255, .55),
+      0 -1px 0 rgba(2, 4, 12, .18),
+      0 -10px 18px rgba(2, 4, 12, .12);
+  }
+
+  /* ---------- The arrow ---------- */
+  .arrow { position: absolute; left: 285px; top: calc(var(--icon-y) - 30px); width: 88px; height: 60px; overflow: visible; }
+</style>
+</head>
+<body>
+  <div class="light l-blue"></div>
+  <div class="light l-violet"></div>
+  <div class="light l-sky"></div>
+  <div class="light l-rose"></div>
+  <div class="shade"></div>
+  <svg class="grain" aria-hidden="true">
+    <filter id="grain" x="0" y="0" width="100%" height="100%">
+      <feTurbulence type="fractalNoise" baseFrequency="1.1" numOctaves="2" seed="7" stitchTiles="stitch"/>
+      <feColorMatrix type="matrix" values="0 0 0 0 .5  0 0 0 0 .5  0 0 0 0 .5  .9 .9 .9 0 -.95"/>
+    </filter>
+    <rect width="100%" height="100%" filter="url(#grain)"/>
+  </svg>
+
+  <h1>Drag Mono <span class="to">to</span> Applications</h1>
+  <p class="sub">Then open it from your Applications folder.</p>
+
+  <div class="tile t-mono"><div class="shelf"></div></div>
+  <div class="tile t-apps"><div class="shelf"></div></div>
+
+  <svg class="arrow" viewBox="0 0 88 60" aria-hidden="true">
+    <defs>
+      <linearGradient id="a-line" gradientUnits="userSpaceOnUse" x1="8" x2="70" y1="30" y2="30">
+        <stop offset="0" stop-color="#FFFFFF" stop-opacity=".34"/>
+        <stop offset=".5" stop-color="#FFFFFF" stop-opacity=".8"/>
+        <stop offset="1" stop-color="#FFFFFF" stop-opacity="1"/>
+      </linearGradient>
+      <filter id="a-glow" x="-40%" y="-120%" width="180%" height="340%">
+        <feGaussianBlur stdDeviation="7"/>
+      </filter>
+    </defs>
+    <!-- The glow first, then the line and its head. -->
+    <g fill="none" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M10 30 H70 M56 16 L72 30 L56 44" stroke="#59A8FF" stroke-width="7" opacity=".75" filter="url(#a-glow)"/>
+      <path d="M8 30 H70" stroke="url(#a-line)" stroke-width="4.5"/>
+      <path d="M57 16 L72 30 L57 44" stroke="#FFFFFF" stroke-width="4.5"/>
+    </g>
+  </svg>
+
+  <p class="foot">monocalendar.app</p>
+</body>
+</html>

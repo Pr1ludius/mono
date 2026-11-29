@@ -5,9 +5,10 @@
     python3 assets/icon/make_ico.py dark        # MonoDark.ico, from MonoDark.icns / icon-dark-1024.png
 
 Needs macOS `iconutil` and `sips`; pure standard library otherwise. build.rs embeds the
-result into Mono.exe (Explorer, taskbar, Start menu, window icon); the release installer
-uses it too. Mono.exe carries MonoDark.ico as well and gives its windows that one while the
-Windows taskbar is dark (src/win.rs).
+dark one, MonoDark.ico, into Mono.exe (Explorer, taskbar, Start menu, window icon); the
+release installer must name the same one (APP_ICON in packaging/windows/installer.nsi).
+Mono.exe carries the light Mono.ico as well and gives its windows that one while the Windows
+taskbar is light (src/win.rs).
 
 Sizes: 16 and 32 are the pixel-snapped small artwork from Mono.icns, 20 and 24 are scaled
 from the small 32, and 40-256 from icon-1024.png. Windows icons fill their square, unlike the

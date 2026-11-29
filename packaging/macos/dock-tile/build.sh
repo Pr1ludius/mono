@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Builds MonoDockTile.docktileplugin, Mono's Dock tile plug-in (see MonoDockTile.m): the dark
-# icon in the Dock while macOS is dark, also while Mono is quit.
+# Builds MonoDockTile.docktileplugin, Mono's Dock tile plug-in (see MonoDockTile.m): the light
+# icon in the Dock while macOS is light, also while Mono is quit.
 #   packaging/macos/dock-tile/build.sh <path>/MonoDockTile.docktileplugin [version]
 # build-desktop.sh puts it in Mono.app/Contents/PlugIns. Universal (Apple silicon + Intel)
 # where the SDK has both, macOS 11+, ad-hoc signed. Needs clang and the macOS SDK — the

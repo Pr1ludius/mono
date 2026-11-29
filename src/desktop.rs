@@ -327,6 +327,11 @@ window.__monoShown=(v)=>{if(off===!v)return;off=!v;document.dispatchEvent(new Ev
             .with_custom_event_handler(|ev, _| {
                 if let dioxus::desktop::tao::event::Event::NewEvents(dioxus::desktop::tao::event::StartCause::Init) = ev {
                     crate::login_item::note_launch();
+                    // The Dock shows the bundle's dark icon while Mono starts. In light mode
+                    // hand it the light one now (the earliest the app can), not only once the
+                    // page has loaded; `follow_system` takes over from there.
+                    #[cfg(target_os = "macos")]
+                    app_icon::refresh();
                 }
             });
         #[cfg(target_os = "macos")]
@@ -810,24 +815,163 @@ window.__monoShown=(v)=>{if(off===!v)return;off=!v;document.dispatchEvent(new Ev
     //
     // The Dock and the taskbar are system UI: the icon follows the system, not Mono's own theme.
 
-    /// Should the app icon be the dark one (assets/icon/MonoDark.icns)? On a Mac: while macOS
-    /// is in dark mode (`AppleInterfaceStyle` = "Dark", also when Appearance is Auto), or while
-    /// System Settings → Appearance → "Icon & widget style" asks for dark icons (macOS 26+:
-    /// `AppleIconAppearanceTheme` = "RegularDark" for Dark; "ClearDark" / "TintedDark").
+    /// Should the app icon be the dark one (assets/icon/MonoDark.icns, the one built into the
+    /// app)? On a Mac: while macOS is in dark mode (`AppleInterfaceStyle` = "Dark", also when
+    /// Appearance is Auto), or while System Settings → Appearance → "Icon & widget style" asks
+    /// for dark icons (macOS 26+: `AppleIconAppearanceTheme` = "RegularDark" for Dark;
+    /// "ClearDark" / "TintedDark"). Otherwise Mono switches itself to the light one.
     #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
     fn wants_dark_icon(interface_style: Option<&str>, icon_theme: Option<&str>) -> bool {
         interface_style.is_some_and(|s| s.eq_ignore_ascii_case("dark")) || icon_theme.is_some_and(|t| t.ends_with("Dark"))
     }
 
-    /// Must Mono.app's custom icon change (macOS, `app_icon::bundle_icon`)? Dark: put Mono's
-    /// dark one on, unless a custom icon is there already (Mono's, or one the user chose).
-    /// Light: take it off, but only Mono's own.
+    /// What the Dock shows while Mono runs (macOS, `app_icon::refresh`).
     #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
-    fn custom_icon_must_change(dark: bool, present: bool, ours: bool) -> bool {
-        if dark {
-            !present
-        } else {
-            ours
+    #[derive(Clone, Copy, PartialEq, Eq, Debug)]
+    enum DockIcon {
+        /// No image of Mono's own: the Dock draws the bundle's (dark) icon, in the system's
+        /// icon style.
+        Bundle,
+        /// MonoDark.icns, set explicitly: the Dock may still hold the bundle's light custom
+        /// icon from when Mono started.
+        Dark,
+        /// Mono.icns.
+        Light,
+    }
+
+    impl DockIcon {
+        /// The .icns in Mono's Resources to hand the Dock (None: no image of Mono's own,
+        /// which gives the bundle's icon back).
+        #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+        fn icns(self) -> Option<&'static str> {
+            match self {
+                DockIcon::Bundle => None,
+                DockIcon::Dark => Some("MonoDark"),
+                DockIcon::Light => Some("Mono"),
+            }
+        }
+    }
+
+    /// The Dock's icon for the system's look. `carried_custom`: Mono's own custom icon has
+    /// been on the bundle during this run (`bundle_icon::was_custom`).
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+    fn dock_icon(dark: bool, carried_custom: bool) -> DockIcon {
+        match (dark, carried_custom) {
+            (false, _) => DockIcon::Light,
+            (true, true) => DockIcon::Dark,
+            (true, false) => DockIcon::Bundle,
+        }
+    }
+
+    /// Must the Dock get another image? `was`: what Mono last gave it (None: nothing so far,
+    /// so it shows the bundle's icon and `Bundle` needs no call).
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+    fn dock_icon_must_change(was: Option<DockIcon>, want: DockIcon) -> bool {
+        match was {
+            Some(was) => was != want,
+            None => want != DockIcon::Bundle,
+        }
+    }
+
+    /// What sits on Mono.app as its custom icon (the "Icon\r" file that Finder's Get Info
+    /// writes too), told apart by the marks Mono leaves on that file (macOS,
+    /// `app_icon::bundle_icon`).
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+    #[derive(Clone, Copy, PartialEq, Eq, Debug)]
+    enum CustomIcon {
+        /// None: the bundle shows its own icon, the dark one.
+        Absent,
+        /// Mono's light one, put there in light mode.
+        Light,
+        /// Mono 0.1.0's dark one. Its bundle icon was the light one, so in dark mode it gave
+        /// itself the dark icon. Still Mono's own to change: redundant now in dark mode,
+        /// wrong in light mode.
+        OldDark,
+        /// Someone else's (Finder → Get Info): never replaced or removed.
+        Foreign,
+    }
+
+    impl CustomIcon {
+        /// Did Mono put it there (this version or 0.1.0)?
+        #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+        fn is_monos(self) -> bool {
+            matches!(self, CustomIcon::Light | CustomIcon::OldDark)
+        }
+    }
+
+    /// From what is on the "Icon\r" file. The light mark wins over the old dark one (Mono
+    /// only ever sets it on a light icon it has just written). `pending`: the file has no
+    /// mark, but Mono's write of the light icon was cut short right where this file was made
+    /// (`icon_write_covers`): the system writes a new "Icon\r" file each time, without any
+    /// mark, and Mono can only mark it afterwards. Without this, such an icon would count as
+    /// someone else's and stay for ever.
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+    fn custom_icon_kind(present: bool, light_mark: bool, old_dark_mark: bool, pending: bool) -> CustomIcon {
+        match (present, light_mark, old_dark_mark, pending) {
+            (false, ..) => CustomIcon::Absent,
+            (true, true, ..) => CustomIcon::Light,
+            (true, false, true, _) => CustomIcon::OldDark,
+            (true, false, false, true) => CustomIcon::Light,
+            (true, false, false, false) => CustomIcon::Foreign,
+        }
+    }
+
+    /// Did the write Mono announced at `started` (seconds since 1970, the value of the
+    /// pending mark on Mono.app) make the "Icon\r" file born at `icon_born`? Only a file
+    /// made within the minute after it: an icon someone gave Mono.app at any other time is
+    /// theirs, also while a stale pending mark is still around. Unknown times: no.
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+    fn icon_write_covers(started: Option<u64>, icon_born: Option<u64>) -> bool {
+        match (started, icon_born) {
+            // Two seconds of slack for clocks with whole seconds.
+            (Some(started), Some(born)) => born.saturating_add(2) >= started && born <= started.saturating_add(60),
+            _ => false,
+        }
+    }
+
+    /// What to do with Mono.app's custom icon.
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+    #[derive(Clone, Copy, PartialEq, Eq, Debug)]
+    enum IconChange {
+        Keep,
+        /// Give the bundle Mono.icns as its custom icon (over 0.1.0's dark one too).
+        PutLight,
+        /// Take Mono's custom icon off: the bundle's own dark icon shows again.
+        Remove,
+    }
+
+    impl IconChange {
+        /// The .icns in Mono's Resources that becomes the custom icon (None: no image).
+        #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+        fn icns(self) -> Option<&'static str> {
+            match self {
+                IconChange::PutLight => Some("Mono"),
+                IconChange::Keep | IconChange::Remove => None,
+            }
+        }
+    }
+
+    /// Must Mono.app's custom icon change (macOS, `app_icon::bundle_icon`)? Light: put
+    /// Mono's light one on, unless it is there already or someone else's is. Dark: take
+    /// Mono's own off (the light one, or 0.1.0's dark one), since the bundle's own icon is
+    /// the dark one. Someone else's custom icon is kept either way.
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+    fn custom_icon_change(dark: bool, on: CustomIcon) -> IconChange {
+        match (dark, on) {
+            (_, CustomIcon::Foreign) | (true, CustomIcon::Absent) | (false, CustomIcon::Light) => IconChange::Keep,
+            (true, CustomIcon::Light | CustomIcon::OldDark) => IconChange::Remove,
+            (false, CustomIcon::Absent | CustomIcon::OldDark) => IconChange::PutLight,
+        }
+    }
+
+    /// Must a window's taskbar icon change (Windows, `adapt_taskbar_icon`)? `was_dark`: the
+    /// taskbar's look the window's icon was last set for (None: untouched so far, so it shows
+    /// Mono.exe's own icon, the dark one, and a dark taskbar needs no call).
+    #[cfg_attr(not(windows), allow(dead_code))]
+    fn taskbar_icon_must_change(was_dark: Option<bool>, dark: bool) -> bool {
+        match was_dark {
+            Some(was) => was != dark,
+            None => !dark,
         }
     }
 
@@ -869,16 +1013,17 @@ window.__monoShown=(v)=>{if(off===!v)return;off=!v;document.dispatchEvent(new Ev
         let _ = w;
     }
 
-    /// macOS: the app icon wherever the system shows it. The bundle's icon (Mono.icns,
-    /// `CFBundleIconFile`) is the light one. While the system is dark (same rule everywhere,
-    /// `wants_dark_icon`):
-    /// - the Dock and ⌘-Tab get MonoDark.icns from Mono's Resources at run time
+    /// macOS: the app icon wherever the system shows it. The bundle's icon (MonoDark.icns,
+    /// `CFBundleIconFile`) is the dark one: what the disk image, Finder, Launchpad, Spotlight
+    /// and the Dock show before Mono has ever run. While the system is light (same rule
+    /// everywhere, `wants_dark_icon`):
+    /// - the Dock and ⌘-Tab get Mono.icns from Mono's Resources at run time
     ///   (`setApplicationIconImage:`);
-    /// - the bundle gets MonoDark.icns as its custom icon (`bundle_icon` below), which is
-    ///   what Stage Manager's strip, Finder, Spotlight and Launchpad show;
+    /// - the bundle gets Mono.icns as its custom icon (`bundle_icon` below), which is what
+    ///   Stage Manager's strip, Finder, Spotlight and Launchpad show;
     /// - while Mono is quit, its Dock tile plug-in (packaging/macos/dock-tile/) draws the tile.
     ///
-    /// All three turn light again when the system does (see docs/RELEASING.md).
+    /// All three turn dark again when the system does (see docs/RELEASING.md).
     #[cfg(target_os = "macos")]
     mod app_icon {
         use std::cell::{Cell, RefCell};
@@ -888,22 +1033,11 @@ window.__monoShown=(v)=>{if(off===!v)return;off=!v;document.dispatchEvent(new Ev
         use objc2::{class, define_class, msg_send, sel, AllocAnyThread, MainThreadMarker};
         use objc2_foundation::{NSBundle, NSObject, NSString};
 
-        /// What the Dock shows while Mono runs.
-        #[derive(Clone, Copy, PartialEq, Eq)]
-        enum Shown {
-            /// No image of Mono's own: the Dock draws the bundle's (light) icon, in the
-            /// system's icon style.
-            Bundle,
-            /// Mono.icns, set explicitly: the Dock may still hold the bundle's dark custom
-            /// icon from when Mono started.
-            Light,
-            /// MonoDark.icns.
-            Dark,
-        }
+        use super::DockIcon;
 
         thread_local! {
             /// What the Dock shows: None = untouched so far (the bundle's icon).
-            static SHOWN: Cell<Option<Shown>> = const { Cell::new(None) };
+            static SHOWN: Cell<Option<DockIcon>> = const { Cell::new(None) };
             /// Listens for the system's changes for the life of the app (the notification
             /// centers don't keep their observers alive).
             static OBSERVER: RefCell<Option<Retained<Observer>>> = const { RefCell::new(None) };
@@ -969,24 +1103,14 @@ window.__monoShown=(v)=>{if(off===!v)return;off=!v;document.dispatchEvent(new Ev
             }
             let dark = system_wants_dark();
             bundle_icon::follow(dark);
-            let want = if dark {
-                Shown::Dark
-            } else if bundle_icon::was_custom() {
-                Shown::Light
-            } else {
-                Shown::Bundle
-            };
+            let want = super::dock_icon(dark, bundle_icon::was_custom());
             let was = SHOWN.with(|d| d.replace(Some(want)));
-            if was == Some(want) || (was.is_none() && want == Shown::Bundle) {
+            if !super::dock_icon_must_change(was, want) {
                 return;
             }
             // nil = the bundle's own icon.
-            let image = match want {
-                Shown::Dark => icns_image("MonoDark"),
-                Shown::Light => icns_image("Mono"),
-                Shown::Bundle => None,
-            };
-            if want != Shown::Bundle && image.is_none() {
+            let image = want.icns().and_then(icns_image);
+            if want != DockIcon::Bundle && image.is_none() {
                 SHOWN.with(|d| d.set(was));
                 return;
             }
@@ -1041,51 +1165,77 @@ window.__monoShown=(v)=>{if(off===!v)return;off=!v;document.dispatchEvent(new Ev
 
         /// The bundle's own icon. Stage Manager's strip, Finder, Spotlight and Launchpad take
         /// an app's icon from its bundle, never from `setApplicationIconImage:`, and macOS only
-        /// takes a dark variant from an asset catalog (see docs/RELEASING.md). So while the
-        /// system is dark Mono gives its own bundle MonoDark.icns as a custom icon
-        /// (`NSWorkspace setIcon:forFile:options:`: an "Icon\r" file plus Finder info on
-        /// Mono.app) and takes it off again in light mode. Written off the main thread and
-        /// only when it must change; Stage Manager reads it when Mono starts (`prepare`).
+        /// takes a second variant from an asset catalog (see docs/RELEASING.md). The bundle's
+        /// icon is the dark one, so while the system is light Mono gives its own bundle
+        /// Mono.icns as a custom icon (`NSWorkspace setIcon:forFile:options:`: an "Icon\r"
+        /// file plus Finder info on Mono.app) and takes it off again in dark mode. Written
+        /// off the main thread and only when it must change; Stage Manager reads it when Mono
+        /// starts (`prepare`).
         ///
         /// Only for a copy that may safely change: an app bundle that is writable, not
         /// app-translocated and not quarantined. A custom icon changes the bundle outside its
         /// code signature (`codesign --verify` still passes, `--strict` doesn't), which
         /// Gatekeeper's check of a downloaded, quarantined copy could take for damage; those
-        /// copies keep the light bundle icon (the Dock still turns dark). A custom icon that
+        /// copies keep the dark bundle icon (the Dock still turns light). A custom icon that
         /// isn't Mono's own (Finder → Get Info) is left alone. build-desktop.sh strips the
         /// icon before signing a new build.
+        ///
+        /// Mono's own icon is known by a mark on the "Icon\r" file (`LIGHT_MARK`). The system
+        /// makes that file anew at each write, so the mark can only follow the icon; for the
+        /// moment in between, the write is announced on Mono.app itself (`PENDING_MARK`). An
+        /// icon that can't be marked is taken off again at once: without a mark it would
+        /// count as someone else's and stay light for ever.
+        ///
+        /// Mono 0.1.0 had it the other way round (a light bundle icon, a dark custom icon in
+        /// dark mode, marked `OLD_DARK_MARK`). A copy that still carries that one is cleaned
+        /// up here: taken off in dark mode, replaced by the light one in light mode.
         mod bundle_icon {
             use std::ffi::{c_char, c_int, c_void, CString};
             use std::sync::atomic::{AtomicBool, AtomicU8, Ordering::Relaxed};
             use std::sync::Mutex;
+            use std::time::{SystemTime, UNIX_EPOCH};
 
             use objc2::msg_send;
             use objc2::rc::{autoreleasepool, Retained};
             use objc2::runtime::AnyObject;
             use objc2_foundation::{NSBundle, NSString};
 
+            use super::super::{CustomIcon, IconChange};
+
             extern "C" {
                 fn access(path: *const c_char, mode: c_int) -> c_int;
                 fn getxattr(path: *const c_char, name: *const c_char, value: *mut c_void, size: usize, position: u32, options: c_int) -> isize;
                 fn setxattr(path: *const c_char, name: *const c_char, value: *const c_void, size: usize, position: u32, options: c_int) -> c_int;
+                fn removexattr(path: *const c_char, name: *const c_char, options: c_int) -> c_int;
             }
             const F_OK: c_int = 0;
             const W_OK: c_int = 2;
             const XATTR_NOFOLLOW: c_int = 1;
-            /// On the "Icon\r" file of a custom icon Mono put there itself.
-            const MARK: &str = "app.mono.calendar.dark-icon";
+            /// On the "Icon\r" file of the light custom icon Mono put there itself. (The Dock
+            /// tile plug-in reads the three marks too: packaging/macos/dock-tile/MonoDockTile.m.)
+            const LIGHT_MARK: &str = "app.mono.calendar.light-icon";
+            /// Mono 0.1.0's mark, on the dark custom icon it gave its bundle in dark mode.
+            /// Never written any more; read so that such an icon still counts as Mono's own.
+            const OLD_DARK_MARK: &str = "app.mono.calendar.dark-icon";
+            /// On Mono.app itself, only while Mono writes the light icon: when the write
+            /// began (seconds since 1970). Should Mono be stopped before the new "Icon\r"
+            /// file has its mark, the icon is still known as Mono's own by this
+            /// (`icon_write_covers`), and the next start finishes the marking.
+            const PENDING_MARK: &str = "app.mono.calendar.icon-pending";
 
             /// The look last asked for: 0 none yet, 1 light, 2 dark.
             static WANTED: AtomicU8 = AtomicU8::new(0);
-            /// Mono's dark custom icon was on the bundle when Mono started, or Mono put it there.
+            /// A custom icon of Mono's own (the light one, or 0.1.0's dark one) has been seen
+            /// on the bundle during this run, or Mono put the light one there.
             static WAS_CUSTOM: AtomicBool = AtomicBool::new(false);
             /// This copy can't take a custom icon (or a write failed): stop trying.
             static OFF: AtomicBool = AtomicBool::new(false);
             /// One write at a time, the newest request last.
             static WRITING: Mutex<()> = Mutex::new(());
 
-            /// Has the bundle carried Mono's dark custom icon during this run? Then the Dock may
-            /// still show it for the running app, and light mode needs Mono.icns explicitly.
+            /// Has the bundle carried a custom icon of Mono's own during this run? Then the
+            /// Dock may still show it for the running app, and dark mode needs MonoDark.icns
+            /// explicitly.
             pub fn was_custom() -> bool {
                 WAS_CUSTOM.load(Relaxed)
             }
@@ -1100,40 +1250,96 @@ window.__monoShown=(v)=>{if(off===!v)return;off=!v;document.dispatchEvent(new Ev
                 unsafe { getxattr(path.as_ptr(), name.as_ptr(), std::ptr::null_mut(), 0, 0, XATTR_NOFOLLOW) >= 0 }
             }
 
-            /// Mono.app's path, if this copy may get a custom icon: an app bundle, writable, not
-            /// run from a translocated (read-only) copy, not quarantined.
-            fn bundle() -> Option<String> {
-                let path = NSBundle::mainBundle().bundlePath().to_string();
-                if !path.ends_with(".app") || path.contains("/AppTranslocation/") {
-                    return None;
-                }
-                let c = c_path(&path)?;
-                // SAFETY: plain libc call with a NUL-terminated path.
-                let writable = unsafe { access(c.as_ptr(), W_OK) } == 0;
-                (writable && !has_xattr(&c, "com.apple.quarantine")).then_some(path)
+            /// An attribute holding a number as text (None: not there, or not a number).
+            fn xattr_number(path: &CString, name: &str) -> Option<u64> {
+                let name = c_path(name)?;
+                let mut buf = [0u8; 24];
+                // SAFETY: NUL-terminated strings and a buffer of the size given; a longer
+                // value is an error (-1), not an overrun.
+                let n = unsafe { getxattr(path.as_ptr(), name.as_ptr(), buf.as_mut_ptr().cast(), buf.len(), 0, XATTR_NOFOLLOW) };
+                let text = buf.get(..usize::try_from(n).ok()?)?;
+                std::str::from_utf8(text).ok()?.trim().parse().ok()
             }
 
-            /// Is there a custom icon on the bundle, and is it Mono's own?
-            fn current(bundle: &str) -> (bool, bool) {
-                let Some(icon) = c_path(&format!("{bundle}/Icon\r")) else { return (false, false) };
+            fn set_xattr(path: &CString, name: &str, value: &str) -> bool {
+                let Some(name) = c_path(name) else { return false };
+                // SAFETY: NUL-terminated strings and a value of the length given.
+                unsafe { setxattr(path.as_ptr(), name.as_ptr(), value.as_ptr().cast(), value.len(), 0, XATTR_NOFOLLOW) == 0 }
+            }
+
+            fn remove_xattr(path: &CString, name: &str) {
+                if let Some(name) = c_path(name) {
+                    // SAFETY: NUL-terminated strings. Not there: nothing happens.
+                    unsafe { removexattr(path.as_ptr(), name.as_ptr(), XATTR_NOFOLLOW) };
+                }
+            }
+
+            /// Where Finder keeps a folder's custom icon.
+            fn icon_file(bundle: &str) -> String {
+                format!("{bundle}/Icon\r")
+            }
+
+            /// Mono.app's path (None: not run from an app bundle).
+            fn app_path() -> Option<String> {
+                let path = NSBundle::mainBundle().bundlePath().to_string();
+                path.ends_with(".app").then_some(path)
+            }
+
+            /// May this copy get a custom icon? Only one that is writable, not run from a
+            /// translocated (read-only) copy and not quarantined.
+            fn may_change(bundle: &str) -> bool {
+                if bundle.contains("/AppTranslocation/") {
+                    return false;
+                }
+                let Some(c) = c_path(bundle) else { return false };
                 // SAFETY: plain libc call with a NUL-terminated path.
-                let present = unsafe { access(icon.as_ptr(), F_OK) } == 0;
-                (present, present && has_xattr(&icon, MARK))
+                let writable = unsafe { access(c.as_ptr(), W_OK) } == 0;
+                writable && !has_xattr(&c, "com.apple.quarantine")
+            }
+
+            /// The custom icon on the bundle: none, Mono's own (by its marks) or someone
+            /// else's. Only reads, so it is safe on any copy.
+            fn current(bundle: &str) -> CustomIcon {
+                let file = icon_file(bundle);
+                let (Some(icon), Some(app)) = (c_path(&file), c_path(bundle)) else { return CustomIcon::Absent };
+                // SAFETY: plain libc call with a NUL-terminated path.
+                if unsafe { access(icon.as_ptr(), F_OK) } != 0 {
+                    return CustomIcon::Absent;
+                }
+                let (light, old) = (has_xattr(&icon, LIGHT_MARK), has_xattr(&icon, OLD_DARK_MARK));
+                // A file without a mark: Mono's own if its write was cut short just there.
+                let pending = !light && !old && {
+                    let born = std::fs::symlink_metadata(&file).and_then(|m| m.created()).ok();
+                    let born = born.and_then(|t| t.duration_since(UNIX_EPOCH).ok()).map(|d| d.as_secs());
+                    super::super::icon_write_covers(xattr_number(&app, PENDING_MARK), born)
+                };
+                super::super::custom_icon_kind(true, light, old, pending)
             }
 
             /// Bring the bundle's icon in line with `dark`, if it changed since the last call.
             pub fn follow(dark: bool) {
                 let want = if dark { 2 } else { 1 };
                 let first = WANTED.swap(want, Relaxed);
-                if first == want || OFF.load(Relaxed) {
+                if first == want {
                     return;
                 }
-                let Some(bundle) = bundle() else {
+                let Some(bundle) = app_path() else {
                     OFF.store(true, Relaxed);
                     return;
                 };
-                if first == 0 && current(&bundle).1 {
+                // Looked at on every copy and at every change of the look, before asking
+                // whether Mono may write here: a copy Mono may not change can still carry
+                // Mono's icon (put on by another account that may), and the Dock must be
+                // told the dark image explicitly then.
+                if current(&bundle).is_monos() {
                     WAS_CUSTOM.store(true, Relaxed);
+                }
+                if OFF.load(Relaxed) {
+                    return;
+                }
+                if !may_change(&bundle) {
+                    OFF.store(true, Relaxed);
+                    return;
                 }
                 let spawned = std::thread::Builder::new().name("mono-bundle-icon".into()).spawn(move || {
                     let _one_at_a_time = WRITING.lock();
@@ -1147,14 +1353,12 @@ window.__monoShown=(v)=>{if(off===!v)return;off=!v;document.dispatchEvent(new Ev
                 }
             }
 
-            fn write(bundle: &str, dark: bool) {
-                let (present, ours) = current(bundle);
-                if !super::super::custom_icon_must_change(dark, present, ours) {
-                    return;
-                }
-                let ok = autoreleasepool(|_| {
-                    let image = if dark { super::icns_image("MonoDark") } else { None };
-                    if dark && image.is_none() {
+            /// `<name>.icns` from Mono's Resources as Mono.app's custom icon (None: take the
+            /// custom icon off). False if that could not be done.
+            fn set_icon(bundle: &str, name: Option<&str>) -> bool {
+                autoreleasepool(|_| {
+                    let image = name.and_then(super::icns_image);
+                    if name.is_some() && image.is_none() {
                         return false;
                     }
                     // SAFETY: NSWorkspace's documented call (nil image = remove the custom
@@ -1164,46 +1368,203 @@ window.__monoShown=(v)=>{if(off===!v)return;off=!v;document.dispatchEvent(new Ev
                         let ok: bool = msg_send![&*workspace, setIcon: image.as_deref(), forFile: &*NSString::from_str(bundle), options: 0usize];
                         ok
                     }
-                });
-                if !ok {
-                    OFF.store(true, Relaxed);
-                    return;
-                }
-                if dark {
-                    WAS_CUSTOM.store(true, Relaxed);
-                    if let (Some(icon), Some(name)) = (c_path(&format!("{bundle}/Icon\r")), c_path(MARK)) {
-                        // SAFETY: NUL-terminated strings and a 1-byte value.
-                        unsafe { setxattr(icon.as_ptr(), name.as_ptr(), b"1".as_ptr().cast(), 1, 0, XATTR_NOFOLLOW) };
+                })
+            }
+
+            /// Only ever called for a copy that `may_change`.
+            fn write(bundle: &str, dark: bool) {
+                let (Some(app), Some(icon)) = (c_path(bundle), c_path(&icon_file(bundle))) else { return };
+                let on = current(bundle);
+                let change = super::super::custom_icon_change(dark, on);
+                match change {
+                    IconChange::Keep => {
+                        // What a write that was cut short left behind: give Mono's light
+                        // icon the mark it never got, then drop the announcement. (Kept if
+                        // the mark can't be set: the icon stays known as Mono's by it.)
+                        if has_xattr(&app, PENDING_MARK) {
+                            let unmarked = on == CustomIcon::Light && !has_xattr(&icon, LIGHT_MARK);
+                            if !unmarked || set_xattr(&icon, LIGHT_MARK, "1") {
+                                remove_xattr(&app, PENDING_MARK);
+                            }
+                        }
                     }
+                    IconChange::PutLight => {
+                        // Announce the write on Mono.app, write the icon, mark the new
+                        // file, take the announcement off: at no moment is there an icon of
+                        // Mono's that Mono would not know as its own.
+                        let now = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs());
+                        if !set_xattr(&app, PENDING_MARK, &now.to_string()) {
+                            OFF.store(true, Relaxed);
+                            return;
+                        }
+                        if !set_icon(bundle, change.icns()) {
+                            remove_xattr(&app, PENDING_MARK);
+                            OFF.store(true, Relaxed);
+                            return;
+                        }
+                        WAS_CUSTOM.store(true, Relaxed);
+                        if !set_xattr(&icon, LIGHT_MARK, "1") {
+                            // It can't be marked, so it can't stay: without the mark Mono
+                            // would take it for someone else's and never take it off.
+                            set_icon(bundle, None);
+                            remove_xattr(&app, PENDING_MARK);
+                            OFF.store(true, Relaxed);
+                            return;
+                        }
+                        // 0.1.0's mark went with the old file; this is for a system that
+                        // should ever rewrite the file in place.
+                        remove_xattr(&icon, OLD_DARK_MARK);
+                        remove_xattr(&app, PENDING_MARK);
+                    }
+                    IconChange::Remove => {
+                        if !set_icon(bundle, None) {
+                            OFF.store(true, Relaxed);
+                            return;
+                        }
+                        remove_xattr(&app, PENDING_MARK);
+                    }
+                }
+            }
+
+            /// On real files, in a folder that stands in for Mono.app. (Never the cases that
+            /// set or remove an icon: those go through NSWorkspace.)
+            #[cfg(test)]
+            mod tests {
+                use super::*;
+
+                fn fake_app(name: &str) -> String {
+                    let dir = std::env::temp_dir().join(format!("mono-icon-{name}-{}-{:x}.app", std::process::id(), crate::platform::random_u64()));
+                    std::fs::create_dir_all(&dir).unwrap();
+                    dir.to_string_lossy().into_owned()
+                }
+
+                fn now() -> u64 {
+                    SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs()
+                }
+
+                #[test]
+                fn custom_icon_on_disk_is_told_apart_by_its_marks() {
+                    let app = fake_app("marks");
+                    let (app_c, file) = (c_path(&app).unwrap(), icon_file(&app));
+                    assert_eq!(current(&app), CustomIcon::Absent);
+                    std::fs::write(&file, b"").unwrap();
+                    let icon = c_path(&file).unwrap();
+                    // No mark: someone else's.
+                    assert_eq!(current(&app), CustomIcon::Foreign);
+                    assert!(set_xattr(&icon, OLD_DARK_MARK, "1"));
+                    assert_eq!(current(&app), CustomIcon::OldDark);
+                    assert!(set_xattr(&icon, LIGHT_MARK, "1"));
+                    assert_eq!(current(&app), CustomIcon::Light);
+                    remove_xattr(&icon, OLD_DARK_MARK);
+                    assert_eq!(current(&app), CustomIcon::Light);
+                    remove_xattr(&icon, LIGHT_MARK);
+                    assert_eq!(current(&app), CustomIcon::Foreign);
+                    // A write announced just now made this file: Mono's light icon.
+                    let t = now();
+                    assert!(set_xattr(&app_c, PENDING_MARK, &t.to_string()));
+                    assert_eq!(xattr_number(&app_c, PENDING_MARK), Some(t));
+                    assert_eq!(current(&app), CustomIcon::Light);
+                    // An announcement from an hour ago, or an unreadable one, doesn't cover it.
+                    assert!(set_xattr(&app_c, PENDING_MARK, &(t - 3600).to_string()));
+                    assert_eq!(current(&app), CustomIcon::Foreign);
+                    assert!(set_xattr(&app_c, PENDING_MARK, "soon"));
+                    assert_eq!(xattr_number(&app_c, PENDING_MARK), None);
+                    assert_eq!(current(&app), CustomIcon::Foreign);
+                    assert!(set_xattr(&app_c, PENDING_MARK, "123456789012345678901234567890"));
+                    assert_eq!(xattr_number(&app_c, PENDING_MARK), None);
+                    let _ = std::fs::remove_dir_all(&app);
+                }
+
+                #[test]
+                fn cut_short_write_is_finished_at_the_next_look() {
+                    // The light icon is there without its mark, the write still announced:
+                    // in light mode it gets its mark and the announcement goes.
+                    let app = fake_app("cut");
+                    let (app_c, file) = (c_path(&app).unwrap(), icon_file(&app));
+                    std::fs::write(&file, b"").unwrap();
+                    let icon = c_path(&file).unwrap();
+                    assert!(set_xattr(&app_c, PENDING_MARK, &now().to_string()));
+                    write(&app, false);
+                    assert!(has_xattr(&icon, LIGHT_MARK));
+                    assert!(!has_xattr(&app_c, PENDING_MARK));
+                    assert_eq!(current(&app), CustomIcon::Light);
+                    let _ = std::fs::remove_dir_all(&app);
+
+                    // A stale announcement next to someone else's icon: only the
+                    // announcement goes; their icon is neither marked nor removed.
+                    for dark in [false, true] {
+                        let app = fake_app("stale");
+                        let (app_c, file) = (c_path(&app).unwrap(), icon_file(&app));
+                        std::fs::write(&file, b"theirs").unwrap();
+                        let icon = c_path(&file).unwrap();
+                        assert!(set_xattr(&app_c, PENDING_MARK, &(now() - 3600).to_string()));
+                        write(&app, dark);
+                        assert!(!has_xattr(&app_c, PENDING_MARK));
+                        assert!(!has_xattr(&icon, LIGHT_MARK));
+                        assert_eq!(std::fs::read(&file).unwrap(), b"theirs");
+                        assert_eq!(current(&app), CustomIcon::Foreign);
+                        let _ = std::fs::remove_dir_all(&app);
+                    }
+
+                    // Cut short before any icon was written, then dark: nothing but the
+                    // announcement to take off.
+                    let app = fake_app("early");
+                    let app_c = c_path(&app).unwrap();
+                    assert!(set_xattr(&app_c, PENDING_MARK, &now().to_string()));
+                    write(&app, true);
+                    assert!(!has_xattr(&app_c, PENDING_MARK));
+                    assert_eq!(current(&app), CustomIcon::Absent);
+                    let _ = std::fs::remove_dir_all(&app);
+                }
+
+                #[test]
+                fn only_a_copy_that_may_change_gets_an_icon() {
+                    use std::os::unix::fs::PermissionsExt;
+                    let app = fake_app("gate");
+                    let app_c = c_path(&app).unwrap();
+                    assert!(may_change(&app));
+                    // Run from a translocated copy.
+                    assert!(!may_change("/private/var/folders/aa/T/AppTranslocation/0000/d/Mono.app"));
+                    // Read-only.
+                    std::fs::set_permissions(&app, std::fs::Permissions::from_mode(0o555)).unwrap();
+                    assert!(!may_change(&app));
+                    std::fs::set_permissions(&app, std::fs::Permissions::from_mode(0o755)).unwrap();
+                    assert!(may_change(&app));
+                    // Quarantined (a download), also after it has been opened once.
+                    assert!(set_xattr(&app_c, "com.apple.quarantine", "01c1;00000000;Safari;"));
+                    assert!(!may_change(&app));
+                    let _ = std::fs::remove_dir_all(&app);
                 }
             }
         }
     }
 
-    /// Windows: the dark icon (assets/icon/MonoDark.ico) on the window's taskbar button and
-    /// in Alt+Tab while the taskbar is dark; back to Mono.exe's own icon when it turns light.
-    /// (The title bar keeps the light icon: its colour follows Mono's theme, not the taskbar's.)
+    /// Windows: Mono.exe's own icon is the dark one (assets/icon/MonoDark.ico). The window's
+    /// taskbar button and Alt+Tab get the light one (assets/icon/Mono.ico) while the taskbar
+    /// is light; back to Mono.exe's own icon when it turns dark.
+    /// (The title bar keeps Mono.exe's icon: its colour follows Mono's theme, not the taskbar's.)
     #[cfg(windows)]
     fn adapt_taskbar_icon(w: &DesktopService) {
         use dioxus::desktop::tao::platform::windows::WindowExtWindows;
         use dioxus::desktop::tao::window::Icon;
         thread_local! {
-            /// Per window: is its taskbar icon the dark one? (Absent: untouched so far.)
+            /// Per window: the taskbar's look its icon was last set for, true = dark.
+            /// (Absent: untouched so far, so it shows Mono.exe's own.)
             static DARK: RefCell<std::collections::HashMap<dioxus::desktop::tao::window::WindowId, bool>> = RefCell::new(Default::default());
         }
         let dark = crate::win::taskbar_is_dark();
         let was = DARK.with(|d| d.borrow_mut().insert(w.window.id(), dark));
-        if was == Some(dark) || (was.is_none() && !dark) {
+        if !taskbar_icon_must_change(was, dark) {
             return;
         }
         let icon = if dark {
+            None
+        } else {
             // A "big" icon is 32 px at 100 % scale.
             let px = (32.0 * w.window.scale_factor()).round() as u32;
-            crate::win::dark_icon_png(px).and_then(|png| dioxus::desktop::icon_from_memory::<Icon>(png).ok())
-        } else {
-            None
+            crate::win::light_icon_png(px).and_then(|png| dioxus::desktop::icon_from_memory::<Icon>(png).ok())
         };
-        // None: no icon of the window's own, so Windows shows Mono.exe's (light) one.
+        // None: no icon of the window's own, so Windows shows Mono.exe's (dark) one.
         w.window.set_taskbar_icon(icon);
     }
 
@@ -1563,7 +1924,8 @@ return typing;
 
     #[cfg(test)]
     mod tests {
-        use super::{custom_icon_must_change, title_double_click, wants_dark_icon, TitleDoubleClick};
+        use super::{custom_icon_change, custom_icon_kind, dock_icon, dock_icon_must_change, icon_write_covers, taskbar_icon_must_change, title_double_click, wants_dark_icon};
+        use super::{CustomIcon, DockIcon, IconChange, TitleDoubleClick};
 
         #[test]
         fn hidden_in_mission_control_keeps_cycling_and_full_screen() {
@@ -1615,21 +1977,163 @@ return typing;
             assert!(wants_dark_icon(None, Some("TintedDark")));
             assert!(!wants_dark_icon(None, Some("RegularLight")));
             assert!(!wants_dark_icon(None, Some("ClearAutomatic")));
-            // Dark mode always gets the dark icon.
+            // Dark mode always gets the dark icon (the bundle's own).
             assert!(wants_dark_icon(Some("Dark"), Some("RegularLight")));
             assert!(wants_dark_icon(Some("Dark"), Some("ClearAutomatic")));
         }
 
         #[test]
+        fn bundle_custom_icon_is_told_apart_by_its_marks() {
+            // No "Icon\r" file: nothing there, whatever the marks say.
+            assert_eq!(custom_icon_kind(false, false, false, false), CustomIcon::Absent);
+            assert_eq!(custom_icon_kind(false, true, true, true), CustomIcon::Absent);
+            // Mono's light one; Mono 0.1.0's dark one; one without a mark is someone else's.
+            assert_eq!(custom_icon_kind(true, true, false, false), CustomIcon::Light);
+            assert_eq!(custom_icon_kind(true, false, true, false), CustomIcon::OldDark);
+            assert_eq!(custom_icon_kind(true, false, false, false), CustomIcon::Foreign);
+            // Both marks on one file: the light one (only a light icon ever gets that mark).
+            assert_eq!(custom_icon_kind(true, true, true, false), CustomIcon::Light);
+            assert!(CustomIcon::Light.is_monos() && CustomIcon::OldDark.is_monos());
+            assert!(!CustomIcon::Absent.is_monos() && !CustomIcon::Foreign.is_monos());
+        }
+
+        #[test]
+        fn light_icon_whose_write_was_cut_short_is_still_monos() {
+            // The new "Icon\r" file is there, its mark is not, the write is still announced
+            // on Mono.app: Mono's light icon, not someone else's.
+            assert_eq!(custom_icon_kind(true, false, false, true), CustomIcon::Light);
+            assert_eq!(custom_icon_change(true, custom_icon_kind(true, false, false, true)), IconChange::Remove);
+            assert_eq!(custom_icon_change(false, custom_icon_kind(true, false, false, true)), IconChange::Keep);
+            // Cut short before the new file was made: 0.1.0's icon is still 0.1.0's, and
+            // without a file there is nothing.
+            assert_eq!(custom_icon_kind(true, false, true, true), CustomIcon::OldDark);
+            assert_eq!(custom_icon_kind(false, false, false, true), CustomIcon::Absent);
+            // The announcement covers only a file made right then.
+            assert!(icon_write_covers(Some(1_000), Some(1_000)));
+            assert!(icon_write_covers(Some(1_000), Some(1_001)));
+            assert!(icon_write_covers(Some(1_000), Some(999)), "whole-second clocks");
+            assert!(icon_write_covers(Some(1_000), Some(1_060)));
+            // An icon from before the write, or one someone set later while the stale
+            // announcement was still there, is theirs.
+            assert!(!icon_write_covers(Some(1_000), Some(900)));
+            assert!(!icon_write_covers(Some(1_000), Some(1_061)));
+            assert!(!icon_write_covers(Some(1_000), Some(90_000)));
+            // Nothing announced, or a time that can't be read: not Mono's.
+            assert!(!icon_write_covers(None, Some(1_000)));
+            assert!(!icon_write_covers(Some(1_000), None));
+            assert!(!icon_write_covers(None, None));
+            assert!(!icon_write_covers(Some(u64::MAX), Some(5)));
+        }
+
+        #[test]
         fn bundle_custom_icon_changes_only_when_needed() {
-            // Dark: put the dark icon on a bundle without a custom icon, keep any that's there.
-            assert!(custom_icon_must_change(true, false, false));
-            assert!(!custom_icon_must_change(true, true, true));
-            assert!(!custom_icon_must_change(true, true, false));
-            // Light: take Mono's own off; never one the user chose; nothing to do without one.
-            assert!(custom_icon_must_change(false, true, true));
-            assert!(!custom_icon_must_change(false, true, false));
-            assert!(!custom_icon_must_change(false, false, false));
+            // Light: put the light icon on a bundle without a custom icon; keep it once there.
+            assert_eq!(custom_icon_change(false, CustomIcon::Absent), IconChange::PutLight);
+            assert_eq!(custom_icon_change(false, CustomIcon::Light), IconChange::Keep);
+            // Dark: the bundle's own icon is the dark one, so Mono's light one comes off;
+            // nothing to do without one.
+            assert_eq!(custom_icon_change(true, CustomIcon::Light), IconChange::Remove);
+            assert_eq!(custom_icon_change(true, CustomIcon::Absent), IconChange::Keep);
+        }
+
+        #[test]
+        fn dark_custom_icon_of_mono_0_1_0_is_cleaned_up() {
+            // Light: it is the wrong one, replaced by the light icon.
+            assert_eq!(custom_icon_change(false, CustomIcon::OldDark), IconChange::PutLight);
+            // Dark: the bundle's own icon says the same, so it comes off.
+            assert_eq!(custom_icon_change(true, CustomIcon::OldDark), IconChange::Remove);
+        }
+
+        #[test]
+        fn custom_icon_of_someone_else_is_never_touched() {
+            assert_eq!(custom_icon_change(false, CustomIcon::Foreign), IconChange::Keep);
+            assert_eq!(custom_icon_change(true, CustomIcon::Foreign), IconChange::Keep);
+        }
+
+        /// What the bundle carries after a change (what `bundle_icon::write` does).
+        fn after(on: CustomIcon, change: IconChange) -> CustomIcon {
+            match change {
+                IconChange::Keep => on,
+                IconChange::PutLight => CustomIcon::Light,
+                IconChange::Remove => CustomIcon::Absent,
+            }
+        }
+
+        #[test]
+        fn bundle_custom_icon_settles_whatever_it_started_from() {
+            let looks = [false, true];
+            for start in [CustomIcon::Absent, CustomIcon::Light, CustomIcon::OldDark, CustomIcon::Foreign] {
+                for a in looks {
+                    for b in looks {
+                        for c in looks {
+                            let mut on = start;
+                            for dark in [a, b, c] {
+                                on = after(on, custom_icon_change(dark, on));
+                                if start == CustomIcon::Foreign {
+                                    // Someone else's icon is never replaced or removed.
+                                    assert_eq!(on, CustomIcon::Foreign);
+                                } else {
+                                    // Light: Mono's light icon. Dark: none (the bundle's own
+                                    // dark one shows). 0.1.0's dark icon is gone after the
+                                    // first look either way.
+                                    assert_eq!(on, if dark { CustomIcon::Absent } else { CustomIcon::Light }, "{start:?} {a} {b} {c}");
+                                }
+                                // The same look again: nothing to write (no loop of writes).
+                                assert_eq!(custom_icon_change(dark, on), IconChange::Keep, "{start:?} {a} {b} {c}");
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        /// `DockIcon::Bundle` and `IconChange::Remove` give the dark icon only because the
+        /// bundle's own icon is the dark one: build-desktop.sh must keep saying so. And the
+        /// names here must be the files it puts into Mono.app.
+        #[test]
+        fn icon_names_match_the_bundle() {
+            let build = include_str!("../build-desktop.sh");
+            assert!(build.contains("<key>CFBundleIconFile</key><string>MonoDark</string>"));
+            assert!(build.contains(r#"cp assets/icon/MonoDark.icns "$APP/Contents/Resources/MonoDark.icns""#));
+            assert!(build.contains(r#"cp assets/icon/Mono.icns "$APP/Contents/Resources/Mono.icns""#));
+            assert_eq!(DockIcon::Light.icns(), Some("Mono"));
+            assert_eq!(DockIcon::Dark.icns(), Some("MonoDark"));
+            assert_eq!(DockIcon::Bundle.icns(), None);
+            assert_eq!(IconChange::PutLight.icns(), Some("Mono"));
+            assert_eq!(IconChange::Remove.icns(), None);
+            assert_eq!(IconChange::Keep.icns(), None);
+        }
+
+        #[test]
+        fn dock_gets_the_light_icon_in_light_mode() {
+            // Light: always Mono.icns (the bundle's own icon is the dark one).
+            assert_eq!(dock_icon(false, false), DockIcon::Light);
+            assert_eq!(dock_icon(false, true), DockIcon::Light);
+            // Dark: the bundle's icon, unless the Dock may still hold Mono's custom one.
+            assert_eq!(dock_icon(true, false), DockIcon::Bundle);
+            assert_eq!(dock_icon(true, true), DockIcon::Dark);
+            // Untouched so far, the Dock shows the bundle's icon already.
+            assert!(!dock_icon_must_change(None, DockIcon::Bundle));
+            assert!(dock_icon_must_change(None, DockIcon::Light));
+            assert!(dock_icon_must_change(None, DockIcon::Dark));
+            // Afterwards: only when it differs (light → dark gives the bundle's icon back).
+            assert!(!dock_icon_must_change(Some(DockIcon::Light), DockIcon::Light));
+            assert!(dock_icon_must_change(Some(DockIcon::Light), DockIcon::Bundle));
+            assert!(dock_icon_must_change(Some(DockIcon::Light), DockIcon::Dark));
+            assert!(dock_icon_must_change(Some(DockIcon::Bundle), DockIcon::Light));
+            assert!(!dock_icon_must_change(Some(DockIcon::Dark), DockIcon::Dark));
+        }
+
+        #[test]
+        fn taskbar_gets_the_light_icon_while_it_is_light() {
+            // A new window shows Mono.exe's own dark icon: only a light taskbar needs a change.
+            assert!(taskbar_icon_must_change(None, false));
+            assert!(!taskbar_icon_must_change(None, true));
+            // Later: whenever the taskbar's look changed.
+            assert!(taskbar_icon_must_change(Some(true), false));
+            assert!(taskbar_icon_must_change(Some(false), true));
+            assert!(!taskbar_icon_must_change(Some(false), false));
+            assert!(!taskbar_icon_must_change(Some(true), true));
         }
     }
 }

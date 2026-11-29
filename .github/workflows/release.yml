@@ -60,7 +60,8 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - name: Build Mono.app (Apple silicon + Intel)
         env:
-          # The Dock tile plug-in (the dark icon while Mono is quit): fail rather than ship without.
+          # The Dock tile plug-in (the light icon while Mono is quit and macOS is light): fail
+          # rather than ship without.
           MONO_REQUIRE_DOCKTILE: "1"
           # The app's own version (Settings → About, the updater) and Info.plist's: the tag's.
           MONO_VERSION: ${{ needs.version.outputs.version }}
@@ -78,25 +79,55 @@ jobs:
           lipo -info dist-desktop/Mono.app/Contents/MacOS/Mono
           codesign --verify --deep --strict --verbose=2 dist-desktop/Mono.app
           plutil -lint dist-desktop/Mono.app/Contents/Info.plist
+          # The app's own icon is the dark one; the light one is inside for light mode. Mono and
+          # the Dock tile plug-in load both by these names (docs/RELEASING.md, "The app icon").
+          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIconFile' dist-desktop/Mono.app/Contents/Info.plist)" = MonoDark
+          test -s dist-desktop/Mono.app/Contents/Resources/MonoDark.icns
+          test -s dist-desktop/Mono.app/Contents/Resources/Mono.icns
           # The Dock tile plug-in: universal, signed, and named in the app's Info.plist.
           tile=dist-desktop/Mono.app/Contents/PlugIns/MonoDockTile.docktileplugin
           for arch in arm64 x86_64; do lipo "$tile/Contents/MacOS/MonoDockTile" -verify_arch "$arch"; done
           plutil -lint "$tile/Contents/Info.plist"
           codesign --verify --strict --verbose=2 "$tile"
           test "$(/usr/libexec/PlistBuddy -c 'Print :NSDockTilePlugIn' dist-desktop/Mono.app/Contents/Info.plist)" = MonoDockTile.docktileplugin
+      # For the disk image: packaging/macos/dmg/build.sh installs dmgbuild (pinned, with hashes)
+      # into a Python environment of its own. If this step fails the job goes on: build.sh then
+      # takes the python3 the machine has (3.9 or newer is enough), and if that fails too the
+      # next step ships the plain image. The window must not hold a release back.
+      - uses: actions/setup-python@v5
+        continue-on-error: true
+        with:
+          python-version: "3.12"
       - name: Package .zip and .dmg
         run: |
           mkdir -p out dmg
           # ditto keeps the bundle's signature and metadata intact.
           ditto -c -k --sequesterRsrc --keepParent dist-desktop/Mono.app out/Mono-macOS.zip
-          ditto dist-desktop/Mono.app dmg/Mono.app
-          ln -s /Applications dmg/Applications
+          # The disk image with its window: the picture, Mono on the left, Applications on the
+          # right, the dark icon on the disk (packaging/macos/dmg/; docs/RELEASING.md, "The
+          # disk image"). The script checks its own result, Mono.app's signature included.
           # hdiutil is occasionally "busy" on CI machines: try a few times.
-          for i in 1 2 3 4 5; do
-            hdiutil create -volname "Mono" -srcfolder dmg -fs HFS+ -format UDZO -ov out/Mono-macOS.dmg && break
-            if [ "$i" = 5 ]; then exit 1; fi
+          styled=0
+          for i in 1 2 3; do
+            if MONO_DMG_VENV="$RUNNER_TEMP/dmg-venv" packaging/macos/dmg/build.sh dist-desktop/Mono.app out/Mono-macOS.dmg; then
+              styled=1
+              break
+            fi
             sleep 10
           done
+          # The window is looks only and must not hold a release back: without it, the plain
+          # image as before (a folder with Mono.app and a link to Applications).
+          if [ "$styled" = 0 ]; then
+            echo "::warning title=Plain disk image::packaging/macos/dmg/build.sh failed three times: Mono-macOS.dmg is a plain image without the styled window this time. See this step's log."
+            rm -f out/Mono-macOS.dmg
+            ditto dist-desktop/Mono.app dmg/Mono.app
+            ln -s /Applications dmg/Applications
+            for i in 1 2 3 4 5; do
+              hdiutil create -volname "Mono" -srcfolder dmg -fs HFS+ -format UDZO -ov out/Mono-macOS.dmg && break
+              if [ "$i" = 5 ]; then exit 1; fi
+              sleep 10
+            done
+          fi
           ls -l out
       - uses: actions/upload-artifact@v4
         with:

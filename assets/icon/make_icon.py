@@ -8,10 +8,11 @@ Needs the `resvg` CLI (install once with `cargo install resvg`) plus macOS `sips
 and `iconutil`. Pure standard library otherwise.
 
 Writes:
-  assets/icon/icon-1024.png, assets/icon/Mono.icns (16-512 @1x/@2x)
-  assets/icon/icon-dark-1024.png, MonoDark.icns  (the dark variant; Mono shows it in the Dock
-                                                  while macOS is dark, see src/desktop.rs)
-  assets/icon/Mono.ico, MonoDark.ico             (Windows, via make_ico.py; dark = dark taskbar)
+  assets/icon/icon-1024.png, assets/icon/Mono.icns (16-512 @1x/@2x; the light variant: Mono
+                                                  shows it while macOS is light, see src/desktop.rs)
+  assets/icon/icon-dark-1024.png, MonoDark.icns  (the dark variant: the desktop app's own icon)
+  assets/icon/Mono.ico, MonoDark.ico             (Windows, via make_ico.py; MonoDark.ico is
+                                                  Mono.exe's own, Mono.ico = light taskbar)
   assets/pwa/icon-192.png, icon-512.png          (transparent, macOS-style squircle)
   assets/pwa/apple-touch-icon.png                (180px, opaque, full-bleed; iOS rounds it)
   assets/pwa/icon-maskable-512.png               (full-bleed, art inside the 80% safe zone)
@@ -94,7 +95,8 @@ def icns(name, look):
     subprocess.run(['iconutil', '-c', 'icns', iconset, '-o', os.path.join(HERE, f'{name}.icns')], check=True)
 
 
-# macOS (the bundle's icon is the light one; the dark one is set on the Dock while Mono runs)
+# macOS (the bundle's icon is the dark one; the light one is set on the Dock while Mono runs
+# and macOS is light)
 icon1024 = mac(1024, os.path.join(HERE, 'icon-1024.png'))
 icns('Mono', 'light')
 dark1024 = mac(1024, os.path.join(HERE, 'icon-dark-1024.png'), 'dark')

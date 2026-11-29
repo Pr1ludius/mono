@@ -96,6 +96,17 @@ pub fn note_installed_version(dir: &std::path::Path, version: &str) {
     }
 }
 
+/// After an update put a new Mono.exe where the old one was: have the shell read its icons
+/// again. Explorer remembers an .exe's icon by its path, so without this the Start menu, a
+/// pinned taskbar button and Settings → Apps could keep showing the earlier version's icon
+/// until the next sign-in. (What installers do after writing their files.)
+#[cfg(all(windows, feature = "desktop"))]
+pub fn refresh_shell_icons() {
+    use windows::Win32::UI::Shell::{SHChangeNotify, SHCNE_ASSOCCHANGED, SHCNF_IDLIST};
+    // SAFETY: a notification without items (both null), as documented for this event.
+    unsafe { SHChangeNotify(SHCNE_ASSOCCHANGED, SHCNF_IDLIST, None, None) }
+}
+
 /// Woken when Mono is started again while running: the main window should come forward.
 /// (A permit is kept if that happens before the window is ready.)
 #[cfg(all(windows, feature = "desktop"))]
@@ -217,11 +228,14 @@ pub fn system_time_zone() -> Option<String> {
 }
 
 // ---------------------------------------------------------------------------
-// The dark app icon (for a dark taskbar)
+// The light app icon (for a light taskbar)
 // ---------------------------------------------------------------------------
 
-/// The dark variant of Mono.ico (PNG images, 16 to 256 px; see assets/icon/make_ico.py).
-const DARK_ICO: &[u8] = include_bytes!("../assets/icon/MonoDark.ico");
+/// The light variant of the app icon (PNG images, 16 to 256 px; see assets/icon/make_ico.py).
+/// Mono.exe's own icon resource is the dark one, MonoDark.ico (build.rs); this one is carried
+/// inside for the windows' taskbar buttons while the taskbar is light (src/desktop.rs,
+/// `adapt_taskbar_icon`).
+const LIGHT_ICO: &[u8] = include_bytes!("../assets/icon/Mono.ico");
 
 /// Do apps use dark mode? Settings → Personalization → Colors → "Choose your default app
 /// mode": `AppsUseLightTheme` = 0. Unknown counts as light.
@@ -245,7 +259,9 @@ pub fn apps_are_dark() -> bool {
 }
 
 /// Is the taskbar dark? Settings → Personalization → Colors → "Choose your mode" (the
-/// Windows mode): `SystemUsesLightTheme` = 0. Unknown counts as light.
+/// Windows mode): `SystemUsesLightTheme` = 0. Unknown counts as dark: the windows then keep
+/// Mono.exe's own icon (the value is missing on Windows 10 before 1903, where the taskbar is
+/// always dark).
 #[cfg(windows)]
 pub fn taskbar_is_dark() -> bool {
     use windows::Win32::System::Registry::{RegGetValueW, HKEY_CURRENT_USER, RRF_RT_REG_DWORD};
@@ -262,12 +278,12 @@ pub fn taskbar_is_dark() -> bool {
             Some(&mut len),
         )
     };
-    read.is_ok() && value == 0
+    read.is_err() || value == 0
 }
 
-/// The dark icon's PNG image for an icon of `px` × `px` pixels.
-pub fn dark_icon_png(px: u32) -> Option<&'static [u8]> {
-    ico_image(DARK_ICO, px)
+/// The light icon's PNG image for an icon of `px` × `px` pixels.
+pub fn light_icon_png(px: u32) -> Option<&'static [u8]> {
+    ico_image(LIGHT_ICO, px)
 }
 
 /// From an .ico file: the smallest image at least `px` wide (or else the largest), as stored
@@ -374,12 +390,29 @@ mod tests {
     }
 
     #[test]
-    fn dark_icon_has_a_fitting_png_for_each_size() {
+    fn light_icon_has_a_fitting_png_for_each_size() {
         for (want, got) in [(16, 16), (24, 24), (30, 32), (32, 32), (40, 40), (48, 48), (60, 64), (100, 128), (256, 256), (400, 256), (1, 16)] {
-            let png = dark_icon_png(want).expect("an image");
+            let png = light_icon_png(want).expect("an image");
             assert_eq!(png_size(png), (got, got), "for {want} px");
         }
         assert!(ico_image(b"not an icon", 32).is_none());
-        assert!(ico_image(&DARK_ICO[..40], 32).is_none());
+        assert!(ico_image(&LIGHT_ICO[..40], 32).is_none());
+    }
+
+    /// Mono.exe's icon resource (build.rs) and the icon carried inside for a light taskbar
+    /// must be the two variants, never the same file twice, and hold the same sizes: the
+    /// taskbar button then changes its colours only, whichever size Windows asks for.
+    #[test]
+    fn light_and_dark_icons_hold_the_same_sizes() {
+        const DARK_ICO: &[u8] = include_bytes!("../assets/icon/MonoDark.ico");
+        // The file build.rs embeds is the dark one named here.
+        assert!(include_str!("../build.rs").contains(r#"const APP_ICON: &str = "MonoDark.ico";"#));
+        assert_ne!(LIGHT_ICO, DARK_ICO);
+        for px in [16, 20, 24, 32, 40, 48, 64, 128, 256] {
+            let (light, dark) = (ico_image(LIGHT_ICO, px).expect("light"), ico_image(DARK_ICO, px).expect("dark"));
+            assert_eq!(png_size(light), (px, px), "light, {px} px");
+            assert_eq!(png_size(dark), (px, px), "dark, {px} px");
+            assert_ne!(light, dark, "{px} px");
+        }
     }
 }

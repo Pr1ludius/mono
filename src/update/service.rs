@@ -372,9 +372,9 @@ fn release(m: &Manifest) -> Option<&[FileEntry]> {
     r.map(|r| r.files.as_slice())
 }
 
-/// The bundle's custom icon ("Icon\r", the dark one Mono gives itself, `desktop::app_icon`)
-/// isn't part of the release: never compared, never kept in the staged copy (the new
-/// version puts it back).
+/// The bundle's custom icon ("Icon\r", the light one Mono gives itself in light mode,
+/// `desktop::app_icon`) isn't part of the release: never compared, never kept in the staged
+/// copy (the new version puts it back).
 fn is_custom_icon(rel: &str) -> bool {
     rel == "Icon\r"
 }
@@ -1092,6 +1092,10 @@ fn tidy_up_later() {
                 files: c.files.into_iter().filter(|f| std::fs::remove_file(f).is_err() && f.exists()).collect(),
                 dirs: c.dirs.into_iter().filter(|d| std::fs::remove_dir_all(d).is_err() && d.exists()).collect(),
             };
+            // Windows: an update has just replaced Mono.exe in place, perhaps with another
+            // icon; Explorer would keep the old one for this path until the next sign-in.
+            #[cfg(windows)]
+            crate::win::refresh_shell_icons();
             if left.files.is_empty() && left.dirs.is_empty() {
                 let _ = std::fs::remove_file(&record);
                 note("tidy: removed the old files");

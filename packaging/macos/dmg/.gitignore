@@ -1,0 +1,3 @@
+# The Python environment build.sh makes for dmgbuild.
+.venv/
+__pycache__/

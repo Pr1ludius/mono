@@ -1,20 +1,28 @@
-// MonoDockTile — Mono's Dock tile plug-in (macOS): the dark icon in the Dock, also while Mono
-// is quit.
+// MonoDockTile — Mono's Dock tile plug-in (macOS): the light icon in the Dock while macOS is
+// light, also while Mono is quit.
 //
 // The Dock loads Mono.app/Contents/PlugIns/MonoDockTile.docktileplugin (named by the
 // NSDockTilePlugIn key in Mono's Info.plist) into a helper process of its own and hands it
-// Mono's Dock tile whenever Mono is in the Dock, running or not. While macOS is dark, or the
-// macOS 26+ icon style is a dark one, the plug-in draws MonoDark.icns (from Mono's Resources)
-// on the tile. Otherwise it leaves the tile to the bundle's own (light) icon, except while
-// Mono.app carries its dark custom icon (Mono gives its bundle one in dark mode, for Stage
-// Manager and Finder, and takes it off in light mode when it next runs): then it draws the
-// light Mono.icns itself. Same rule as `wants_dark_icon` / `app_icon` in src/desktop.rs, which
-// does this from inside Mono while it runs. No polling: the system tells the plug-in when its
-// look changes.
+// Mono's Dock tile whenever Mono is in the Dock, running or not. The bundle's own icon is the
+// dark one (MonoDark.icns). While macOS is light, and the macOS 26+ icon style is not a dark
+// one, the plug-in draws Mono.icns (from Mono's Resources) on the tile. Otherwise it leaves
+// the tile to the bundle's own (dark) icon, except where Mono.app carries the custom icon Mono
+// gives itself (the light one in light mode, for Stage Manager and Finder, taken off in dark
+// mode when Mono next runs), or is a copy that gets one: then it draws the dark MonoDark.icns
+// itself. A custom icon someone else put on Mono.app is left to the Dock, as Mono leaves it.
+// Same rules as `wants_dark_icon` / `app_icon` / `bundle_icon` in src/desktop.rs, which does
+// this from inside Mono while it runs. No polling: the system tells the plug-in when its look
+// changes. The plug-in only reads; it never writes to Mono.app.
+//
+// Both .icns files keep their names from Mono 0.1.0 (whose bundle icon was the light one): for
+// a moment after an update the Dock still runs the plug-in it loaded before, which looks them
+// up by these names.
 //
 // Built by build.sh next to this file (clang from the Command Line Tools is enough).
 
 #import <AppKit/AppKit.h>
+#import <sys/xattr.h>
+#import <unistd.h>
 
 // Unique within the Dock's helper, which can host several apps' plug-ins in one process.
 @interface MonoDockTilePlugIn_app_mono_calendar : NSObject <NSDockTilePlugIn>
@@ -23,6 +31,17 @@
 static NSString *const kInterfaceStyleKey = @"AppleInterfaceStyle";      // "Dark" or unset
 static NSString *const kIconThemeKey = @"AppleIconAppearanceTheme";       // macOS 26+: "RegularDark", "ClearLight", …
 static void *kDefaultsContext = &kDefaultsContext;
+
+// The marks Mono leaves with its own custom icon (src/desktop.rs, `bundle_icon`: LIGHT_MARK,
+// OLD_DARK_MARK, PENDING_MARK). Keep the names the same there and here.
+static const char *const kLightIconMark = "app.mono.calendar.light-icon";     // on "Icon\r"
+static const char *const kOldDarkIconMark = "app.mono.calendar.dark-icon";    // on "Icon\r", Mono 0.1.0
+static const char *const kIconPendingMark = "app.mono.calendar.icon-pending"; // on Mono.app, during a write
+
+/// Does the file or folder carry this extended attribute?
+static BOOL HasMark(NSString *path, const char *name) {
+    return getxattr(path.fileSystemRepresentation, name, NULL, 0, 0, XATTR_NOFOLLOW) >= 0;
+}
 
 /// A string from the user's global preferences (NSGlobalDomain). The plug-in runs inside the
 /// Dock's helper, so it reads "any application" rather than its own (or the host's) domain.
@@ -44,11 +63,14 @@ static BOOL WantsDarkIcon(void) {
     NSImage *_darkImage;
     NSImage *_lightImage;
     BOOL _observing;
-    /// Mono.app has carried a custom icon while this plug-in ran: the Dock's own drawing of
-    /// the bundle icon may still be the dark one, so light mode draws Mono.icns itself.
-    BOOL _sawCustomIcon;
-    /// What the tile shows: -1 not drawn yet, 0 the bundle's icon, 1 the dark icon, 2 the
-    /// light icon drawn by the plug-in.
+    /// Mono.app has carried Mono's own custom icon while this plug-in ran (the light one of
+    /// light mode, or the dark one Mono 0.1.0 gave itself), or light mode found it to be a
+    /// copy that gets one: the Dock's own drawing of the bundle icon may still be that light
+    /// one, so dark mode draws MonoDark.icns itself. Never reset: the Dock's picture can stay
+    /// stale for as long as it keeps the tile.
+    BOOL _monoIconSeen;
+    /// What the tile shows: -1 not drawn yet, 0 the bundle's icon, 1 the dark icon drawn by
+    /// the plug-in, 2 the light icon.
     NSInteger _shown;
 }
 
@@ -104,9 +126,32 @@ static BOOL WantsDarkIcon(void) {
     return _lightImage;
 }
 
-/// Does Mono.app carry a custom icon (Finder's "Icon\r" file in the bundle)?
-- (BOOL)appHasCustomIcon {
-    return [[NSFileManager defaultManager] fileExistsAtPath:[[self appPath] stringByAppendingPathComponent:@"Icon\r"]];
+/// Finder's "Icon\r" file in the bundle: where a custom icon of Mono.app lives.
+- (NSString *)customIconPath {
+    return [[self appPath] stringByAppendingPathComponent:@"Icon\r"];
+}
+
+/// Does Mono.app carry a custom icon that Mono put there itself? Told by Mono's marks, as
+/// `bundle_icon::current` in src/desktop.rs does: one without a mark is someone else's (Get
+/// Info), and neither Mono nor the plug-in draws over that in dark mode. (An icon whose mark
+/// is still being written counts by the announcement on Mono.app.)
+- (BOOL)appHasMonosIcon {
+    NSString *icon = [self customIconPath];
+    if (![[NSFileManager defaultManager] fileExistsAtPath:icon]) {
+        return NO;
+    }
+    return HasMark(icon, kLightIconMark) || HasMark(icon, kOldDarkIconMark) || HasMark([self appPath], kIconPendingMark);
+}
+
+/// Is this a copy Mono gives its light custom icon in light mode? The same test as
+/// `bundle_icon::may_change` in src/desktop.rs (writable, not app-translocated, not
+/// quarantined), and no custom icon of someone else on it.
+- (BOOL)appGetsMonosIcon {
+    NSString *app = [self appPath];
+    if ([app containsString:@"/AppTranslocation/"] || access(app.fileSystemRepresentation, W_OK) != 0 || HasMark(app, "com.apple.quarantine")) {
+        return NO;
+    }
+    return ![[NSFileManager defaultManager] fileExistsAtPath:[self customIconPath]] || [self appHasMonosIcon];
 }
 
 /// Draw the tile for the system's current look (only when that changes what it shows).
@@ -116,18 +161,25 @@ static BOOL WantsDarkIcon(void) {
     }
     NSImage *image = nil;
     NSInteger want = 0;
-    if (WantsDarkIcon()) {
+    BOOL dark = WantsDarkIcon();
+    // Looked at in light mode too: the light custom icon is on the bundle then, and dark mode
+    // must remember it (Mono only takes it off when it next runs). In light mode a copy that
+    // gets the icon counts already, whether it is on at this moment or not: when the look
+    // turns dark while Mono runs, Mono takes the icon off within milliseconds of the same
+    // notification, and the plug-in must not depend on looking first.
+    if (!_monoIconSeen) {
+        _monoIconSeen = [self appHasMonosIcon] || (!dark && [self appGetsMonosIcon]);
+    }
+    if (!dark) {
+        image = [self lightImage];
+        want = 2;
+    } else if (_monoIconSeen) {
+        // Dark: the bundle's own icon, unless the Dock may still hold Mono's light custom one.
         image = [self darkImage];
         want = 1;
-    } else {
-        // Light: the bundle's icon, unless Mono.app has (had) its dark custom icon on.
-        _sawCustomIcon = _sawCustomIcon || [self appHasCustomIcon];
-        if (_sawCustomIcon) {
-            image = [self lightImage];
-            want = 2;
-        }
     }
     if (image == nil) {
+        // Also when an .icns can't be read: the bundle's icon rather than an empty tile.
         want = 0;
     }
     if (want == _shown) {
