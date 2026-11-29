@@ -368,8 +368,14 @@ jobs:
             echo "::notice::No CLOUDFLARE_API_TOKEN secret: upload Mono-update-$VERSION.tar.gz by hand (docs/RELEASING.md)."
             exit 0
           fi
-          if [ -z "$BUCKET" ] || [ -z "$CLOUDFLARE_ACCOUNT_ID" ]; then
-            echo "::error::Set the CLOUDFLARE_ACCOUNT_ID secret and the MONO_R2_BUCKET variable (docs/RELEASING.md)."
+          # No bucket named: R2 isn't in use. The update files then go online with
+          # dl/publish.sh <version> (dl/README.md), and this job has nothing to do.
+          if [ -z "$BUCKET" ]; then
+            echo "::notice::No MONO_R2_BUCKET variable: publish the update with dl/publish.sh $VERSION (dl/README.md)."
+            exit 0
+          fi
+          if [ -z "$CLOUDFLARE_ACCOUNT_ID" ]; then
+            echo "::error::Set the CLOUDFLARE_ACCOUNT_ID secret (docs/RELEASING.md)."
             exit 1
           fi
           mkdir update && tar -xzf "out/Mono-update-$VERSION.tar.gz" -C update
