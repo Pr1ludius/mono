@@ -8,7 +8,8 @@
   <meta name="referrer" content="strict-origin-when-cross-origin">
   <title>Mono — a quiet place for your days</title>
   <meta name="description" content="Mono is a free, open-source calendar and to-do list for Mac, Windows, iPhone and the web. No account, no ads, no tracking: your plans stay on your device.">
-  <meta name="theme-color" content="#E9F1FF">
+  <!-- The colour of the page's top edge (--top in style.css); main.js sets the dark one before first paint. -->
+  <meta name="theme-color" content="#B9D8FF">
   <meta name="color-scheme" content="light dark">
   <link rel="icon" href="assets/favicon.svg" type="image/svg+xml">
   <link rel="icon" href="assets/favicon-192.png" sizes="192x192" type="image/png">
@@ -19,10 +20,18 @@
   <meta property="og:url" content="https://monocalendar.app/">
   <meta property="og:image" content="https://monocalendar.app/assets/icon-1024.png">
   <meta name="twitter:card" content="summary">
-  <link rel="stylesheet" href="style.css">
-  <script src="main.js"></script>
+  <link rel="stylesheet" href="style.css?v=03a88e4569">
+  <script src="main.js?v=1d132268eb"></script>
 </head>
 <body id="top">
+
+<!-- The opening (style.css, "The opening"; main.js, initIntro). Two acts on an empty window:
+     Mono's mark is put together out of small digits; then a handful of "agents", each a pointer
+     with a name, build the first screen piece by piece. It only runs when main.js asks for it
+     (.intro-on on <html>): not for visitors who want less motion, who come from another page of
+     this site or who follow a link to a section. While it runs the page cannot be scrolled; a
+     click, a tap or a key makes the rest run four times as fast. -->
+<div class="intro" aria-hidden="true"><div class="intro-veil"></div></div>
 
 <svg class="sprite" aria-hidden="true" focusable="false" xmlns="http://www.w3.org/2000/svg">
   <symbol id="i-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2.5v2M12 19.5v2M21.5 12h-2M4.5 12h-2M18.7 5.3l-1.4 1.4M6.7 17.3l-1.4 1.4M18.7 18.7l-1.4-1.4M6.7 6.7L5.3 5.3"/></symbol>
@@ -30,6 +39,9 @@
   <symbol id="i-download" viewBox="0 0 24 24"><path d="M12 4v11M7 10.5l5 5 5-5M5 20h14"/></symbol>
   <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
   <symbol id="i-sparkle" viewBox="0 0 24 24"><path d="M12 3.5l1.9 5.2 5.1 1.9-5.1 1.9L12 17.7l-1.9-5.2L5 10.6l5.1-1.9z"/></symbol>
+  <symbol id="i-rain" viewBox="0 0 24 24"><path d="M7 15.5a4 4 0 01-.6-7.96A5.5 5.5 0 0117 8.6a3.5 3.5 0 01.5 6.9"/><path d="M8.6 18.5l-.8 2M12.4 18.5l-.8 2M16.2 18.5l-.8 2"/></symbol>
+  <symbol id="i-flame" viewBox="0 0 24 24"><path d="M12 3c.5 3 2.5 4.5 4 6.5 1.2 1.6 2 3.3 2 5.3a6 6 0 01-12 0c0-1.7.7-3.2 1.8-4.5.3 1.3 1 2.2 2 2.7C9.5 9.5 10.5 6 12 3z"/></symbol>
+  <symbol id="i-tree" viewBox="0 0 24 24"><path d="M12 3l4.5 6.5h-2.2l4.2 6.5h-13l4.2-6.5H7.5z"/><path d="M12 16v5"/></symbol>
   <symbol id="i-lock" viewBox="0 0 24 24"><rect x="5" y="10.5" width="14" height="10" rx="2.8"/><path d="M8.5 10.5V8a3.5 3.5 0 017 0v2.5"/></symbol>
   <symbol id="i-globe" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M3.5 12h17M12 3.5c2.5 2.6 3.6 5.4 3.6 8.5s-1.1 5.9-3.6 8.5c-2.5-2.6-3.6-5.4-3.6-8.5S9.5 6.1 12 3.5z"/></symbol>
   <symbol id="i-phone" viewBox="0 0 24 24"><rect x="7" y="3" width="10" height="18" rx="2.6"/><path d="M11 18h2"/></symbol>
@@ -147,6 +159,7 @@
           <button type="button" class="sug" data-sug>lunch tomorrow at 1pm</button>
           <button type="button" class="sug" data-sug>gym today at 6pm</button>
           <button type="button" class="sug" data-sug>brunch on Sunday at 11</button>
+          <!-- main.js gives a chip a new example each time it is used. -->
         </div>
         <p class="qmsg" data-quick-msg aria-live="polite">Tap an example, or type your own and press Add.</p>
       </div>
@@ -158,22 +171,30 @@
   <section id="yours" class="sec center" aria-labelledby="yours-title">
     <div class="wrap stack">
       <h2 class="h2" id="yours-title">Make it <span class="muted">yours.</span></h2>
-      <p class="lead narrow">Put a photo, a GIF or a short video behind the glass, then set the blur, brightness and speed. This is a real recording of Mono over a looping video.</p>
+      <p class="lead narrow">Put a photo, a GIF or a short video behind the glass, then set the blur, brightness and speed. This is Mono’s own window, with a looping video behind it.</p>
     </div>
     <div class="wrap">
+      <!-- Mono's window in layers (style.css, "Make it yours"): the backdrop video itself, blurred
+           by the page the way the app blurs it; glass boxes where the app's panels are; and on top
+           the app's real interface as a sharp still with transparency, one for each theme, which
+           style.css cross-fades. main.js only fetches and plays the video. -->
       <div class="vwin">
-        <video class="vclip" data-clip="desk" muted loop playsinline preload="none"
-               data-light="assets/clips/mono-light.mp4" data-dark="assets/clips/mono-dark.mp4"
-               data-light-poster="assets/clips/mono-light.jpg" data-dark-poster="assets/clips/mono-dark.jpg"
-               aria-label="Screen recording: Mono’s week view with a softly blurred video playing behind the glass panels"></video>
+        <div class="vstage" data-stage>
+          <video class="vbg" muted loop playsinline preload="none" poster="assets/clips/backdrop.jpg" data-src="assets/clips/backdrop.mp4" aria-hidden="true"></video>
+          <i class="vglass vside"></i><i class="vglass bar"></i>
+          <img class="vui light" src="assets/clips/mono-ui-light.webp" width="2560" height="1600" loading="lazy" decoding="async" alt="Mono’s week view with its sidebar; a softly blurred video plays behind the glass panels">
+          <img class="vui dark" src="assets/clips/mono-ui-dark.webp" width="2560" height="1600" loading="lazy" decoding="async" alt="" aria-hidden="true">
+        </div>
       </div>
       <div class="vphone">
-        <video class="vclip" data-clip="phone" muted loop playsinline preload="none"
-               data-light="assets/clips/mono-light-phone.mp4" data-dark="assets/clips/mono-dark-phone.mp4"
-               data-light-poster="assets/clips/mono-light-phone.jpg" data-dark-poster="assets/clips/mono-dark-phone.jpg"
-               aria-label="Screen recording: Mono on a phone with a softly blurred video playing behind the glass panels"></video>
+        <div class="vstage tall" data-stage>
+          <video class="vbg" muted loop playsinline preload="none" poster="assets/clips/backdrop.jpg" data-src="assets/clips/backdrop.mp4" aria-hidden="true"></video>
+          <i class="vglass bar"></i>
+          <img class="vui light" src="assets/clips/mono-ui-light-phone.webp" width="1176" height="2400" loading="lazy" decoding="async" alt="Mono on a phone; a softly blurred video plays behind the glass">
+          <img class="vui dark" src="assets/clips/mono-ui-dark-phone.webp" width="1176" height="2400" loading="lazy" decoding="async" alt="" aria-hidden="true">
+        </div>
       </div>
-      <p class="vcap"><span class="glass fact">Screen recording of Mono</span><span class="glass fact">Video backdrop · blur <span class="only-l">7</span><span class="only-d">10</span></span></p>
+      <p class="vcap"><span class="glass fact">Mono’s real window</span><span class="glass fact">Video backdrop · blur <span class="only-l">7</span><span class="only-d">10</span></span></p>
     </div>
   </section>
 
@@ -182,9 +203,9 @@
     <h2 class="h2 center pad" id="motion-title">See it move.</h2>
     <div class="cover" data-cover>
       <button type="button" class="reel" aria-label="Clip: asking an AI assistant">
-        <span class="sc chat sc-ai">
-          <span class="bub me">What’s on my Friday?</span>
-          <span class="bub ai">Three events: yoga at 08:00, deep work from 09:30 and dinner with Sam at 17:00. You’re free after 12:00.</span>
+        <span class="sc chat sc-ai" data-chat>
+          <span class="bub me" data-say>What’s on my Friday?</span>
+          <span class="bub ai" data-say>Three events: yoga at 08:00, deep work from 09:30 and dinner with Sam at 17:00. You’re free after 12:00.</span>
           <span class="bub ok">Assistant added: Lunch · 13:00</span>
         </span>
         <span class="tag">AI assistant</span>
@@ -204,35 +225,42 @@
       </button>
       <button type="button" class="reel" aria-label="Clip: focus mode">
         <span class="sc focus lite sc-focus">
-          <span class="ringw"><svg class="ring" viewBox="0 0 180 180" aria-hidden="true"><circle class="tr" cx="90" cy="90" r="80"/><circle class="pr" cx="90" cy="90" r="80"/></svg><b>24:59</b></span>
-          <span class="ambs">
-            <span class="amb">Rain<span class="eqs"><i></i><i></i><i></i></span></span>
-            <span class="amb off">Fireplace</span>
-            <span class="amb off">Forest</span>
-          </span>
+          <span class="shotw"><picture><source media="(max-width: 700px)" srcset="assets/clips/focus-now-phone.jpg"><img src="assets/clips/focus-now.jpg" width="1148" height="560" alt="" loading="lazy" decoding="async"></picture></span>
         </span>
         <span class="tag dk">Focus</span>
       </button>
       <button type="button" class="reel" aria-label="Clip: encrypted sync">
         <span class="sc syncs sc-sync">
           <span class="pair">
-            <span class="dev lap"><i></i><i></i><i></i></span>
-            <span class="wire"></span>
+            <span class="side"><span class="dev lap"><i></i><i></i><i></i></span><span class="wire"></span></span>
             <span class="lock"><svg class="i"><use href="#i-lock"/></svg></span>
-            <span class="wire"></span>
-            <span class="dev pho"><i></i><i></i><i></i></span>
+            <span class="side"><span class="wire"></span><span class="dev pho"><i></i><i></i><i></i></span></span>
           </span>
           <span class="enc"><b>End-to-end encrypted</b><span>Only your devices can read it.</span></span>
         </span>
         <span class="tag">Sync</span>
       </button>
-      <button type="button" class="reel" aria-label="Clip: living effects">
-        <span class="sc fxs">
-          <span class="caus"></span>
-          <span class="drop d1"></span><span class="drop d2 run"></span><span class="drop d3"></span><span class="drop d4"></span>
-          <span class="drop d5 run"></span><span class="drop d6"></span><span class="drop d7"></span><span class="drop d8 run"></span>
+      <button type="button" class="reel" aria-label="Clip: the sidebar">
+        <span class="sc sc-side">
+          <span class="wall">
+            <span class="wcol"><span class="wtrack"><img src="assets/clips/blocks-a.webp" width="496" height="2049" alt="" loading="lazy" decoding="async"><img src="assets/clips/blocks-a.webp" width="496" height="2049" alt="" loading="lazy" decoding="async"></span></span>
+            <span class="wcol wcol2"><span class="wtrack down"><img src="assets/clips/blocks-b.webp" width="496" height="2456" alt="" loading="lazy" decoding="async"><img src="assets/clips/blocks-b.webp" width="496" height="2456" alt="" loading="lazy" decoding="async"></span></span>
+          </span>
         </span>
-        <span class="tag">Effects</span>
+        <span class="tag dk">Sidebar</span>
+      </button>
+      <button type="button" class="reel" aria-label="Clip: sounds">
+        <span class="sc sc-snd">
+          <span class="scroll"><img src="assets/clips/sounds-settings.webp" width="1128" height="1724" alt="" loading="lazy" decoding="async"></span>
+        </span>
+        <span class="tag">Sounds</span>
+      </button>
+      <button type="button" class="reel" aria-label="Clip: seven languages">
+        <span class="sc lite sc-lang" data-langs>
+          <b class="lang-w" data-lang-word>Today</b>
+          <span class="lang-l">English · Русский · Українська · Deutsch · Français · Español · Nederlands</span>
+        </span>
+        <span class="tag dk">Languages</span>
       </button>
     </div>
     <div class="reel-info">
@@ -240,7 +268,7 @@
       <p class="lead" data-reel-text>Connect Claude or Cursor over MCP and ask about your day in plain words. It all runs on your computer.</p>
       <div class="reel-nav">
         <button type="button" class="round glass" data-reel-prev aria-label="Previous clip"><svg class="i" aria-hidden="true"><use href="#i-chev-l"/></svg></button>
-        <span class="dots" data-dots aria-hidden="true"><span class="dot on"></span><span class="dot"></span><span class="dot"></span><span class="dot"></span><span class="dot"></span><span class="dot"></span></span>
+        <span class="dots" data-dots aria-hidden="true"><span class="dot on"></span><span class="dot"></span><span class="dot"></span><span class="dot"></span><span class="dot"></span><span class="dot"></span><span class="dot"></span><span class="dot"></span></span>
         <button type="button" class="round glass" data-reel-next aria-label="Next clip"><svg class="i" aria-hidden="true"><use href="#i-chev-r"/></svg></button>
       </div>
     </div>

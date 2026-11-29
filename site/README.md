@@ -6,7 +6,7 @@ A one-page site for Mono plus its legal pages, made of plain static files. There
 site/
 ├── index.html          the one-pager (English only)
 ├── style.css           the home page's styles: liquid glass over daylight, light and dark theme
-├── main.js             the home page's script: theme, drawn previews, quick-add demo, clip carousel, screen recording, download buttons
+├── main.js             the home page's script: the opening, theme, drawn previews, quick-add demo, card carousel, questions, backdrop video, download buttons
 ├── legal.css, legal.js the legal pages' own styles and script (the site's look before the redesign)
 ├── app-sw-retired.js   served as /app/sw.js: retires the old web app's service worker (it moved to web/)
 ├── app-moved.js        the old /app/ page: on to web/ in a tab, runs in place in an app installed from /app/
@@ -16,9 +16,10 @@ site/
 ├── license.html        generated from NOTICE.md (licence summary, name and icon terms)
 ├── LICENSE.txt         copy of ../LICENSE (GPL-3.0 text)
 ├── assets/             app icon, light and dark (192, 512, 1024, apple-touch); favicon.svg + favicon-192.png
-├── assets/clips/       the screen recordings in "Make it yours" and their first frames (see below)
+├── assets/clips/       real pictures of the app for "Make it yours" and the carousel, and the backdrop video (see below)
 ├── web/                placeholder page; the Website workflow puts the real web app here
 ├── tools/build_legal.py     renders the legal Markdown into the pages above
+├── tools/stamp.py           stamps index.html's links to style.css and main.js (run after changing either; see "Publish")
 ├── tools/legal-shell.html   the previous home page: the legal pages take their sprite, backdrop and footer from it
 └── .nojekyll           tells GitHub Pages to serve the files as they are
 ```
@@ -28,6 +29,8 @@ site/
 ```bash
 python3 -m http.server 8090 --directory site
 # open http://localhost:8090
+# After an edit, reload with the cache off (Cmd+Shift+R): this server sends no cache headers,
+# and a browser may go on showing an older style.css or main.js for minutes, even hours.
 ```
 
 Opening `index.html` straight from disk works too.
@@ -41,9 +44,19 @@ Theme: the visitor's saved choice, otherwise the system setting; it follows the 
 ## The home page
 
 - **No inline styles or scripts.** The page's Content-Security-Policy allows styles and scripts only from the site's own files, so everything visual is a class in `style.css`; `main.js` only sets classes, a few CSS variables and the positions of the demo events.
-- **The previews are drawn, the recording is real.** The Mac window and phone in the first screen, the "Try it" calendar and the carousel clips are HTML and CSS. The clips in "Make it yours" (`assets/clips/`) are screen recordings of the real web app with a demo calendar over a video backdrop: 1280×800 for computers and 588×1200 for phones, each in a light (blur 7) and a dark (blur 10) version. Only the one on show is fetched, and only when the section is near. They were made with `.wip/site-redesign/rec.mjs` (a separate headless Chrome with its own throw-away profile). **Check that you have the rights to the backdrop video before publishing**, and re-record with another one if not.
-- **Phones.** Below 700 px the first button opens the web app, the Web card comes first in Download and says a phone runs Mono in the browser, the Mac preview is left out and the phone recording replaces the desktop one.
-- **Less motion.** With "reduce motion" on, the animations stand still, the field stops typing examples and the recording waits for a tap on its controls.
+- **What is drawn and what is real.** The Mac window and phone in the first screen and the "Try it" calendar are HTML and CSS. Everything else that shows Mono is the real app, captured from the web build with a demo calendar in a separate headless Chrome (its own throw-away profile; `.wip/site-redesign/rec.mjs` shows how):
+  - **"Make it yours"** is Mono's window put together in layers, the way the app draws it: `backdrop.mp4` (blurred 7 px in light and 10 px in dark and dimmed to 70 % by `style.css`, in units of the frame's width), glass boxes where the sidebar and the toolbar are, and on top the app's interface as a still with transparency, `mono-ui-{light,dark}{,-phone}.webp` (2560×1600 and 1176×2400, twice the size they are shown at). A theme change cross-fades the two stills over the running video. It replaced a screen recording of the whole window, whose text went soft. **Check that you have the rights to the backdrop video before publishing**, and put another file in its place if not.
+  - **The carousel** ("See it move"): the assistant, quick add, theme and sync cards are small drawn scenes; the focus card (`focus-now.jpg`, on phones `focus-now-phone.jpg`), the sidebar card (`blocks-a.webp`, `blocks-b.webp`: sidebar blocks, in two columns that drift) and the sounds card (`sounds-settings.webp`: Settings → Reminders & sounds) are crops of real screenshots.
+- **The opening.** A visitor who arrives at the top of the page from outside sees two short acts on an empty window (`style.css`, "The opening"; `main.js`, `initIntro`). First Mono's mark is put together out of small digits on a canvas (`digitsIntro`), with a few more circling around it, never behind it. Then the mark lets go: its digits fly to where the parts of the first screen will be and become their dashed outlines, and the first screen is built by "agents" (below). About six seconds until the page can be used. While it runs the page cannot be scrolled (the pointers aim at where things are on the screen). A click, a tap or a key skips the rest, without hurry: the digits fade, the pointers and outlines withdraw, and what is still to come simply comes up, slowly and evenly, one part a moment after another (`.b-calm`: a plain fade of 1.3 s with no quick start and hardly any movement), in about two seconds. Once the page can be scrolled, the opening's layer lies on the page over the first screen (`.intro.free`), so the pointers still leaving stay where they are on the page and do not follow the window. It does not play with "reduce motion", after a click inside the site, or over a link to a section; `?intro=1` plays it regardless, `?intro=0` never. If the script fails, everything held back shows by itself after nine seconds.
+- **Agents above and at the very end; a quiet page between (the owner's choice, one switch).** `AGENTS_BELOW` in `main.js` is `false`: the opening builds the first screen with agents and the footer is always drawn by them (a fifth faster than the other sections would be: `quick` in `initBuilds`), but the sections between are not. "Try it" and "Make it yours" arrive part by part, each when it comes into view itself, in reading order, a breath apart and a third slower than the agents would do it (`gentle` in `initBuilds`). The computer's window in "Make it yours" comes into focus out of a blur (`.b-k-focus`), the phone's frame is lifted into place; the later sections arrive softly as a whole. The other version, agents building every section, is kept whole behind the switch: set `AGENTS_BELOW` to `true`, or look at it with `?agents=1` in the address (`?agents=0` for the quiet one).
+- **Built by agents.** The first screen (the opening's second act) and every later section, the first time it comes into view, are put together in front of the visitor (`style.css`, "Built in front of the visitor"; `main.js`, `Build` and `PLANS`). An agent is a pointer with a name and a colour: layout, type, copy, ui, motion. A part waits unseen behind a dashed outline in its agent's colour; the pointer glides to it along a soft arc and the part arrives the way such a thing is made: a heading is written word by word, text is wiped in, a control is clicked into being, a picture is lifted into place. `PLANS` names the parts of each section and says who builds what, in which order; to change a section's build, change its plan. An agent comes in from the nearer side, level with its first job, and leaves that way. In "See it move" the card in front is set down and the others fan out from behind it (`.b-fold`). Sections are not locked while they build, and a section the visitor has already scrolled past finishes quickly. A visitor in a hurry is not made to watch: a section that comes by while the page is scrolled fast (over 1500 px a second), or that a link in the page only passes on its way elsewhere, simply appears softly with no pointers; the section the link leads to is built when it arrives. At the very end of the page, whatever is in view and still waiting starts at once (`atEnd`): on a tall window (a 4K screen, a screen stood on its side) the footer never gets as far up the window as the observers ask. Nothing is held back for "reduce motion", without the script, or in print.
+- **"Try it".** Events at the same time share the column side by side, up to four; the examples offered always have room on the board, and an example that was used gives way to another. A new event glides from the field or the example to its hour.
+- **Questions.** One answer is open at a time; `main.js` animates the height and moves the page in step with it, frame by frame, so the question's first line stays on screen (`overflow-anchor: none` on `<body>` keeps the browser from moving the page a second time). The question boxes have no live backdrop blur, unlike the other glass panels: they all move when one opens, and a blur behind each would have to be worked out again on every frame.
+- **Phones.** Below 700 px the first button opens the web app, the Web card comes first in Download and says a phone runs Mono in the browser, the Mac preview is left out, the phone's frame replaces the computer's in "Make it yours", and the carousel shows one card with its neighbours peeking in. Everything to tap is at least 44 px tall, on a wide touch screen too (a phone on its side, a tablet: `@media (pointer: coarse)`). The cards' pictures are fetched as the visitor comes near the carousel (`initReelPictures`), not when a card first shows. Checked from 320 to 440 px wide, on its side, on tablets, and in Safari on an iPhone (the simulator).
+- **Past the page's edges.** `<html>` is the colour of the page's first and last row (`--top`), so the gap a phone shows when the page is pulled past its top or its end matches the page, in both themes. On a computer the page is not pulled past its ends at all (`overscroll-behavior-y: none` under `hover: hover` and `pointer: fine`).
+- **Wide and tall windows.** Checked up to 5120 px wide and on windows taller than the page.
+- **One class, one meaning.** A class with a rule of its own must not double as an extra class on another kind of element: the phone screen in "Make it yours" was once `.vstage.phone`, and the first screen's `.phone` rules (its place, its height, its padding) moved and stretched it on every phone. It is `.vstage.tall` now.
+- **Less motion.** With "reduce motion" on, there is no opening, the animations stand still, the field stops typing examples and the backdrop video is not fetched: its blurred first frame stays.
 
 ## Placeholders to replace
 
@@ -105,6 +118,8 @@ rm -f site/web/*.br site/web/*.gz   # optional: the pre-compressed copies are fo
 (Then `git checkout site/web` to get the placeholder back.)
 
 ## Publish
+
+Before committing a change to `style.css` or `main.js`, run `python3 site/tools/stamp.py`. The host lets a browser keep those two files for four hours but asks for the page itself afresh every time; the stamp in the page's links (`style.css?v=…`) changes with the file, so nobody gets the new page with the old styles or script. `python3 site/tools/stamp.py --check` says whether the stamps are up to date.
 
 ### GitHub Pages (recommended, free)
 

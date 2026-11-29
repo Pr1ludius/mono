@@ -108,7 +108,8 @@ body {
   transition: background-color .5s var(--ease), color .5s var(--ease);
 }
 img, svg { display: block; max-width: 100%; }
-a { color: var(--link); text-underline-offset: .18em; text-decoration-thickness: 1px; }
+/* a long address written out as a link breaks where it must: on a phone it pushed the page wider than the screen */
+a { color: var(--link); text-underline-offset: .18em; text-decoration-thickness: 1px; overflow-wrap: anywhere; }
 a:hover { text-decoration-thickness: 2px; }
 button { font: inherit; color: inherit; background: none; border: 0; padding: 0; cursor: pointer; }
 code, kbd, pre { font-family: var(--font-mono); }
