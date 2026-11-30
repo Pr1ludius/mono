@@ -41,7 +41,11 @@
   try {
     var which = (/[?&]intro=(\d)/.exec(location.search) || [])[1];
     var arrived = !location.hash && !(document.referrer && document.referrer.indexOf(location.origin) === 0);
-    if (!reduced && which !== '0' && (which || arrived)) root.classList.add('intro-on');
+    if (!reduced && which !== '0' && (which || arrived)) {
+      root.classList.add('intro-on');
+      // the opening is played at the top of the page: a reload must not bring an old place back
+      history.scrollRestoration = 'manual';
+    }
   } catch (e) {}
   var themeListeners = [];
 
@@ -117,6 +121,8 @@
     function hold(e) { if (e.cancelable) e.preventDefault(); }
     function key(e) { if (KEYS[e.key]) e.preventDefault(); skip(); }
     function top() { if (window.pageYOffset) window.scrollTo(0, 0); }
+    // the window's height, for the layer when it lies on the page (style.css: .free, and phones)
+    function size() { root.style.setProperty('--ih', innerHeight + 'px'); }
     // The first screen stands: the page can be scrolled and used, while the pointers still leave.
     // "Click to skip": fades in after a moment and fades out slowly when there is nothing left to skip
     var hint = make('span', 'intro-hint', media('(hover: none)') ? 'Tap to skip' : 'Click to skip');
@@ -143,6 +149,7 @@
       root.classList.remove('intro-on', 'intro-build');
       hero.parts.forEach(unmark);
       if (host && host.parentNode) host.parentNode.removeChild(host);
+      window.removeEventListener('resize', size);
       releaseBuilds();
     }
     // A click, a tap or a key: no more of the show. Nothing is rushed: the digits fade, the
@@ -162,6 +169,8 @@
     if (!host) { finish(); return; }
     try { hero = PLANS.hero(); } catch (e) { finish(); return; }
     try { history.scrollRestoration = 'manual'; } catch (e) {}
+    size();
+    window.addEventListener('resize', size);
     window.scrollTo(0, 0);
     window.addEventListener('wheel', hold, { passive: false });
     window.addEventListener('touchmove', hold, { passive: false });

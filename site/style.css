@@ -227,7 +227,7 @@ code, pre { font-family: var(--mono); }
 /* Once the page is the visitor's, the opening's layer lies on the page, over its first screen, and
    scrolls away with it: the pointers still leaving keep their places on the page and do not
    follow the window. (The page stood at its very top until now, so nothing moves at the change.) */
-.intro.free { pointer-events: none; position: absolute; inset: 0 0 auto 0; height: 100vh; }
+.intro.free { pointer-events: none; position: absolute; inset: 0 0 auto 0; height: var(--ih, 100vh); }
 .intro-veil { position: absolute; inset: 0; background: var(--bg); transition: opacity calc(1s / var(--br, 1)) ease; }
 /* faded out, the veil is taken off altogether: Safari on an iPhone tints its own bars (over the
    clock, under the address) with the colour of whatever is fixed along those edges, and went on
@@ -242,6 +242,24 @@ code, pre { font-family: var(--mono); }
   font-size: 13px; letter-spacing: .02em; color: var(--fg3); pointer-events: none; opacity: 0; transition: opacity 1.2s ease;
 }
 .intro-hint.on { opacity: 1; transition-duration: .7s; }
+/* On a phone nothing of the opening is fixed to the window. Safari on an iPhone paints its own
+   bars (over the clock, under the address) in the colour of whatever is fixed along those edges,
+   in place of the page, and keeps that colour for a second and a half after the fixed thing has
+   gone: with a fixed layer and a fixed "Tap to skip", the first screen was built between two
+   plain bands (near black in the dark theme), which only cleared when the opening was over.
+   So there the layer lies on the page from the start, as tall as the window (--ih, main.js),
+   and so does the line; the page stands at its top until it is released, so they are in the
+   same places. The strip over the clock is <html>'s own colour: the veil's while the mark is
+   put together, then it turns to the page's top colour as the veil clears. */
+@media (pointer: coarse) {
+  .intro-on .intro { position: absolute; inset: 0 0 auto 0; height: var(--ih, 100vh); }
+  /* the window ends above Safari's address bar and the page goes on under it: so does the veil */
+  .intro-veil { bottom: -200px; }
+  .intro-hint { position: absolute; bottom: auto; top: calc(var(--ih, 100vh) - 46px - env(safe-area-inset-bottom, 0px)); }
+  @supports (height: 100svh) { .intro-hint { top: calc(100svh - 46px - env(safe-area-inset-bottom, 0px)); } }
+  html.intro-on { background: var(--bg); }
+  html.intro-on.intro-build { background: var(--top); transition: background-color calc(1s / var(--br, 1)) ease; }
+}
 @keyframes intro-hold { 0%, 97% { opacity: 0; } 100% { opacity: 1; } }
 .intro-on .nav:not(.b-in), .intro-on .hero .h1:not(.b-words), .intro-on .hic:not(.b-in), .intro-on .hside .lead:not(.b-in),
 .intro-on .cta .btn:not(.b-in), .intro-on .mac:not(.b-in), .intro-on .phone:not(.b-in), .intro-on .card3:not(.b-in) { animation: intro-hold 9s both; }
