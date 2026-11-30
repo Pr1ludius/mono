@@ -1347,7 +1347,53 @@
     }
     function go(n) { idx = ((n % N) + N) % N; render(); }
 
-    cards.forEach(function (c, i) { c.addEventListener('click', function () { go(i); }); });
+    // A card asked for at the point x of the window. Asking for a card at the side brings it to
+    // the front. The card in front is asked for at the side only while it is still on its way
+    // there (a second tap on the same spot, before the cards have settled): then the row turns
+    // one more card that way, instead of nothing happening.
+    var cover = $('[data-cover]');
+    function side(x) {
+      var r = cover.getBoundingClientRect(), mid = r.left + r.width / 2, half = cards[idx].offsetWidth / 2;
+      return x > mid + half ? 1 : (x < mid - half ? -1 : 0);
+    }
+    function pick(i, x) {
+      if (i < 0) return;
+      if (i !== idx) go(i);
+      else if (x != null && side(x)) go(idx + side(x));
+    }
+    // A finger: a tap on a card brings it forward, a swipe along the row turns it one card (to the
+    // left: the next one). Both act on the touch itself. Safari on an iPhone may take a first tap
+    // for a mere pointing-at, when something in the page changed at that moment (the cards play
+    // little scenes), and send no click: the card lit up and stayed where it was. The click that
+    // usually follows a tap is then left alone (`touched`). The page still scrolls up and down
+    // from a finger on the cards (style.css: touch-action).
+    var finger = null, touched = -1e4;
+    function away(e) { return finger && e.pointerId === finger.id ? [e.clientX - finger.x, e.clientY - finger.y] : null; }
+    cover.addEventListener('pointerdown', function (e) {
+      finger = e.pointerType === 'mouse' || !e.isPrimary ? null : { id: e.pointerId, x: e.clientX, y: e.clientY, t: performance.now(), card: e.target.closest ? e.target.closest('.reel') : null };
+    });
+    cover.addEventListener('pointermove', function (e) {
+      var d = away(e);
+      if (!d || finger.swiped || Math.abs(d[0]) < 36 || Math.abs(d[0]) < Math.abs(d[1]) * 1.2) return;
+      finger.swiped = true;
+      touched = performance.now();
+      go(idx + (d[0] < 0 ? 1 : -1));
+    });
+    cover.addEventListener('pointerup', function (e) {
+      var d = away(e), f = finger;
+      finger = null;
+      if (!d || f.swiped) return;
+      if (Math.abs(d[0]) > 10 || Math.abs(d[1]) > 10 || performance.now() - f.t > 700) return;
+      touched = performance.now();
+      pick(cards.indexOf(f.card), e.clientX);
+    });
+    cover.addEventListener('pointercancel', function () { finger = null; });
+    cards.forEach(function (c, i) {
+      c.addEventListener('click', function (e) {
+        if (performance.now() - touched < 700) return;          // the touch has done it already
+        pick(i, e.detail ? e.clientX : null);                    // from the keyboard: no place
+      });
+    });
     var prev = $('[data-reel-prev]');
     var next = $('[data-reel-next]');
     if (prev) prev.addEventListener('click', function () { go(idx - 1); });

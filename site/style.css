@@ -615,13 +615,16 @@ code, pre { font-family: var(--mono); }
 
 /* ---------- In motion: the clip carousel ---------- */
 #motion .h2 { margin-bottom: 44px; }
-.cover { position: relative; height: calc(var(--ch) + 20px); perspective: 1700px; }
+/* A finger moved along the row is the page's (main.js turns the cards); up and down it scrolls
+   the page as everywhere. No grey flash on a tapped card: the card comes forward instead. */
+.cover { position: relative; height: calc(var(--ch) + 20px); perspective: 1700px; touch-action: pan-y pinch-zoom; }
 .reel {
   position: absolute; left: 50%; top: 0; width: var(--cw); height: var(--ch); margin-left: calc(var(--cw) / -2);
   overflow: hidden; padding: 0; border-radius: 30px; border: 1px solid rgba(255, 255, 255, .25);
   background: #0D0D14; color: #fff; font: inherit; line-height: 1.4; text-align: left; cursor: pointer;
   box-shadow: 0 40px 80px rgba(10, 20, 60, .4), inset 0 1px 0 rgba(255, 255, 255, .3);
   transition: transform .9s var(--ease), opacity .9s, filter .9s;
+  -webkit-tap-highlight-color: transparent;
 }
 .reel * { pointer-events: none; }
 .reel.jump { transition: opacity .6s; }
