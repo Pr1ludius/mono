@@ -108,6 +108,14 @@ html {
    gap after the theme is changed (seen in an embedded Chromium). Phones keep their own bounce;
    there the gap takes the new colour (checked in Safari on an iPhone, both ways). */
 @media (hover: hover) and (pointer: fine) { html { overscroll-behavior-y: none; } }
+/* <html>'s colour is also what a phone shows where it has not drawn the page yet: flick the page
+   fast and Safari on an iPhone is a moment late with the part coming up from below, and a flat
+   block in that colour stands there until it is drawn. In the middle of the page that block was
+   the edge colour on the page's base colour (a bright blue on near black in the dark theme). So
+   away from the page's two ends (.mid, main.js) <html> takes the base colour, and the block is
+   all but unseen; near the ends it is the edge colour again, for the strip over the clock and
+   for the pull past the end. */
+@media (pointer: coarse) { html.mid { background: var(--bg); } }
 /* flow-root keeps the nav's top margin inside the body. Without it the margin moved the whole
    body, and the colour light with it, 14px down and left a plain strip along the top. */
 /* overflow-anchor: when an answer opens and another closes, main.js keeps the page's place

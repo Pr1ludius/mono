@@ -108,6 +108,22 @@
     }
   }
 
+  // ---------- Away from the page's ends ----------
+  // .mid on <html> while neither end of the page is near (style.css: what a phone shows where the
+  // page is not drawn yet). The edge colour comes back 400 px before either end
+  // (the page's first and last 300 px are in that colour).
+  function initMid() {
+    var mid = false;
+    function set() {
+      var y = window.pageYOffset, near = 400;
+      var now = y > near && y < document.documentElement.scrollHeight - innerHeight - near;
+      if (now !== mid) { mid = now; root.classList.toggle('mid', mid); }
+    }
+    window.addEventListener('scroll', set, { passive: true });
+    window.addEventListener('resize', set);
+    set();
+  }
+
   // ---------- The opening ----------
   // Two acts (style.css, "The opening"): the mark made of digits, then the first screen built by
   // pointers. While it runs the page stays at its top and cannot be scrolled, because the
@@ -1553,6 +1569,7 @@
 
   function init() {
     initIntro();
+    initMid();
     initTheme();
     initTilt();
     initMonth();
