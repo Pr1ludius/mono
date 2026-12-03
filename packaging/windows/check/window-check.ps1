@@ -7,7 +7,7 @@
 #
 # What it does, with the real mouse (not the page's own events):
 #   1. starts Mono on a test data folder (MONO_DATA_DIR; set up, no tour, no December card);
-#   2. checks the window has no system caption;
+#   2. checks the window has no system title bar (the page starts at its top);
 #   3. drags it by the empty top strip, and it moves;
 #   4. double-clicks there: maximized; again: back;
 #   5. — ▢ ✕ in the toolbar (found by their names, English): ▢ maximizes and restores, —
@@ -193,10 +193,13 @@ try {
   Shot '1-open'
   Small '1-open'
 
-  # 2. No system caption (WS_CAPTION = 0x00C00000; its two bits: the title bar and its border).
-  $style = [MonoWin]::GetWindowLong($h, -16)
-  if (($style -band 0x00C00000) -eq 0x00C00000) { Problem ('the window has a system title bar (style 0x{0:X8})' -f $style) }
-  else { Ok ('no system title bar (style 0x{0:X8})' -f $style) }
+  # 2. No system title bar: the page starts at the window's top. (tao keeps WS_CAPTION in the
+  #    style for the shadow and snapping, so the style says nothing; where the client area
+  #    begins does.)
+  $c = At $h 0 0
+  $gap = $c.Y - $r0.Top
+  if ($gap -le 10) { Ok "no system title bar (the page starts $gap px below the window's top)" }
+  else { Problem "a system title bar? the page starts $gap px below the window's top" }
 
   # 3. Drag by the empty strip at the top (y 8 in the page: below the 5 px resize edge, above
   #    the panels), a third of the way in.
