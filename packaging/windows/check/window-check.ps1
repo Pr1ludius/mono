@@ -51,7 +51,7 @@ public static class MonoWin {
   [DllImport("user32.dll")] public static extern bool EnumWindows(EnumProc cb, IntPtr l);
   // Mono's own window: the process's biggest visible top-level window (tao also has a small
   // hidden-ish "Tao Thread Event Target" one, which .NET's MainWindowHandle may pick).
-  public static IntPtr Main(uint pid) {
+  public static IntPtr MainWindow(uint pid) {
     IntPtr best = IntPtr.Zero; long area = 0;
     EnumWindows(delegate(IntPtr h, IntPtr l) {
       if (IsWindowVisible(h) && Pid(h) == pid && Class(h) != "Tao Thread Event Target") {
@@ -69,7 +69,7 @@ public static class MonoWin {
   public static void Down() { mouse_event(0x0002, 0, 0, 0, UIntPtr.Zero); }
   public static void Up() { mouse_event(0x0004, 0, 0, 0, UIntPtr.Zero); }
 }
-'@
+'@ -IgnoreWarnings
 
 [void][MonoWin]::SetProcessDPIAware()
 New-Item -ItemType Directory -Force -Path $Out | Out-Null
@@ -174,7 +174,7 @@ try {
   $h = [IntPtr]::Zero
   for ($i = 0; $i -lt 60 -and $h -eq [IntPtr]::Zero; $i++) {
     Start-Sleep -Milliseconds 500
-    $h = [MonoWin]::Main([uint32]$proc.Id)
+    $h = [MonoWin]::MainWindow([uint32]$proc.Id)
   }
   if ($h -eq [IntPtr]::Zero) { Problem 'Mono showed no window in 30 s'; Shot '0-no-window'; throw 'no window' }
   Note "window: $(Show (Rect $h)), class $([MonoWin]::Class($h))"
