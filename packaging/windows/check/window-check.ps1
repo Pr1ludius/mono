@@ -24,6 +24,7 @@ Add-Type -AssemblyName System.Drawing
 Add-Type -AssemblyName System.Windows.Forms
 Add-Type -AssemblyName UIAutomationClient
 Add-Type -AssemblyName UIAutomationTypes
+Add-Type -AssemblyName WindowsBase
 Add-Type -TypeDefinition @'
 using System;
 using System.Runtime.InteropServices;
@@ -39,6 +40,13 @@ public static class MonoWin {
   [DllImport("user32.dll")] public static extern bool IsZoomed(IntPtr h);
   [DllImport("user32.dll")] public static extern bool IsIconic(IntPtr h);
   [DllImport("user32.dll")] public static extern int GetWindowLong(IntPtr h, int index);
+  [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr h, IntPtr after, int x, int y, int cx, int cy, uint flags);
+  [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+  [DllImport("user32.dll")] public static extern IntPtr WindowFromPoint(POINT p);
+  [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetClassNameW(IntPtr h, System.Text.StringBuilder s, int n);
+  public static string Class(IntPtr h) { var s = new System.Text.StringBuilder(256); GetClassNameW(h, s, 256); return s.ToString(); }
+  public static uint Pid(IntPtr h) { uint p; GetWindowThreadProcessId(h, out p); return p; }
   [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
   [DllImport("user32.dll")] public static extern void mouse_event(uint flags, int dx, int dy, uint data, UIntPtr extra);
   public static void Move(int x, int y) { SetCursorPos(x, y); mouse_event(0x0001, 0, 0, 0, UIntPtr.Zero); }
@@ -63,6 +71,36 @@ function Shot($name) {
     $bmp.Save((Join-Path $Out "$name.png"), [System.Drawing.Imaging.ImageFormat]::Png)
     $g.Dispose(); $bmp.Dispose()
   } catch { Note "(no picture $name`: $_)" }
+}
+# A small copy of the screen for the run's log (the workflow puts it in notices, which anyone
+# can read): JPEG, 560 px wide.
+function Small($name) {
+  try {
+    $b = [System.Windows.Forms.SystemInformation]::VirtualScreen
+    $bmp = New-Object System.Drawing.Bitmap $b.Width, $b.Height
+    $g = [System.Drawing.Graphics]::FromImage($bmp)
+    $g.CopyFromScreen($b.Left, $b.Top, 0, 0, $bmp.Size)
+    $w = 560; $hh = [int]($b.Height * $w / $b.Width)
+    $sm = New-Object System.Drawing.Bitmap $w, $hh
+    $g2 = [System.Drawing.Graphics]::FromImage($sm)
+    $g2.InterpolationMode = [System.Drawing.Drawing2D.InterpolationMode]::HighQualityBicubic
+    $g2.DrawImage($bmp, 0, 0, $w, $hh)
+    $enc = [System.Drawing.Imaging.ImageCodecInfo]::GetImageEncoders() | Where-Object { $_.MimeType -eq 'image/jpeg' }
+    $ps = New-Object System.Drawing.Imaging.EncoderParameters 1
+    $ps.Param[0] = New-Object System.Drawing.Imaging.EncoderParameter ([System.Drawing.Imaging.Encoder]::Quality), ([long]45)
+    $sm.Save((Join-Path $Out "small-$name.jpg"), $enc, $ps)
+    $g.Dispose(); $g2.Dispose(); $bmp.Dispose(); $sm.Dispose()
+  } catch { Note "(no small picture $name`: $_)" }
+}
+# What is at a screen point: the window (class, process) and the page's element (UI Automation).
+function What($p) {
+  $w = [MonoWin]::WindowFromPoint($p)
+  $s = "at $($p.X),$($p.Y): window $([MonoWin]::Class($w)) (pid $([MonoWin]::Pid($w)))"
+  try {
+    $e = [System.Windows.Automation.AutomationElement]::FromPoint((New-Object System.Windows.Point $p.X, $p.Y))
+    $s += "; element '$($e.Current.Name)' $($e.Current.ControlType.ProgrammaticName) class '$($e.Current.ClassName)'"
+  } catch { $s += "; no element ($_)" }
+  $s
 }
 function Rect($h) { $r = New-Object MonoWin+RECT; [void][MonoWin]::GetWindowRect($h, [ref]$r); $r }
 function Show($r) { "$($r.Left),$($r.Top) $($r.Right - $r.Left)x$($r.Bottom - $r.Top)" }
@@ -123,11 +161,21 @@ try {
     if ($proc.MainWindowHandle -ne [IntPtr]::Zero -and [MonoWin]::IsWindowVisible($proc.MainWindowHandle)) { $h = $proc.MainWindowHandle }
   }
   if ($h -eq [IntPtr]::Zero) { Problem 'Mono showed no window in 30 s'; Shot '0-no-window'; throw 'no window' }
-  Start-Sleep -Seconds 8
+  Note "window: $(Show (Rect $h)), class $([MonoWin]::Class($h))"
+  # The page has loaded (and Chromium has its accessibility tree up) once its — ▢ ✕ are there.
+  $t0 = Get-Date; $ready = $null
+  for ($i = 0; $i -lt 60 -and -not $ready; $i++) { Start-Sleep -Seconds 1; $ready = Cap $h 'Minimize' }
+  if ($ready) { Note ("the page's buttons are there after {0:N0} s" -f ((Get-Date) - $t0).TotalSeconds) } else { Problem 'the page''s buttons never showed in UI Automation (60 s)' }
+  Small '0-loaded'
+  # Fit it to the screen (the runner's is small): the strip at the top must be on screen.
+  $fw = [Math]::Min(1180, $b.Width - 60); $fh = [Math]::Min(760, $b.Height - 60)
+  [void][MonoWin]::SetWindowPos($h, [IntPtr]::Zero, 30, 30, $fw, $fh, 0x0004)
+  Start-Sleep -Seconds 2
   Front $h
   [System.Windows.Forms.SendKeys]::SendWait('{ESC}'); Start-Sleep -Milliseconds 600
-  $r0 = Rect $h; Note "window: $(Show $r0)"
+  $r0 = Rect $h; Note "window: $(Show $r0); in front: $([MonoWin]::GetForegroundWindow() -eq $h)"
   Shot '1-open'
+  Small '1-open'
 
   # 2. No system caption (WS_CAPTION = 0x00C00000; its two bits: the title bar and its border).
   $style = [MonoWin]::GetWindowLong($h, -16)
@@ -138,11 +186,14 @@ try {
   #    the panels), a third of the way in.
   $w = $r0.Right - $r0.Left
   $from = At $h ([int]($w * 0.33)) 8
+  Note (What $from)
+  Note (What (At $h ([int]($w * 0.5)) 30))
   Drag $from 90 60
   $r1 = Rect $h; Note "after the drag: $(Show $r1)"
   if ([Math]::Abs(($r1.Left - $r0.Left) - 90) -le 12 -and [Math]::Abs(($r1.Top - $r0.Top) - 60) -le 12) { Ok 'dragging the top strip moves the window' }
   else { Problem "dragging the top strip: expected a move of 90,60, got $($r1.Left - $r0.Left),$($r1.Top - $r0.Top)" }
   Shot '2-dragged'
+  Small '2-dragged'
 
   # 4. Double-click there: maximized; again: restored.
   Front $h

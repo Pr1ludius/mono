@@ -251,8 +251,53 @@ jobs:
             $notes | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
             '```' | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
             $notes | Where-Object { $_ -like 'PROBLEM:*' } | ForEach-Object { Write-Output "::warning title=Window::$_" }
+            # All of it, readable without signing in (the run's annotations).
+            $all = ($notes -join "`n").Replace('%', '%25').Replace("`r", '').Replace("`n", '%0A')
+            Write-Output "::notice title=Window notes::$all"
           }
           exit 0
+      # A small picture as base64 in notices: anyone can read a public run's annotations (its
+      # artifacts need a signed-in GitHub account). One step each: a step has 10 notices at most.
+      - name: "Picture in the log: loaded"
+        shell: pwsh
+        continue-on-error: true
+        run: |
+          $f = 'wshots\small-0-loaded.jpg'
+          if (Test-Path $f) {
+            $b64 = [Convert]::ToBase64String([IO.File]::ReadAllBytes($f))
+            $n = [Math]::Ceiling($b64.Length / 16000)
+            for ($k = 0; $k -lt $n; $k++) {
+              Write-Output "::notice title=small-0-loaded $($k + 1)/$n::$($b64.Substring($k * 16000, [Math]::Min(16000, $b64.Length - $k * 16000)))"
+            }
+          }
+      # A small picture as base64 in notices: anyone can read a public run's annotations (its
+      # artifacts need a signed-in GitHub account). One step each: a step has 10 notices at most.
+      - name: "Picture in the log: fitted to the screen"
+        shell: pwsh
+        continue-on-error: true
+        run: |
+          $f = 'wshots\small-1-open.jpg'
+          if (Test-Path $f) {
+            $b64 = [Convert]::ToBase64String([IO.File]::ReadAllBytes($f))
+            $n = [Math]::Ceiling($b64.Length / 16000)
+            for ($k = 0; $k -lt $n; $k++) {
+              Write-Output "::notice title=small-1-open $($k + 1)/$n::$($b64.Substring($k * 16000, [Math]::Min(16000, $b64.Length - $k * 16000)))"
+            }
+          }
+      # A small picture as base64 in notices: anyone can read a public run's annotations (its
+      # artifacts need a signed-in GitHub account). One step each: a step has 10 notices at most.
+      - name: "Picture in the log: after the drag"
+        shell: pwsh
+        continue-on-error: true
+        run: |
+          $f = 'wshots\small-2-dragged.jpg'
+          if (Test-Path $f) {
+            $b64 = [Convert]::ToBase64String([IO.File]::ReadAllBytes($f))
+            $n = [Math]::Ceiling($b64.Length / 16000)
+            for ($k = 0; $k -lt $n; $k++) {
+              Write-Output "::notice title=small-2-dragged $($k + 1)/$n::$($b64.Substring($k * 16000, [Math]::Min(16000, $b64.Length - $k * 16000)))"
+            }
+          }
       - uses: actions/upload-artifact@v4
         if: always()
         with:
