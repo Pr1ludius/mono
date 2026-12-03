@@ -107,7 +107,10 @@ that doesn't match the version in `Cargo.toml` stops the workflow.
    for the same tag replaces the files.
 
 To try the builds without publishing anything: Actions → Release → *Run workflow*. The files are
-then attached to that run as artifacts.
+then attached to that run as artifacts. Such a run also tries the Windows window with the real
+mouse (job *Try the window*: drag, double-click, — ▢ ✕, the top edge;
+`packaging/windows/check/window-check.ps1`): its notes are in the run's summary, its pictures in
+the *window-check* artifact. It never fails the run.
 
 ## How to ship an update
 
@@ -348,10 +351,9 @@ How it looks, and where to change it:
   kept), so they are sharp from 100% up to about 250% display scaling and still smooth above
   it. (Modern UI's own stretch options only pick the nearest pixel, which leaves a picture
   shrunk to a third jagged; it is what shows if `SmoothImage` ever fails.) The pictures show
-  the dark app icon; `render.py --icon light` draws them with the light one.
-- **The icon** of the installer and the uninstaller is one line, `APP_ICON`: the light
-  `Mono.ico` now, `MonoDark.ico` there for the dark one. The shortcuts and Settings → Apps
-  show `Mono.exe`'s own icon (`build.rs`).
+  the app icon, `assets/icon/mark.svg`: re-run `render.py` after the icon changes.
+- **The icon** of the installer and the uninstaller is one line, `APP_ICON`: the app's own
+  `MonoDark.ico`. The shortcuts and Settings → Apps show `Mono.exe`'s own icon (`build.rs`).
 - **Texts.** Every text of Setup's own is a `LangString` in all seven languages; a new one
   needs all seven lines.
 
@@ -366,162 +368,59 @@ picture of every page, never failing the run (`check/screenshots.ps1`). Download
 `Mono-Windows-Setup.exe` too, to try on a real PC. Nothing on a Mac can build or show the
 installer, so this run is the only look at it before a release.
 
-## The app icon, light and dark
+## The app icon
 
-The icon has a light and a dark variant: `assets/icon/icon.svg` and `assets/icon/icon-dark.svg`
-(same geometry). `python3 assets/icon/make_icon.py` renders everything from them (needs `resvg`):
-`Mono.icns` / `MonoDark.icns`, `Mono.ico` / `MonoDark.ico`, `icon-1024.png` /
-`icon-dark-1024.png`, the PWA icons and `docs/icon-preview.png`. Commit the renders with the SVGs.
+One picture for light and dark mode alike (Round 44, "the Page": a white calendar page with a
+blue header on a black tile, its corner turning over onto Mono's blue). Everything is drawn by
+`python3 assets/icon/make_icon.py` (Xcode 26 or later: `actool`, `swiftc`; plus `iconutil` and
+`sips`). The artwork's geometry and colours are at the top of that script; it writes:
 
-The desktop apps' own icon is the **dark** one: it is what the system shows wherever Mono
-hasn't run yet (the disk image's window, Finder, Launchpad, Spotlight, the Dock; Explorer, the
-Start menu, the installer, Settings → Apps). While the system is light, Mono switches itself
-to the light one. (Up to 0.1.0 it was the other way round: the light icon built in, the dark
-one put on while the system was dark.)
+- `assets/icon/Mono.icon/`: the Icon Composer document (`icon.json` plus four SVG layers);
+- `assets/icon/MonoDark.icns`, `assets/icon/icon-1024.png`: the system's own drawing of it;
+- `assets/icon/MonoDark.ico` (through `make_ico.py`): Windows;
+- `assets/icon/mark.svg`: the flat artwork for Mono's own pages (Settings → About, the welcome,
+  What's new; `src/ui/brand.rs`) and the Windows installer's pictures;
+- the PWA and website icons, `site/assets/favicon.svg`, the favicon in `index.html`, and
+  `docs/icon-preview.png` (look at it after a change).
 
-- **macOS.** The bundle's icon (`CFBundleIconFile` = `MonoDark`, the file `MonoDark.icns`) is the dark one;
-  `build-desktop.sh` puts the light `Mono.icns` next to it in `Contents/Resources`. Whenever
-  macOS is in light mode and the *Icon & widget style* (System Settings → Appearance,
-  macOS 26+) isn't a dark one, Mono shows the light icon, and switches back when that changes
-  (`app_icon` in `src/desktop.rs`; no polling), in three ways:
-  - while Mono runs, the Dock and ⌘-Tab get `Mono.icns` at run time (as soon as the app has
-    launched; for the first moment of a start the Dock shows the bundle's icon);
-  - Mono gives its own bundle `Mono.icns` as a custom icon, which Stage Manager's strip,
-    Finder, Spotlight and Launchpad show (see *The bundle's custom icon* below);
-  - while Mono is **quit**, a Dock tile plug-in draws a Mono kept in the Dock (see below).
-- **Windows.** `Mono.exe`'s own icon (Explorer, the Start menu, a pinned taskbar button, the
-  title bar; through `DisplayIcon` also Settings → Apps) is `MonoDark.ico`, which `build.rs`
-  embeds. `Mono.exe` also carries the light `Mono.ico` (`src/win.rs`) and gives its windows'
-  taskbar buttons and Alt+Tab the light icon while the taskbar is light (*Choose your mode*:
-  Light), checked when a window comes to the front. Where Windows doesn't say which mode
-  the taskbar is in (before Windows 10 1903), the windows keep the dark icon. After the in-app
-  updater has replaced `Mono.exe`, Mono asks the shell to read its icons again
-  (`refresh_shell_icons` in `src/win.rs`): Explorer remembers an .exe's icon by its path. The
-  icon of the installer and the uninstaller is the one `APP_ICON` line in
-  `packaging/windows/installer.nsi`; it must name `MonoDark.ico` as well.
-- **Web.** The favicon (in `index.html`, and `site/assets/favicon.svg`) switches by itself with
-  an `@media (prefers-color-scheme: dark)` rule inside the SVG. A web manifest can't switch
-  icons, so the PWA keeps the light one. Nothing here changed with the desktop apps' icon.
+Commit the outputs with the script. The word "Dark" in `MonoDark.icns`, `MonoDark.ico` and
+`site/assets/icon-dark-*.png` is only a name now (the picture is the same): it stays because
+`CFBundleIconFile`, `build.rs`, the installer, the disk image and the web page look the files
+up by it, and the system's icon caches know Mono's icon under it.
 
-**Why the two `.icns` files kept their names.** Only `CFBundleIconFile` changed (from `Mono` to
-`MonoDark`); `Mono.icns` is still the light icon and `MonoDark.icns` the dark one. Swapping the
-pictures under the old names would have been wrong in three places:
+- **macOS.** `build-desktop.sh` compiles `Mono.icon` with `xcrun actool` into
+  `Contents/Resources/Assets.car` and sets `CFBundleIconName` = `Mono`: macOS 26+ draws the icon
+  itself, with Liquid Glass, in every *Icon & widget style* (default, dark, clear, tinted);
+  macOS 11–25 take the flat pictures `actool` puts beside it. `CFBundleIconFile` = `MonoDark`
+  (`MonoDark.icns`) is the fallback. Without Xcode 26 the script warns and builds with the
+  `.icns` alone; the release workflow sets `MONO_REQUIRE_ICON=1` to make that an error, picks
+  the newest Xcode on the runner first, and checks `Assets.car` and both keys. Mono changes
+  nothing about its icon at run time.
+- **Windows.** `build.rs` embeds `MonoDark.ico` in `Mono.exe` (Explorer, Start menu, taskbar,
+  windows, Settings → Apps); `APP_ICON` in `packaging/windows/installer.nsi` names the same file
+  for Setup and the uninstaller.
+- **Web.** The PWA icons and the favicon are the same picture; the favicon is full-bleed.
 
-- The Dock keeps the Dock tile plug-in it has loaded until the next login (or `killall Dock`).
-  Right after an update it is still 0.1.0's, which looks up `MonoDark.icns` for dark mode and
-  `Mono.icns` for light mode: with the names unchanged it keeps drawing the right picture.
-- The system's icon caches (LaunchServices, Icon Services) remember an app's icon by its
-  bundle and icon file. A new name in `Info.plist` is a new lookup as soon as the updated
-  bundle is registered; new pictures under the old name could still come out of the cache as
-  the old light icon.
-- The in-app updater downloads only the files that differ: neither `.icns` is fetched again.
+**Leftovers of the light/dark icons (up to 0.1.3), and how they go away.**
 
-**The Dock tile plug-in (macOS, light icon while Mono is quit).** The same trick the system
-Calendar uses for its date. `packaging/macos/dock-tile/` holds a tiny Objective-C
-`NSDockTilePlugIn` (`MonoDockTile.m` + `Info.plist`); `build-desktop.sh` compiles it with
-`build.sh` there (clang from the Command Line Tools is enough; universal, macOS 11+, ad-hoc
-signed), puts it in `Mono.app/Contents/PlugIns/MonoDockTile.docktileplugin` and adds
-`NSDockTilePlugIn` to the Info.plist (without clang it warns and builds Mono without it; the
-release workflow sets `MONO_REQUIRE_DOCKTILE=1` and checks the plug-in). The Dock loads it into
-its own helper process whenever Mono is in the Dock, running or not; it reads the same two
-global preferences as `app_icon` (`AppleInterfaceStyle`, `AppleIconAppearanceTheme`), draws
-`Mono.icns` from Mono's Resources on the tile while they say light, and redraws when the
-system posts a change (no polling). In dark mode it leaves the tile to the bundle icon, except
-on a copy with Mono's own custom icon (below): then it draws the dark `MonoDark.icns` itself,
-because the Dock's picture of the bundle may still be the light one until Mono runs again.
-It takes a copy for such a one once it has seen Mono's icon on it (told by Mono's marks), or
-found in light mode that the copy gets one (the same test as Mono's: writable, not
-translocated, not quarantined, no custom icon of someone else); the second part is there
-because Mono takes the icon off within milliseconds of the switch to dark, so looking for it
-at that moment would be a race. A custom icon someone else put on `Mono.app` is left to the
-Dock in dark mode, as Mono itself leaves it. The plug-in only reads; it never writes.
-
-- The Dock reads `NSDockTilePlugIn` when it creates Mono's tile. After installing a build that
-  adds it: `lsregister -f /Applications/Mono.app` (`lsregister` lives in
-  `/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/`),
-  then take Mono out of the Dock and put it back (or log out and in). Later updates keep it.
-- To check: light mode, quit Mono — the Dock keeps the light icon; switch to dark — it turns dark.
-  `log stream --predicate 'process CONTAINS "dock.external.extra"'` shows the helper's errors.
-- The Dock may skip the plug-in of a downloaded Mono that macOS still holds in quarantine (not
-  opened and allowed yet): until then the tile shows the bundle's dark icon in light mode too.
-  It applies once Mono has been opened.
-- After an update from 0.1.0 the Dock still runs 0.1.0's plug-in until the next login. It
-  draws the dark icon in dark mode, as before. In light mode it leaves the tile of a quit Mono
-  to the bundle icon, which is the dark one now, unless `Mono.app` carries a custom icon (then
-  it draws the light `Mono.icns`). So a quit Mono can show the dark icon in a light Dock until
-  the Dock loads the new plug-in.
-
-**The bundle's custom icon (Stage Manager, Finder, Spotlight, Launchpad).** These take an app's
-icon from its bundle, never from the image a running app gives the Dock, so the run-time switch
-alone would leave Stage Manager's strip dark in light mode. So in light mode Mono gives its own
-`Mono.app` `Mono.icns` as a custom icon (`NSWorkspace setIcon:forFile:options:`, what
-Finder's Get Info does: an `Icon\r` file in the bundle plus Finder info on it, marked with the
-extended attribute `app.mono.calendar.light-icon`), and takes it off again in dark mode, when
-the bundle's own icon is the right one (`bundle_icon` in `src/desktop.rs`). It runs when Mono
-starts, before the first window, and on every change of the system's look; it writes only when
-the icon must change (once per switch, about 30–40 ms, on a background thread).
-
-- Stage Manager reads the icon when Mono starts and keeps it while Mono runs: after switching
-  between light and dark, the strip follows the next time Mono starts. Finder follows at once;
-  Spotlight and Launchpad may take a moment to refresh their caches.
-- A custom icon changes the bundle outside its code signature: `codesign --verify` still says
-  valid, `codesign --verify --strict` doesn't (the Finder info), and `codesign` refuses to sign
-  such a bundle. `build-desktop.sh` removes the icon and all extended attributes before
-  signing, so builds are unaffected.
-- **Only on copies that may safely change**: a writable `Mono.app` that is neither
-  app-translocated (run straight from Downloads or a disk image) nor quarantined. A downloaded
-  release stays quarantined (macOS keeps the flag after the first launch), and Gatekeeper
-  could take a changed, quarantined bundle for a damaged one; so a downloaded copy keeps the
-  **dark** bundle icon in Finder and Stage Manager, in light mode too (the Dock and ⌘-Tab
-  still turn light). A copy built locally, one the in-app updater has put in place (it builds
-  the new bundle without the flag, see `copy_bundle` in `src/update/service.rs`), or one whose
-  quarantine flag the user removed (`xattr -d com.apple.quarantine /Applications/Mono.app`),
-  gets the light one in light mode.
-- A custom icon someone else put on `Mono.app` (Get Info) is never replaced or removed.
-- Mono knows its own icon by the mark on the `Icon\r` file. The system makes that file anew at
-  every write, so the mark can only be set after the icon is there. For that moment Mono
-  announces the write on `Mono.app` itself (the extended attribute
-  `app.mono.calendar.icon-pending`, holding the time; taken off as soon as the mark is on). If
-  Mono is stopped in between, an unmarked icon made within a minute of the announced time
-  still counts as Mono's, and the next start finishes the marking. An icon without mark or
-  announcement would count as someone else's and stay light for ever, also in dark mode.
-- If a write fails (no permission), Mono stops trying until it starts again. If the icon was
-  written but can't be marked, Mono takes it off again at once.
-- A copy Mono may not change can still carry Mono's icon (put there by another account that
-  may). Mono reads the marks on every copy, so in dark mode the Dock then gets `MonoDark.icns`
-  explicitly instead of the bundle's (stale, light) picture.
-- **Copies of 0.1.0.** There the custom icon was the dark one, put on in dark mode and marked
-  `app.mono.calendar.dark-icon`. The in-app updater never carries a custom icon over (the new
-  bundle is built without `Icon\r`), so an updated copy starts clean. Where the old icon
-  survives anyway (a new build unpacked over the old folder), Mono still knows that mark as
-  its own: in dark mode it takes the icon off, in light mode it replaces it with the light
-  one and the new mark. The old mark is never written any more. (`setIcon` makes a new
-  `Icon\r` file, so the old mark goes with the old file; should both ever be on one file, it
-  counts as the light icon, the only one that ever gets the new mark.)
-
-**Why the bundle has no real light and dark icon (an asset catalog).** macOS takes an app icon
-that follows the system's look by itself only from an asset catalog (`Assets.car`,
-`CFBundleIconName`) compiled by `actool` from an Icon Composer `.icon` file (macOS 26+). With
-one, none of the above would be needed. This isn't done, because:
-
-- `actool` and Icon Composer come with Xcode only; without them the result can't be built or
-  looked at before it ships (the macOS runners have Xcode, but nobody would see the icon first).
-- The `.icon` format (`icon.json` plus layers) isn't documented by Apple, so a hand-written one
-  can't be checked; and macOS draws `.icon` icons with its own Liquid Glass lighting, masks
-  and shadows, which changes how Mono's artwork looks.
-- Since Xcode 26.1, `actool` also renders the images older macOS versions use from the `.icon`,
-  and `CFBundleIconName` wins over `CFBundleIconFile` there too: the Liquid Glass rendering
-  would replace today's icon on every macOS version, and differ by the Xcode on the runner.
-
-To add it later: in Icon Composer (Xcode 26), build `assets/icon/Mono.icon` from layers
-(background, the event block, the now line) with Default and Dark appearances; then, in the
-macOS job after `./build-desktop.sh`, run
-`xcrun actool assets/icon/Mono.icon --compile dist-desktop/Mono.app/Contents/Resources --app-icon Mono --platform macosx --target-device mac --minimum-deployment-target 11.0 --output-partial-info-plist "$RUNNER_TEMP/icon.plist"`
-add `CFBundleIconName` = `Mono` to the Info.plist (keep `CFBundleIconFile` = `MonoDark` as the
-fallback)
-and sign the app again (`codesign --force --deep --sign - dist-desktop/Mono.app`). Let that step
-fall back to the plain `.icns` if `actool` fails, and look at the result on macOS 26 and on an
-older macOS before the first release with it.
+- Up to 0.1.3 Mono gave its own `Mono.app` a light custom icon while macOS was light (0.1.0 a
+  dark one while it was dark): an `Icon\r` file plus Finder info, marked with the extended
+  attribute `app.mono.calendar.light-icon` (0.1.0: `…dark-icon`; during a write
+  `…icon-pending` on `Mono.app`). At its first start a newer Mono takes such an icon off
+  (`bundle_icon::clean_up` in `src/desktop.rs`, on a background thread), only on a copy it may
+  change (writable, not app-translocated, not quarantined) and only if the marks say it is
+  Mono's: a custom icon someone else put on `Mono.app` stays. For that run the Dock may still
+  show the old picture, so Mono gives it `MonoDark.icns` once. The in-app updater never carries
+  `Icon\r` over, so updated copies usually have nothing to clean up. `build-desktop.sh` strips
+  it and all extended attributes before signing (`codesign` refuses Finder info).
+- Up to 0.1.3 the bundle also had a Dock tile plug-in
+  (`Contents/PlugIns/MonoDockTile.docktileplugin`, named by `NSDockTilePlugIn`) that drew the
+  light icon on a quit Mono's Dock tile in light mode, and the light `Mono.icns`. Both are gone;
+  the in-app updater removes files a release no longer has. But the Dock keeps a plug-in it has
+  loaded, with the picture it has read, until the next login: until then a **quit** Mono can
+  still show the old light icon in a light Dock. Logging out and in (or `killall Dock`) ends it.
+- On Windows up to 0.1.3, `Mono.exe` carried a second, light icon for a light taskbar. A new
+  process starts with the exe's own icon, so nothing is left over after an update.
 
 ## Placeholders to fill
 

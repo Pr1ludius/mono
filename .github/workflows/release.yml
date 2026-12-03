@@ -58,11 +58,18 @@ jobs:
         with:
           targets: aarch64-apple-darwin,x86_64-apple-darwin
       - uses: Swatinem/rust-cache@v2
+      # The app icon is an Icon Composer document (assets/icon/Mono.icon), which only the actool
+      # of Xcode 26 or later compiles. The runner's default Xcode may be older: take the newest.
+      - name: Use the newest Xcode
+        run: |
+          x=$(ls -d /Applications/Xcode_[2-9][0-9]*.app 2>/dev/null | sort -V | tail -n 1)
+          if [ -n "$x" ]; then sudo xcode-select -s "$x"; fi
+          xcodebuild -version
       - name: Build Mono.app (Apple silicon + Intel)
         env:
-          # The Dock tile plug-in (the light icon while Mono is quit and macOS is light): fail
-          # rather than ship without.
-          MONO_REQUIRE_DOCKTILE: "1"
+          # The Icon Composer icon (macOS 26+ draws it in every icon style): fail rather than
+          # ship the flat one only.
+          MONO_REQUIRE_ICON: "1"
           # The app's own version (Settings → About, the updater) and Info.plist's: the tag's.
           MONO_VERSION: ${{ needs.version.outputs.version }}
         run: |
@@ -79,17 +86,13 @@ jobs:
           lipo -info dist-desktop/Mono.app/Contents/MacOS/Mono
           codesign --verify --deep --strict --verbose=2 dist-desktop/Mono.app
           plutil -lint dist-desktop/Mono.app/Contents/Info.plist
-          # The app's own icon is the dark one; the light one is inside for light mode. Mono and
-          # the Dock tile plug-in load both by these names (docs/RELEASING.md, "The app icon").
+          # The icon (docs/RELEASING.md, "The app icon"): the compiled Icon Composer icon, and
+          # MonoDark.icns for macOS 11-25. No Dock tile plug-in any more.
+          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIconName' dist-desktop/Mono.app/Contents/Info.plist)" = Mono
           test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIconFile' dist-desktop/Mono.app/Contents/Info.plist)" = MonoDark
+          test -s dist-desktop/Mono.app/Contents/Resources/Assets.car
           test -s dist-desktop/Mono.app/Contents/Resources/MonoDark.icns
-          test -s dist-desktop/Mono.app/Contents/Resources/Mono.icns
-          # The Dock tile plug-in: universal, signed, and named in the app's Info.plist.
-          tile=dist-desktop/Mono.app/Contents/PlugIns/MonoDockTile.docktileplugin
-          for arch in arm64 x86_64; do lipo "$tile/Contents/MacOS/MonoDockTile" -verify_arch "$arch"; done
-          plutil -lint "$tile/Contents/Info.plist"
-          codesign --verify --strict --verbose=2 "$tile"
-          test "$(/usr/libexec/PlistBuddy -c 'Print :NSDockTilePlugIn' dist-desktop/Mono.app/Contents/Info.plist)" = MonoDockTile.docktileplugin
+          test ! -e dist-desktop/Mono.app/Contents/PlugIns
       # For the disk image: packaging/macos/dmg/build.sh installs dmgbuild (pinned, with hashes)
       # into a Python environment of its own. If this step fails the job goes on: build.sh then
       # takes the python3 the machine has (3.9 or newer is enough), and if that fails too the
@@ -104,7 +107,7 @@ jobs:
           # ditto keeps the bundle's signature and metadata intact.
           ditto -c -k --sequesterRsrc --keepParent dist-desktop/Mono.app out/Mono-macOS.zip
           # The disk image with its window: the picture, Mono on the left, Applications on the
-          # right, the dark icon on the disk (packaging/macos/dmg/; docs/RELEASING.md, "The
+          # right, the app icon on the disk (packaging/macos/dmg/; docs/RELEASING.md, "The
           # disk image"). The script checks its own result, Mono.app's signature included.
           # hdiutil is occasionally "busy" on CI machines: try a few times.
           styled=0
@@ -217,6 +220,43 @@ jobs:
           name: windows
           path: out/*
           if-no-files-found: error
+
+  # Round 44 — the window without the system's title bar, tried with the real mouse on a real
+  # Windows: drag, double-click, — ▢ ✕, the top edge (packaging/windows/check/window-check.ps1).
+  # Run workflow only, never blocks anything: read its notes in the run's summary and look at
+  # the pictures in its "window-check" artifact.
+  window-check:
+    name: Try the window (Windows)
+    if: github.event_name == 'workflow_dispatch'
+    needs: windows
+    runs-on: windows-2022
+    timeout-minutes: 15
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: windows
+          path: art
+      - name: Click through the window
+        shell: pwsh
+        run: |
+          Expand-Archive -Path art\Mono-Windows.zip -DestinationPath stage
+          powershell -NoProfile -ExecutionPolicy Bypass -File packaging\windows\check\window-check.ps1 -Exe stage\Mono\Mono.exe -Out wshots
+          if (Test-Path wshots\notes.txt) {
+            $notes = Get-Content wshots\notes.txt
+            "### The window`n`nPictures in this run's **window-check** artifact.`n`n``````text" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+            $notes | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+            '```' | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+            $notes | Where-Object { $_ -like 'PROBLEM:*' } | ForEach-Object { Write-Output "::warning title=Window::$_" }
+          }
+          exit 0
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: window-check
+          path: wshots/**
+          if-no-files-found: warn
 
   # The update tool, built on a machine of its own: the signing key never shares a machine
   # with a compiler, crates' build scripts or a toolchain action (docs/RELEASING.md, "The

@@ -22,6 +22,13 @@ static OPEN: GlobalSignal<bool> = Signal::global(|| false);
 thread_local! {
     /// This version's card is still to be shown in this run (`whats_new::due` at start).
     static PENDING: Cell<bool> = const { Cell::new(false) };
+    /// It was due in this run (Round 44: then no Christmas offer in it, see ui::xmas).
+    static DUE_RUN: Cell<bool> = const { Cell::new(false) };
+}
+
+/// "What's new" is (or was) due in this run.
+pub fn shown_this_run() -> bool {
+    DUE_RUN.with(Cell::get)
 }
 
 /// ui::Root: note this start (web) and, if the card is due, show it shortly after the first
@@ -33,6 +40,7 @@ pub fn use_whats_new(app: App) {
         if !whats_new::due() {
             return;
         }
+        DUE_RUN.with(|p| p.set(true));
         spawn(async move {
             crate::platform::sleep_ms(1_800).await;
             // Only now: the window coming up during these 1.8 s also calls `tick`, and the card
@@ -135,15 +143,16 @@ fn WhatsNewBody() -> Element {
             "aria-modal": "true",
             onclick: move |e: MouseEvent| e.stop_propagation(),
             div { class: "wn-head",
-                div { class: "brand-mark wn-mark", span {} span {} span {} }
+                crate::ui::brand::BrandMark { size: "wn-mark" }
                 div { class: "wn-titles",
                     span { class: "wn-kicker", "{t.upd_notes}" }
                     h2 { "Mono {VERSION}" }
                 }
                 button { class: "icon-btn", title: "{t.close}", onclick: move |_| close(), Icon { i: I::Close, size: 16.0 } }
             }
-            // In the notes' own order: sentences as they are, bullet lines with a dot.
-            div { class: "wn-body",
+            // In the notes' own order: sentences as they are, bullet lines with a dot. A long
+            // list scrolls; its edges fade where there is more (`fade_edges`).
+            div { class: "wn-body", onmounted: move |_| fade_edges(),
                 for (i, (bullet, text)) in lines.into_iter().enumerate() {
                     if bullet {
                         div { key: "{i}", class: "wn-item", style: "--i: {i}", span { class: "wn-dot" } span { "{text}" } }
@@ -169,4 +178,23 @@ fn WhatsNewBody() -> Element {
             }
         }
     }
+}
+
+/// Round 44 — a card's text that doesn't fit scrolls (no scroll bar, as everywhere in Mono), and
+/// its top and bottom edges fade out while there is more that way, so it's plain that it does
+/// (style.css `.wn-body.more-up`, `.more-down`). Also the December card's (xmas.rs).
+pub fn fade_edges() {
+    document::eval(
+        "for (const b of document.querySelectorAll('.wn-body')) {
+           if (b.__fade) continue;
+           b.__fade = true;
+           const f = () => {
+             b.classList.toggle('more-up', b.scrollTop > 2);
+             b.classList.toggle('more-down', b.scrollTop + b.clientHeight < b.scrollHeight - 2);
+           };
+           b.addEventListener('scroll', f, { passive: true });
+           new ResizeObserver(f).observe(b);
+           f();
+         }",
+    );
 }

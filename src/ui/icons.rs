@@ -101,6 +101,9 @@ pub enum I {
     NowMode,
     /// Round 18 — a paper plane (write to the author, Settings → About).
     Send,
+    // Round 44 — snow.
+    Snowflake,
+    Wind,
 }
 
 
@@ -209,6 +212,9 @@ pub fn Icon(i: I, #[props(default = 16.0)] size: f64) -> Element {
         I::Headphones => rsx! { path { d: "M4.5 15v-2.5a7.5 7.5 0 0115 0V15" } rect { x: "3.5", y: "14", width: "4", height: "6.5", rx: "1.8" } rect { x: "16.5", y: "14", width: "4", height: "6.5", rx: "1.8" } },
         I::NowMode => rsx! { path { d: "M4 8.5V6a2 2 0 012-2h2.5M15.5 4H18a2 2 0 012 2v2.5M20 15.5V18a2 2 0 01-2 2h-2.5M8.5 20H6a2 2 0 01-2-2v-2.5" } circle { cx: "12", cy: "12", r: "2.6" } },
         // Round 18 — a paper plane.
+        // Round 44 — a six-armed snowflake, and wind as two curling lines.
+        I::Snowflake => rsx! { path { d: "M12 3v18M4.2 7.5l15.6 9M4.2 16.5l15.6-9M9.8 4.8L12 6.6l2.2-1.8M9.8 19.2l2.2-1.8 2.2 1.8M4.6 10.3l2.7-1-.4-2.8M17.1 17.5l-.4-2.8 2.7-1M4.6 13.7l2.7 1-.4 2.8M17.1 6.5l-.4 2.8 2.7 1" } },
+        I::Wind => rsx! { path { d: "M3.5 9h11a2.8 2.8 0 10-2.8-2.8M3.5 13.5h15a2.8 2.8 0 11-2.8 2.8M3.5 18h7" } },
         I::Send => rsx! { path { d: "M20.5 3.5L3.8 10.1c-.7.3-.7 1.3 0 1.6l6 2.5 2.5 6c.3.7 1.3.7 1.6 0z" } path { d: "M20.5 3.5l-10.7 10.7" } },
     };
     rsx! {

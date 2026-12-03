@@ -3,6 +3,8 @@
 /// Round 17 — Settings → Data → AI assistants (MCP).
 pub mod assistants;
 pub mod backdrop;
+/// Round 44 — the app icon on Mono's own pages.
+pub mod brand;
 pub mod calendars;
 pub mod card;
 pub mod customize;
@@ -51,6 +53,8 @@ pub mod toolbar;
 pub mod updates;
 // Round 19 — "What's new" after an update.
 pub mod whats_new;
+// Round 44 — the Christmas look and its December offer.
+pub mod xmas;
 pub mod year;
 
 use chrono::{Datelike, Timelike};
@@ -125,6 +129,8 @@ fn clock_tick(app: App) {
     crate::tray::minute(app);
     // Round 19 — the "What's new" card still due (a flag while nothing is).
     whats_new::tick(app);
+    // Round 44 — the Christmas offer, in the season (a date compared otherwise).
+    xmas::tick(app);
     // Round 40 — the Home Screen card still due (web, iPhone / iPad Safari; a flag otherwise).
     keep_data::tick(app);
     if VISIBLE.with(|v| v.get()) {
@@ -647,6 +653,7 @@ pub fn Root() -> Element {
             templates_ui::SaveTemplateSheet {}
             // Round 19 — "What's new" after an update.
             whats_new::WhatsNew {}
+            xmas::XmasOffer {}
             overlays::Help {}
             overlays::ChoiceDialog {}
             overlays::ToastView {}
@@ -3313,6 +3320,8 @@ fn handle_key(app: App, k: KeyMsg) {
         } else if whats_new::is_open() {
             // Round 19 — "What's new".
             whats_new::close();
+        } else if xmas::is_open() {
+            xmas::close(app);
         } else if phone_qr::is_open() {
             phone_qr::close();
         } else if ui.share_cal.is_some() {

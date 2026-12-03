@@ -251,7 +251,7 @@ fn Welcome() -> Element {
     let lang = app.lang();
     rsx! {
         div { class: "ob-hero",
-            div { class: "brand-mark big", span {} span {} span {} }
+            crate::ui::brand::BrandMark { size: "big" }
             h1 { "{t.ob_welcome}" }
             p { "{t.ob_tagline}" }
             div { class: "ob-chips",
@@ -362,8 +362,8 @@ fn UseStep(need: bool) -> Element {
     }
 }
 
-/// Round 43 — "Add a living effect?": none (chosen until another is picked), water, smoke or
-/// a storm, as the cards of Settings → Effects. A pick shows at once around the card.
+/// Round 43 — "Add a living effect?": none (chosen until another is picked), water, smoke,
+/// a storm or snow (Round 44), as the cards of Settings → Effects. A pick shows at once around the card.
 #[component]
 fn FxStep() -> Element {
     use crate::model::FxKind;
@@ -376,6 +376,7 @@ fn FxStep() -> Element {
             FxKind::Water => t.fx_water,
             FxKind::Magic => t.fx_magic,
             FxKind::Storm => t.fx_storm,
+            FxKind::Snow => t.fx_snow,
         })
     });
     rsx! {

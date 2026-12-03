@@ -1,7 +1,6 @@
 <!doctype html>
 <!-- The installer's side picture (the Welcome page's left part). render.py turns this page
      into side.bmp; see its notes. 170 x 314 CSS px, rendered at 3x.
-     ?icon=light shows the light app icon instead of the dark one.
      The right edge must end in the plain background colour (#060914): the page's text part
      beside it is painted in exactly that colour, and the installer may crop a few percent off
      both sides (installer.nsi, SmoothImage). So nothing that matters sits in the outer 12%. -->
@@ -24,7 +23,7 @@
   .edge { position: absolute; inset: 0; background: linear-gradient(90deg, rgba(6, 9, 20, 0) 22%, rgba(6, 9, 20, .3) 44%, rgba(6, 9, 20, .72) 64%, rgba(6, 9, 20, .94) 80%, #060914 90%); }
   .floor { position: absolute; inset: 0; background: linear-gradient(180deg, rgba(6, 9, 20, 0) 62%, rgba(6, 9, 20, .9) 100%); }
 
-  .icon { position: absolute; left: 31px; top: 34px; width: 108px; height: 108px; filter: drop-shadow(0 10px 18px rgba(0, 0, 0, .55)); }
+  .icon { position: absolute; left: 41px; top: 44px; width: 88px; height: 88px; filter: drop-shadow(0 10px 18px rgba(0, 0, 0, .55)); }
   .word { position: absolute; left: 0; right: 0; top: 148px; text-align: center; color: #F4F6FB; font-size: 22px; font-weight: 590; letter-spacing: -.02em; }
 
   /* A piece of a day: glass event blocks and the red "now" line, as in the app. They are as
@@ -52,7 +51,7 @@
   <div class="wash w3"></div>
   <div class="edge"></div>
   <div class="floor"></div>
-  <img class="icon" id="icon" alt="" src="../../../assets/icon/icon-dark.svg">
+  <img class="icon" id="icon" alt="" src="../../../assets/icon/mark.svg">
   <div class="word">Mono</div>
   <div class="day">
     <div class="ev e1"><i style="top: 8px; width: 40px"></i><i style="top: 16px; width: 24px"></i></div>
@@ -62,8 +61,5 @@
   </div>
   <svg class="grain" xmlns="http://www.w3.org/2000/svg"><filter id="n"><feTurbulence type="fractalNoise" baseFrequency="1.1" numOctaves="2" seed="11" stitchTiles="stitch"/><feColorMatrix type="saturate" values="0"/></filter><rect width="100%" height="100%" filter="url(#n)"/></svg>
 </div>
-<script>
-  if (new URLSearchParams(location.search).get('icon') === 'light') document.getElementById('icon').src = '../../../assets/icon/icon.svg';
-</script>
 </body>
 </html>

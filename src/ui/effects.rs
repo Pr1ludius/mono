@@ -1,7 +1,8 @@
 //! Settings → Effects: living effects across the app — water on the glass, black ink smoke,
-//! a violet-black storm — each with its own tuning, kept per look. The page side (effects.js)
-//! draws them: a soft field under the glass, what lives along the panels' edges (a film of
-//! water and drops, pooled ink) and small bursts where you press a button.
+//! a violet-black storm, snow (Round 44) — each with its own tuning, kept per look. The page
+//! side (effects.js) draws them: a soft field under the glass, what lives along the panels'
+//! edges (a film of water and drops, pooled ink, snow and frost) and small bursts where you
+//! press a button.
 //!
 //! How finely they are drawn (Quality) is one setting for every effect; "Auto" follows the
 //! power source, which the page learns as `html.on-battery` (desktop: asked from the system
@@ -22,6 +23,9 @@ pub fn colours(k: FxKind) -> &'static [&'static str] {
     match k {
         FxKind::Magic => &["#8b83a6", "#8a8f99", "#4f8a83", "#a35d5d", "#5a6fa8"],
         FxKind::Storm => &["#8b5cf6", "#c084fc", "#e05cf0", "#6366f1", "#38bdf8"],
+        // Round 44 — snow: white, ice, gold, lilac, rose (it tints the flakes, drifts and frost;
+        // the garland keeps its own warm lights).
+        FxKind::Snow => &["#eef4ff", "#a9d8f5", "#f2cf86", "#d6c8f5", "#f7c9d6"],
         _ => &["#7fc8dc", "#5fb8b0", "#6d9fd6", "#cfe4ec", "#86c4a0"],
     }
 }
@@ -57,6 +61,18 @@ pub fn config_json(fx: &Effects, quality: FxQuality) -> String {
         "smoke": t.smoke,
         "tendrils": t.tendrils,
         "flash_rate": t.flash_rate,
+        "wind": t.wind,
+        "garland": t.garland,
+        "drift": t.drift,
+        "drift_rate": t.drift_rate,
+        "lumps": t.lumps,
+        "frost": t.frost,
+        "icicles": t.icicles,
+        "spill": t.spill,
+        "blink": t.blink,
+        "warm": t.warm,
+        "sound": t.sound,
+        "volume": t.volume,
         "quality": quality.attr(),
     })
     .to_string()
@@ -135,13 +151,22 @@ pub fn EffectsTab() -> Element {
             FxKind::Water => t.fx_water,
             FxKind::Magic => t.fx_magic,
             FxKind::Storm => t.fx_storm,
+            FxKind::Snow => t.fx_snow,
         })
     });
     let about = match k {
         FxKind::Water => t.fx_water_desc,
         FxKind::Magic => t.fx_magic_desc,
         FxKind::Storm => t.tap(t.fx_storm_desc, t.fx_storm_desc_tap),
+        FxKind::Snow => t.fx_snow_desc,
         FxKind::Off => "",
+    };
+    // Round 44 — snow's edges are drifts and frost, its back the far flakes.
+    let snow = k == FxKind::Snow;
+    let (edges_label, edges_desc, back_desc) = if snow {
+        (t.fx_snow_edges, t.fx_snow_edges_desc, t.fx_snow_back_desc)
+    } else {
+        (t.fx_edges, t.fx_edges_desc, t.fx_back_desc)
     };
     let pct = |v: u8| t.pct.replace("{n}", &v.to_string());
     let levels: Vec<(u8, String)> = FxQuality::ALL
@@ -166,6 +191,8 @@ pub fn EffectsTab() -> Element {
     };
     rsx! {
         div { class: "set-desc", "{t.tap(t.fx_desc, t.fx_desc_tap)}" }
+        // Round 44 — in the season: the Christmas look in one go.
+        crate::ui::xmas::XmasRow {}
         div { class: "fx-cards", "data-sid": "fx", role: "radiogroup", aria_label: "{t.fx_tab}",
             for (x, name) in cards {
                 button {
@@ -212,10 +239,15 @@ pub fn EffectsTab() -> Element {
 
             div { class: "set-section-title", "{t.fx_where}" }
             div { class: "set-card",
-                FxSwitch { sid: "fx_edges", icon: I::Sidebar, tint: "t-blue", label: t.fx_edges.to_string(), desc: t.fx_edges_desc.to_string(), on: tune.edges,
+                FxSwitch { sid: "fx_edges", icon: if snow { I::Snowflake } else { I::Sidebar }, tint: "t-blue", label: edges_label.to_string(), desc: edges_desc.to_string(), on: tune.edges,
                     onflip: move |v: bool| edit_tune(app, k, move |x| x.edges = v) }
-                FxSwitch { sid: "fx_back", icon: I::Sun, tint: "t-indigo", label: t.fx_back.to_string(), desc: t.fx_back_desc.to_string(), on: tune.back,
+                FxSwitch { sid: "fx_back", icon: I::Sun, tint: "t-indigo", label: t.fx_back.to_string(), desc: back_desc.to_string(), on: tune.back,
                     onflip: move |v: bool| edit_tune(app, k, move |x| x.back = v) }
+                // Round 44 — the garland along the top panel.
+                if snow {
+                    FxSwitch { sid: "fx_garland", icon: I::Tree, tint: "t-green", label: t.fx_garland.to_string(), desc: t.fx_garland_desc.to_string(), on: tune.garland,
+                        onflip: move |v: bool| edit_tune(app, k, move |x| x.garland = v) }
+                }
                 FxSwitch { sid: "fx_clicks", icon: I::Target, tint: "t-pink", label: t.tap(t.fx_clicks, t.fx_clicks_tap).to_string(), desc: t.fx_clicks_desc.to_string(), on: tune.clicks,
                     onflip: move |v: bool| edit_tune(app, k, move |x| x.clicks = v) }
                 // What a press does, right under the switch that turns it on.
@@ -238,42 +270,111 @@ pub fn EffectsTab() -> Element {
                 }
             }
 
-            div { class: "set-section-title", "{t.fx_tune}" }
-            div { class: "set-card",
-                FxSlider { sid: "fx_strength", icon: I::Sparkle, tint: "t-orange", label: t.fx_strength.to_string(), min: 10, max: 200, value: tune.strength, shown: pct(tune.strength),
-                    onchange: move |v: u8| edit_tune(app, k, move |x| x.strength = v) }
-                if tune.back {
-                    FxSlider { sid: "fx_back_str", icon: I::Sun, tint: "t-indigo", label: t.fx_back_str.to_string(), desc: t.fx_back_str_desc.to_string(),
-                        min: 10, max: 200, value: tune.back_strength, shown: pct(tune.back_strength),
-                        onchange: move |v: u8| edit_tune(app, k, move |x| x.back_strength = v) }
+            // Round 44 — snow has its own clear sections: the snowfall, the drifts, the garland
+            // and its sound.
+            if snow {
+                div { class: "set-section-title", "{t.fx_snowfall}" }
+                div { class: "set-card",
+                    FxSlider { sid: "fx_strength", icon: I::Eye, tint: "t-orange", label: t.fx_snow_vis.to_string(), desc: t.fx_snow_vis_desc.to_string(),
+                        min: 10, max: 200, value: tune.strength, shown: pct(tune.strength),
+                        onchange: move |v: u8| edit_tune(app, k, move |x| x.strength = v) }
+                    if tune.back {
+                        FxSlider { sid: "fx_back_str", icon: I::Sun, tint: "t-indigo", label: t.fx_far_flakes.to_string(), desc: t.fx_far_flakes_desc.to_string(),
+                            min: 10, max: 200, value: tune.back_strength, shown: pct(tune.back_strength),
+                            onchange: move |v: u8| edit_tune(app, k, move |x| x.back_strength = v) }
+                    }
+                    FxSlider { sid: "fx_speed", home: "50,100,150", icon: I::Rain, tint: "t-red", label: t.fx_fall_speed.to_string(), min: 25, max: 200, value: tune.speed, shown: pct(tune.speed),
+                        onchange: move |v: u8| edit_tune(app, k, move |x| x.speed = v) }
+                    FxSlider { sid: "fx_wind", home: "0,100", icon: I::Wind, tint: "t-teal", label: t.fx_wind.to_string(), desc: t.fx_wind_desc.to_string(),
+                        min: 0, max: 200, value: tune.wind, shown: pct(tune.wind),
+                        onchange: move |v: u8| edit_tune(app, k, move |x| x.wind = v) }
+                    FxSlider { sid: "fx_density", icon: I::Snowflake, tint: "t-blue", label: t.fx_snow_amount.to_string(), desc: t.fx_snow_amount_desc.to_string(),
+                        min: 0, max: 200, value: tune.density, shown: pct(tune.density),
+                        onchange: move |v: u8| edit_tune(app, k, move |x| x.density = v) }
+                    FxSlider { sid: "fx_size", icon: I::Circle, tint: "t-teal", label: t.fx_flake_size.to_string(), min: 50, max: 200, value: tune.size, shown: pct(tune.size),
+                        onchange: move |v: u8| edit_tune(app, k, move |x| x.size = v) }
+                    FxColours { kind: k, colour: colour.clone(), own: !tune.colour.is_empty() && !colours(k).iter().any(|c| c.eq_ignore_ascii_case(&colour)) }
                 }
-                FxSlider { sid: "fx_speed", home: "50,100,150", icon: I::Bolt, tint: "t-red", label: t.speed.to_string(), min: 25, max: 200, value: tune.speed, shown: pct(tune.speed),
-                    onchange: move |v: u8| edit_tune(app, k, move |x| x.speed = v) }
-                FxSlider { sid: "fx_size", icon: I::Widget, tint: "t-teal", label: t.fx_size.to_string(), min: 50, max: 200, value: tune.size, shown: pct(tune.size),
-                    onchange: move |v: u8| edit_tune(app, k, move |x| x.size = v) }
                 if tune.edges {
-                    FxSlider { sid: "fx_edge_w", icon: I::Sidebar, tint: "t-blue", label: t.fx_edge_w.to_string(), desc: t.fx_edge_w_desc.to_string(),
-                        min: 50, max: 200, value: tune.edge_width, shown: pct(tune.edge_width),
-                        onchange: move |v: u8| edit_tune(app, k, move |x| x.edge_width = v) }
+                    div { class: "set-section-title", "{t.fx_drifts}" }
+                    div { class: "set-card",
+                        FxSlider { sid: "fx_drift", icon: I::Stack, tint: "t-blue", label: t.fx_drift_h.to_string(), desc: t.fx_drift_h_desc.to_string(),
+                            min: 25, max: 200, value: tune.drift, shown: pct(tune.drift),
+                            onchange: move |v: u8| edit_tune(app, k, move |x| x.drift = v) }
+                        FxSlider { sid: "fx_drift_rate", icon: I::Clock, tint: "t-teal", label: t.fx_drift_rate.to_string(), desc: t.fx_drift_rate_desc.to_string(),
+                            min: 25, max: 250, value: tune.drift_rate, shown: pct(tune.drift_rate),
+                            onchange: move |v: u8| edit_tune(app, k, move |x| x.drift_rate = v) }
+                        FxSlider { sid: "fx_lumps", home: "0,100", icon: I::Waves, tint: "t-indigo", label: t.fx_lumps.to_string(), desc: t.fx_lumps_desc.to_string(),
+                            min: 0, max: 200, value: tune.lumps, shown: pct(tune.lumps),
+                            onchange: move |v: u8| edit_tune(app, k, move |x| x.lumps = v) }
+                        FxSlider { sid: "fx_frost", home: "0,100", icon: I::Leaf, tint: "t-teal", label: t.fx_frost.to_string(), desc: t.fx_frost_desc.to_string(),
+                            min: 0, max: 200, value: tune.frost, shown: pct(tune.frost),
+                            onchange: move |v: u8| edit_tune(app, k, move |x| x.frost = v) }
+                        FxSwitch { sid: "fx_icicles", icon: I::Drop, tint: "t-blue", label: t.fx_icicles.to_string(), desc: t.fx_icicles_desc.to_string(), on: tune.icicles,
+                            onflip: move |v: bool| edit_tune(app, k, move |x| x.icicles = v) }
+                        FxSwitch { sid: "fx_spill", icon: I::Ripple, tint: "t-grey", label: t.fx_spill.to_string(), desc: t.fx_spill_desc.to_string(), on: tune.spill,
+                            onflip: move |v: bool| edit_tune(app, k, move |x| x.spill = v) }
+                    }
                 }
-                FxSlider { sid: "fx_density", icon: I::Star, tint: "t-yellow", label: t.fx_density.to_string(), min: 0, max: 200, value: tune.density, shown: pct(tune.density),
-                    onchange: move |v: u8| edit_tune(app, k, move |x| x.density = v) }
-                if k == FxKind::Water && tune.edges {
-                    FxSlider { sid: "fx_rain", icon: I::Drop, tint: "t-teal", label: t.fx_rain.to_string(), desc: t.fx_rain_desc.to_string(),
-                        min: 0, max: 200, value: tune.rain, shown: pct(tune.rain),
-                        onchange: move |v: u8| edit_tune(app, k, move |x| x.rain = v) }
+                if tune.garland {
+                    div { class: "set-section-title", "{t.fx_garland}" }
+                    div { class: "set-card",
+                        FxChoice { sid: "fx_blink", icon: I::Star, tint: "t-yellow", label: t.fx_lights.to_string(),
+                            options: vec![(1u8, t.fx_lights_blink.to_string()), (0, t.fx_lights_steady.to_string())], value: tune.blink as u8,
+                            onpick: move |v: u8| edit_tune(app, k, move |x| x.blink = v == 1) }
+                        FxChoice { sid: "fx_warm", icon: I::Palette, tint: "t-pink", label: t.fx_bulbs.to_string(),
+                            options: vec![(0u8, t.fx_bulbs_multi.to_string()), (1, t.fx_bulbs_warm.to_string())], value: tune.warm as u8,
+                            onpick: move |v: u8| edit_tune(app, k, move |x| x.warm = v == 1) }
+                    }
                 }
-                if k == FxKind::Magic && tune.back {
-                    FxSlider { sid: "fx_smoke", icon: I::Moon, tint: "t-grey", label: t.fx_smoke.to_string(), desc: t.fx_smoke_desc.to_string(),
-                        min: 25, max: 200, value: tune.smoke, shown: pct(tune.smoke),
-                        onchange: move |v: u8| edit_tune(app, k, move |x| x.smoke = v) }
+                div { class: "set-section-title", "{t.fx_sound_sec}" }
+                div { class: "set-card",
+                    FxSwitch { sid: "fx_sound", icon: I::Speaker, tint: "t-green", label: t.fx_snow_sound.to_string(), desc: t.fx_snow_sound_desc.to_string(), on: tune.sound,
+                        onflip: move |v: bool| edit_tune(app, k, move |x| x.sound = v) }
+                    if tune.sound {
+                        FxSlider { sid: "fx_volume", icon: I::Headphones, tint: "t-green", label: t.fx_volume.to_string(),
+                            min: 10, max: 200, value: tune.volume, shown: pct(tune.volume),
+                            onchange: move |v: u8| edit_tune(app, k, move |x| x.volume = v) }
+                    }
                 }
-                if k == FxKind::Magic && tune.edges {
-                    FxSlider { sid: "fx_tendrils", icon: I::Wand, tint: "t-purple", label: t.fx_tendrils.to_string(), desc: t.fx_tendrils_desc.to_string(),
-                        min: 25, max: 200, value: tune.tendrils, shown: pct(tune.tendrils),
-                        onchange: move |v: u8| edit_tune(app, k, move |x| x.tendrils = v) }
+            } else {
+                div { class: "set-section-title", "{t.fx_tune}" }
+                div { class: "set-card",
+                    FxSlider { sid: "fx_strength", icon: I::Sparkle, tint: "t-orange", label: t.fx_strength.to_string(), min: 10, max: 200, value: tune.strength, shown: pct(tune.strength),
+                        onchange: move |v: u8| edit_tune(app, k, move |x| x.strength = v) }
+                    if tune.back {
+                        FxSlider { sid: "fx_back_str", icon: I::Sun, tint: "t-indigo", label: t.fx_back_str.to_string(), desc: t.fx_back_str_desc.to_string(),
+                            min: 10, max: 200, value: tune.back_strength, shown: pct(tune.back_strength),
+                            onchange: move |v: u8| edit_tune(app, k, move |x| x.back_strength = v) }
+                    }
+                    FxSlider { sid: "fx_speed", home: "50,100,150", icon: I::Bolt, tint: "t-red", label: t.speed.to_string(), min: 25, max: 200, value: tune.speed, shown: pct(tune.speed),
+                        onchange: move |v: u8| edit_tune(app, k, move |x| x.speed = v) }
+                    FxSlider { sid: "fx_size", icon: I::Widget, tint: "t-teal", label: t.fx_size.to_string(), min: 50, max: 200, value: tune.size, shown: pct(tune.size),
+                        onchange: move |v: u8| edit_tune(app, k, move |x| x.size = v) }
+                    if tune.edges {
+                        FxSlider { sid: "fx_edge_w", icon: I::Sidebar, tint: "t-blue", label: t.fx_edge_w.to_string(), desc: t.fx_edge_w_desc.to_string(),
+                            min: 50, max: 200, value: tune.edge_width, shown: pct(tune.edge_width),
+                            onchange: move |v: u8| edit_tune(app, k, move |x| x.edge_width = v) }
+                    }
+                    FxSlider { sid: "fx_density", icon: I::Star, tint: "t-yellow", label: t.fx_density.to_string(), min: 0, max: 200, value: tune.density, shown: pct(tune.density),
+                        onchange: move |v: u8| edit_tune(app, k, move |x| x.density = v) }
+                    if k == FxKind::Water && tune.edges {
+                        FxSlider { sid: "fx_rain", icon: I::Drop, tint: "t-teal", label: t.fx_rain.to_string(), desc: t.fx_rain_desc.to_string(),
+                            min: 0, max: 200, value: tune.rain, shown: pct(tune.rain),
+                            onchange: move |v: u8| edit_tune(app, k, move |x| x.rain = v) }
+                    }
+                    if k == FxKind::Magic && tune.back {
+                        FxSlider { sid: "fx_smoke", icon: I::Moon, tint: "t-grey", label: t.fx_smoke.to_string(), desc: t.fx_smoke_desc.to_string(),
+                            min: 25, max: 200, value: tune.smoke, shown: pct(tune.smoke),
+                            onchange: move |v: u8| edit_tune(app, k, move |x| x.smoke = v) }
+                    }
+                    if k == FxKind::Magic && tune.edges {
+                        FxSlider { sid: "fx_tendrils", icon: I::Wand, tint: "t-purple", label: t.fx_tendrils.to_string(), desc: t.fx_tendrils_desc.to_string(),
+                            min: 25, max: 200, value: tune.tendrils, shown: pct(tune.tendrils),
+                            onchange: move |v: u8| edit_tune(app, k, move |x| x.tendrils = v) }
+                    }
+                    FxColours { kind: k, colour: colour.clone(), own: !tune.colour.is_empty() && !colours(k).iter().any(|c| c.eq_ignore_ascii_case(&colour)) }
                 }
-                FxColours { kind: k, colour: colour.clone(), own: !tune.colour.is_empty() && !colours(k).iter().any(|c| c.eq_ignore_ascii_case(&colour)) }
             }
             div { class: "fx-foot",
                 button { class: "ghost-btn small", onclick: move |_| edit_tune(app, k, |x| *x = FxTune::default()),
@@ -570,6 +671,57 @@ mod tests {
         assert_eq!(v["colour"], "#abcdef");
         assert_eq!(v["rain"], 40);
         assert_eq!(v["quality"], "saver");
+    }
+
+    /// Round 44 — snow: an old version's file reads it as Off (it doesn't know it); its tuning
+    /// reads leniently, defaults to what was designed (garland, icicles and sound off), and
+    /// reaches the page.
+    #[test]
+    fn snow_reads_leniently_and_reaches_the_page() {
+        // A 0.1.3 file (four effects): no snow anywhere, its tuning at the defaults.
+        let l = Look::from_value(&serde_json::json!({ "fx": { "kind": "Storm" } }));
+        assert_eq!((l.fx.kind, &l.fx.snow), (FxKind::Storm, &FxTune::default()));
+        let d = FxTune::default();
+        assert_eq!((d.wind, d.drift, d.drift_rate, d.lumps, d.frost, d.volume), (100, 100, 100, 100, 100, 100));
+        assert!(!d.garland && !d.icicles && !d.sound && !d.warm);
+        assert!(d.spill && d.blink && d.edges && d.back);
+        // Out of range or the wrong type: clamped or left at the default.
+        let t = FxTune::from_value(&serde_json::json!({
+            "wind": 900, "drift": 3, "drift_rate": 999, "lumps": -5, "frost": "lots", "volume": 0,
+            "garland": true, "icicles": "yes", "spill": false, "blink": false, "warm": true, "sound": true
+        }));
+        assert_eq!((t.wind, t.drift, t.drift_rate, t.lumps, t.frost, t.volume), (200, 25, 250, 0, 100, 10));
+        assert!(t.garland && !t.icicles && !t.spill && !t.blink && t.warm && t.sound);
+        // A round trip keeps it.
+        let mut fx = Effects::default();
+        fx.kind = FxKind::Snow;
+        fx.snow = t.clone();
+        let back: Effects = serde_json::from_value(serde_json::to_value(&fx).unwrap()).unwrap();
+        assert_eq!(back, fx);
+        // The page gets every snow option.
+        let v: serde_json::Value = serde_json::from_str(&config_json(&fx, FxQuality::Auto)).unwrap();
+        assert_eq!(v["kind"], "snow");
+        for (k, want) in [("wind", 200), ("drift", 25), ("drift_rate", 250), ("lumps", 0), ("frost", 100), ("volume", 10)] {
+            assert_eq!(v[k], want, "{k}");
+        }
+        for (k, want) in [("garland", true), ("icicles", false), ("spill", false), ("blink", false), ("warm", true), ("sound", true)] {
+            assert_eq!(v[k], want, "{k}");
+        }
+        assert_eq!(v["colour"], colours(FxKind::Snow)[0]);
+    }
+
+    /// Round 44 — the snow's parts in the page's script: drifts drawn once into a picture (and
+    /// redrawn only when they change), the garland's program, the sound that waits for a press
+    /// and sleeps when the snow rests.
+    #[test]
+    fn snow_is_drawn_sparingly_and_its_sound_waits_and_sleeps() {
+        assert!(FX_JS.contains("d.cv = document.createElement('canvas')") && FX_JS.contains("Math.abs(h[i] - d.hc[i]) > 0.25"), "drifts cached");
+        assert!(FX_JS.contains("function blinkLum(") && FX_JS.contains("cfg.blink !== false"), "garland program");
+        assert!(FX_JS.contains("function icicles(") && FX_JS.contains("sprites.icicle"), "icicles from one picture");
+        assert!(FX_JS.contains("const sndWant = () => kind === 'snow' && !!cfg.sound && !blocked() && !resting() && napGoal === 1"), "sound only while the snow runs");
+        assert!(FX_JS.contains("if (!want || !gest || !sndMake()) return;"), "no sound before a press");
+        assert!(FX_JS.contains("snd.c.suspend()") && FX_JS.contains("snd.c.close()"), "sound sleeps, then closes");
+        assert!(FX_JS.contains("cfg.spill &&"), "shaking off can be turned off");
     }
 
     /// Round 39 — a sheet, a card or the editor coming or going never changes the effects in one

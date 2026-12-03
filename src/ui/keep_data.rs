@@ -265,6 +265,11 @@ pub fn ask_persist(may_prompt: bool) {
     let _ = may_prompt;
 }
 
+/// The Home Screen card is on screen (Round 44: no Christmas offer over it).
+pub fn is_open() -> bool {
+    OPEN.peek().is_some()
+}
+
 /// From the start, the minute clock and after the first thing of your own: show the card if
 /// it is due and nothing else is in the way. True when it opened.
 pub fn tick(app: App) -> bool {

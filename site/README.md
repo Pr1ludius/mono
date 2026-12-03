@@ -15,7 +15,7 @@ site/
 ├── aup.html            generated from legal/aup.{en,ru}.md
 ├── license.html        generated from NOTICE.md (licence summary, name and icon terms)
 ├── LICENSE.txt         copy of ../LICENSE (GPL-3.0 text)
-├── assets/             app icon, light and dark (192, 512, 1024, apple-touch); favicon.svg + favicon-192.png
+├── assets/             app icon (192, 512, 1024, apple-touch; icon-dark-* hold the same picture); favicon.svg + favicon-192.png
 ├── assets/clips/       real pictures of the app for "Make it yours" and the carousel, and the backdrop video (see below)
 ├── web/                placeholder page; the Website workflow puts the real web app here
 ├── tools/build_legal.py     renders the legal Markdown into the pages above

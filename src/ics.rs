@@ -145,11 +145,12 @@ fn write_event(out: &mut String, ev: &Event, calendar: &str, stamp: &str) {
             }
         }
     }
-    for min in ev.reminders() {
+    for min in ev.alarms() {
         push_folded(out, "BEGIN:VALARM");
         push_folded(out, "ACTION:DISPLAY");
         push_folded(out, &format!("DESCRIPTION:{}", escape_text(&ev.title)));
-        push_folded(out, &format!("TRIGGER:-PT{min}M"));
+        // On an all-day event's own day: after its start (`PT540M` = 9:00).
+        push_folded(out, &if min < 0 { format!("TRIGGER:PT{}M", -min) } else { format!("TRIGGER:-PT{min}M") });
         push_folded(out, "END:VALARM");
     }
     push_folded(out, "END:VEVENT");
@@ -1424,19 +1425,16 @@ fn build_event(props: &[Prop], alarms: &[Vec<Prop>], vcal1: bool) -> Option<Even
     } else {
         title
     };
-    // Every alarm becomes a reminder (closest to the start first, at most five).
-    let mut all: Vec<u32> = alarms
+    // Every alarm becomes a reminder (closest to the start first, at most five). One after
+    // the start only on an all-day event's own day ("on the day at 9:00", `PT9H`).
+    let all: Vec<i64> = alarms
         .iter()
         .filter_map(|a| alarm_minutes(a, start))
         .chain(vcal_alarm.and_then(|at| minutes_before(start, at)))
+        .filter(|m| *m >= 0 || all_day)
         .collect();
-    all.sort_unstable();
-    all.dedup();
-    all.truncate(crate::model::MAX_REMINDERS);
-    let reminder = all.first().copied();
-    let more_reminders: Vec<u32> = all.into_iter().skip(1).collect();
 
-    Some(Event {
+    let mut ev = Event {
         id: 0,
         title,
         notes: notes.unwrap_or_default(),
@@ -1450,28 +1448,34 @@ fn build_event(props: &[Prop], alarms: &[Vec<Prop>], vcal1: bool) -> Option<Even
         exdates,
         task: None,
         priority: priority.unwrap_or_default(),
-        reminder,
-        more_reminders,
-    })
+        reminder: None,
+        more_reminders: vec![],
+        day_reminders: vec![],
+    };
+    ev.set_alarms(&all);
+    Some(ev)
 }
 
 /// Longest reminder Mono keeps (four weeks).
 const MAX_REMINDER_MIN: i64 = 4 * 7 * 24 * 60;
+/// Latest reminder after the start: the last minute of an all-day event's first day.
+const MAX_AFTER_START_MIN: i64 = 24 * 60 - 1;
 
-/// Minutes from `at` until `start` (None when `at` is after the start).
-fn minutes_before(start: NaiveDateTime, at: Dt) -> Option<u32> {
+/// Minutes from `at` until `start`, negative when `at` is later the same day (None when
+/// it's further off either way).
+fn minutes_before(start: NaiveDateTime, at: Dt) -> Option<i64> {
     let at = match at {
         Dt::Date(d) => d.and_time(NaiveTime::MIN),
         Dt::DateTime(dt) => dt,
     };
     let min = start.signed_duration_since(at).num_minutes();
-    (0..=MAX_REMINDER_MIN).contains(&min).then_some(min as u32)
+    (-MAX_AFTER_START_MIN..=MAX_REMINDER_MIN).contains(&min).then_some(min)
 }
 
-/// Minutes before the start at which a VALARM fires. Only triggers relative
-/// to the start (`-PT15M`, `PT0S`) or absolute ones (`VALUE=DATE-TIME`)
-/// before it are understood.
-fn alarm_minutes(alarm: &[Prop], start: NaiveDateTime) -> Option<u32> {
+/// Minutes before the start at which a VALARM fires, negative after it (up to a day).
+/// Only triggers relative to the start (`-PT15M`, `PT0S`, `PT9H`) or absolute ones
+/// (`VALUE=DATE-TIME`) are understood.
+fn alarm_minutes(alarm: &[Prop], start: NaiveDateTime) -> Option<i64> {
     let trigger = alarm.iter().find(|p| p.name == "TRIGGER")?;
     if trigger.param("VALUE").is_some_and(|v| v.trim().eq_ignore_ascii_case("DATE-TIME")) {
         return minutes_before(start, parse_dt_value(&trigger.value, false)?);
@@ -1490,9 +1494,9 @@ fn alarm_minutes(alarm: &[Prop], start: NaiveDateTime) -> Option<u32> {
     };
     let min = d.num_minutes();
     if before || min == 0 {
-        (min <= MAX_REMINDER_MIN).then_some(min as u32)
+        (min <= MAX_REMINDER_MIN).then_some(min)
     } else {
-        None
+        (min <= MAX_AFTER_START_MIN).then_some(-min)
     }
 }
 
@@ -1628,6 +1632,7 @@ mod tests {
             priority: Default::default(),
             reminder: None,
             more_reminders: vec![],
+            day_reminders: vec![],
         }
     }
 
@@ -2624,6 +2629,7 @@ END:VCALENDAR\r\n";
                 priority: Default::default(),
                 reminder: None,
                 more_reminders: vec![],
+                day_reminders: vec![],
             });
             let out = export_ics(&src);
             for line in out.split("\r\n") {
@@ -3263,6 +3269,7 @@ mod reminder_tests {
             priority: Priority::None,
             reminder: None,
             more_reminders: vec![],
+            day_reminders: vec![],
         };
         e.set_reminders(vec![1440, 10, 60, 10, 0, 5, 30]);
         assert_eq!(e.reminders(), vec![0, 5, 10, 30, 60], "sorted, unique, at most five");
@@ -3281,5 +3288,57 @@ mod reminder_tests {
         )
         .unwrap();
         assert_eq!(old.reminders(), vec![15]);
+    }
+
+    /// Round 44 — an all-day event's reminder on its own day ("on the day at 9:00") goes out
+    /// as a trigger after the start and comes back as one; a timed event's never does.
+    #[test]
+    fn reminders_on_an_all_day_events_own_day() {
+        let day = NaiveDate::from_ymd_opt(2026, 12, 24).unwrap();
+        let mut e = Event {
+            id: 1,
+            title: "Christmas Eve".into(),
+            notes: String::new(),
+            location: String::new(),
+            start: day.and_hms_opt(0, 0, 0).unwrap(),
+            end: (day + Duration::days(1)).and_hms_opt(0, 0, 0).unwrap(),
+            all_day: true,
+            calendar: 0,
+            repeat: Repeat::None,
+            repeat_until: None,
+            exdates: vec![],
+            task: None,
+            priority: Priority::None,
+            reminder: None,
+            more_reminders: vec![],
+            day_reminders: vec![],
+        };
+        e.set_alarms(&[-540, 360, -540, -2000]);
+        assert_eq!(e.alarms(), vec![-540, 360], "9:00 that day, 18:00 the day before; out of the day dropped");
+        assert_eq!((e.reminders(), e.day_reminders.clone()), (vec![360], vec![540]));
+        let mut d = Data::default();
+        d.events.push(e.clone());
+        let ics = export_ics(&d);
+        assert!(ics.contains("TRIGGER:PT540M") && ics.contains("TRIGGER:-PT360M"), "{ics}");
+        let (_, evs, _) = parse_ics(&ics);
+        assert_eq!(evs[0].alarms(), vec![-540, 360]);
+        // Another app's "on the day at 9 AM" (PT9H), and a time on the day after: only the first.
+        let other = ics.replace("TRIGGER:PT540M", "TRIGGER:PT9H").replace("TRIGGER:-PT360M", "TRIGGER:PT25H");
+        assert_eq!(parse_ics(&other).1[0].alarms(), vec![-540]);
+        // A timed event keeps no reminder after its start.
+        let mut timed = e.clone();
+        timed.all_day = false;
+        assert_eq!(timed.alarms(), vec![360], "the on-the-day one doesn't count on a timed event");
+        timed.set_alarms(&[-30, 10]);
+        assert!(timed.day_reminders.is_empty());
+        let mut d = Data::default();
+        d.events.push(timed);
+        let back = parse_ics(&export_ics(&d).replace("TRIGGER:-PT10M", "TRIGGER:PT30M")).1;
+        assert!(back[0].alarms().is_empty());
+        // Mono up to 0.1.3 reads the data without the field, and older data reads here.
+        let json = serde_json::to_string(&e).unwrap();
+        assert!(json.contains(r#""day_reminders":[540]"#));
+        let plain: Event = serde_json::from_str(&serde_json::to_string(&Event { day_reminders: vec![], ..e }).unwrap()).unwrap();
+        assert!(plain.day_reminders.is_empty() && !serde_json::to_string(&plain).unwrap().contains("day_reminders"));
     }
 }

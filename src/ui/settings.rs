@@ -1739,7 +1739,7 @@ fn AboutTab() -> Element {
     let legal: [(&str, &str); 4] = [(t.terms, "terms"), (t.privacy, "privacy"), (t.aup, "aup"), (t.license, "license")];
     rsx! {
         div { class: "about", "data-sid": "version",
-            div { class: "brand-mark big", span {} span {} span {} }
+            crate::ui::brand::BrandMark { size: "big" }
             div { class: "about-name", "Mono" }
             div { class: "about-ver", "{crate::update::VERSION} · {t.license_line}" }
             p { class: "about-text", "{t.about_text}" }

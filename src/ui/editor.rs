@@ -4,7 +4,7 @@ use chrono::{Duration, NaiveDate, NaiveDateTime, NaiveTime};
 use dioxus::prelude::*;
 
 use crate::cal;
-use crate::i18n::{fmt_day_long, fmt_duration, priority_name, reminder_label, repeat_name};
+use crate::i18n::{alarm_label, fmt_day_long, fmt_duration, priority_name, reminder_label, repeat_name};
 use crate::model::{Event, Priority, Repeat};
 use crate::state::{use_app, Choice};
 use crate::ui::datetime::{DateField, DatePicker, TimeField};
@@ -12,6 +12,9 @@ use crate::ui::icons::{cal_icon, Icon, I};
 
 /// Reminder choices offered in the editor and settings (minutes before; None = off).
 pub const REMINDERS: [Option<u32>; 8] = [None, Some(0), Some(5), Some(10), Some(15), Some(30), Some(60), Some(1440)];
+/// Round 44 — the editor also offers an all-day event a reminder on its own day at 9:00
+/// (minutes after its midnight).
+const ON_THE_DAY: i64 = 9 * 60;
 
 /// Which date field has its month open below it.
 #[derive(Clone, Copy, PartialEq)]
@@ -70,7 +73,9 @@ fn InspectorBody(ev: Event, occ_date: NaiveDate) -> Element {
     let all_day = ev.all_day;
     let last_day = (end - Duration::seconds(1)).date();
     let recurring = ev.is_recurring();
-    let rems = ev.reminders();
+    // Every reminder; negative: on an all-day event's own day (Round 44).
+    let rems = ev.alarms();
+    let h24 = app.h24();
     // With the to-do list off, a time-blocked task shows as a plain event.
     let task = ev.task.filter(|_| app.data.read().settings.tasks_enabled).and_then(|tid| app.data.read().task(tid).cloned());
 
@@ -422,13 +427,13 @@ fn InspectorBody(ev: Event, occ_date: NaiveDate) -> Element {
                     div { class: "rem-chips",
                         for r in rems.clone() {
                             span { key: "{r}", class: "rem-chip",
-                                "{reminder_label(lang, Some(r))}"
+                                "{alarm_label(lang, r, h24)}"
                                 button {
                                     class: "rem-x",
                                     title: "{t.remove}",
                                     onclick: move |_| app.edit(|d| if let Some(e) = d.event_mut(id) {
-                                        let v: Vec<u32> = e.reminders().into_iter().filter(|x| *x != r).collect();
-                                        e.set_reminders(v);
+                                        let v: Vec<i64> = e.alarms().into_iter().filter(|x| *x != r).collect();
+                                        e.set_alarms(&v);
                                     }),
                                     Icon { i: I::Close, size: 10.0 }
                                 }
@@ -440,15 +445,20 @@ fn InspectorBody(ev: Event, occ_date: NaiveDate) -> Element {
                                     // Re-created after each pick so it shows "+ Add" again.
                                     key: "{rems.len()}-{rems.first().copied().unwrap_or(9999)}",
                                     onchange: move |e| {
-                                        let Ok(m) = e.value().parse::<u32>() else { return };
+                                        let Ok(m) = e.value().parse::<i64>() else { return };
                                         app.edit(|d| if let Some(e) = d.event_mut(id) {
-                                            let mut v = e.reminders();
+                                            let mut v = e.alarms();
                                             v.push(m);
-                                            e.set_reminders(v);
+                                            e.set_alarms(&v);
                                         });
                                     },
                                     option { value: "", selected: true, disabled: true, if rems.is_empty() { "{t.no_reminder}" } else { "+ {t.add_reminder}" } }
-                                    for m in REMINDERS.iter().flatten().copied().filter(|m| !rems.contains(m)) {
+                                    // An all-day event: on its own day at 9:00 first (its start
+                                    // is midnight, so "before" means the night before).
+                                    if all_day && !rems.contains(&-ON_THE_DAY) {
+                                        option { value: "{-ON_THE_DAY}", "{alarm_label(lang, -ON_THE_DAY, h24)}" }
+                                    }
+                                    for m in REMINDERS.iter().flatten().copied().filter(|m| !rems.contains(&i64::from(*m))) {
                                         option { value: "{m}", "{reminder_label(lang, Some(m))}" }
                                     }
                                 }

@@ -79,6 +79,7 @@ the same way: the command is Mono's binary, the argument `--mcp`.
 | `search_events` | Find events by words in title, location or notes. |
 | `get_event` | Everything about one event. |
 | `create_event` | Add an event: title, start, end or length, all-day, calendar, location, notes, reminders, repeat. |
+| `create_events` | Add up to 100 events in one go (a term's classes, a trip): all or nothing, one undo step. |
 | `update_event` | Change an event — or just one occurrence of a repeating one. |
 | `delete_event` | Delete an event (it stays in *Recently deleted* for 30 days) or one occurrence. |
 | `find_free_time` | Open stretches in your working hours, like Mono's *Find free time*. |
@@ -89,6 +90,16 @@ the same way: the command is Mono's binary, the argument `--mcp`.
 Times are your local time in Mono's time zone (Settings → General → Time zone), written like
 `2026-11-21T14:30`; all-day events use dates. Calendars you subscribed to by link, the public
 holidays and calendars shared with you read-only can't be changed, and the assistant is told so.
+When two calendars have the same name, the assistant is asked to name the one it means by its
+id; Mono never renames your calendars for it.
+
+**Reminders.** `reminders` are minutes before the start (`[10]`, `[1440, 30]`). `remind_at`
+takes clock times instead: `"09:00"` is 9:00 on the event's day, `"2026-12-23T18:00"` a time
+before it. An all-day event starts at midnight, so a reminder *on its own day* is
+`remind_at: ["09:00"]` (or a negative minute count, `-540`); the editor offers the same
+("On the day, 09:00"). Every answer that shows an event lists its reminders and when they go
+off (`reminders`, `remind_at`). Mono 0.1.3 and older don't know reminders on an all-day event's
+own day: on such a device they don't go off, and editing the event there drops them.
 
 Every change shows in Mono at once, with a small note ("Added by assistant: Dentist") and
 **Undo** — one undo step per request, also with ⌘Z / Ctrl+Z. Changes are saved and synced like

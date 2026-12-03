@@ -4,7 +4,7 @@ use chrono::{Duration, NaiveDate};
 use dioxus::prelude::*;
 
 use crate::i18n::{
-    fmt_day_long, fmt_day_short, fmt_dt_time, fmt_duration, priority_name, reminder_label, repeat_name,
+    alarm_label, fmt_day_long, fmt_day_short, fmt_dt_time, fmt_duration, priority_name, repeat_name,
 };
 use crate::model::{Event, Priority};
 use crate::state::use_app;
@@ -84,7 +84,7 @@ fn CardBody(ev: Event, occ_date: NaiveDate) -> Element {
         let d = app.data.read();
         (d.cal_class(cal), d.cal_icon(cal))
     };
-    let reminders = ev.reminders().into_iter().map(|r| reminder_label(lang, Some(r))).collect::<Vec<_>>().join(" · ");
+    let reminders = ev.alarms().into_iter().map(|r| alarm_label(lang, r, h24)).collect::<Vec<_>>().join(" · ");
     let repeat = if ev.is_recurring() {
         let mut r = repeat_name(lang, ev.repeat).to_string();
         if let Some(u) = ev.repeat_until {

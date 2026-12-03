@@ -106,7 +106,7 @@ pub fn tone(s: &Settings, kind: Kind, yours: bool) -> Tone {
 
 /// "mono.rem.<event>.<occurrence start>.<minutes before>" — one per reminder of an occurrence,
 /// so rescheduling replaces it instead of adding a second one.
-pub fn reminder_id(event: Id, start: NaiveDateTime, minutes: u32) -> String {
+pub fn reminder_id(event: Id, start: NaiveDateTime, minutes: i64) -> String {
     format!("{PREFIX}rem.{event}.{}.{minutes}", start.and_utc().timestamp())
 }
 
@@ -144,19 +144,20 @@ fn reminders(d: &Data, now: NaiveDateTime) -> Vec<Planned> {
     // A reminder days before its event: look that much further for occurrences.
     let to = until.date() + Duration::days(crate::state::data_reminder_horizon(d));
     // (Round 15 perf: only events with a reminder are expanded.)
-    let mut v: Vec<Planned> = crate::cal::occurrences_where(d, now.date(), to, |e| e.reminder.is_some() || !e.more_reminders.is_empty())
+    let mut v: Vec<Planned> = crate::cal::occurrences_where(d, now.date(), to, |e| e.has_reminders())
         .into_iter()
         .map(|(o, e)| (e, o))
         .filter(|(e, _)| !holidays.contains(&e.calendar))
         .flat_map(|(e, o)| {
             let title = if e.title.trim().is_empty() { untitled.to_string() } else { e.title.clone() };
-            e.reminders().into_iter().filter_map(move |r| {
-                let at = o.start - Duration::minutes(r as i64);
+            // (Negative: later on an all-day event's own day.)
+            e.alarms().into_iter().filter_map(move |r| {
+                let at = o.start - Duration::minutes(r);
                 (at > now && at <= until).then(|| Planned {
                     id: reminder_id(o.id, o.start, r),
                     at,
                     title: title.clone(),
-                    body: crate::state::reminder_when(s.lang, r as i64, o.start, o.all_day, at.date(), s.use_24h),
+                    body: crate::state::reminder_when(s.lang, r, o.start, o.all_day, at.date(), s.use_24h),
                     kind: Kind::Reminder,
                     tone: sound,
                 })
@@ -398,15 +399,15 @@ pub fn denied() -> bool {
 }
 
 /// Was this reminder handed to the system (which then shows it itself)?
-pub fn covers_reminder(event: Id, start: NaiveDateTime, minutes: u32) -> bool {
-    covers(&reminder_id(event, start, minutes), start - Duration::minutes(minutes as i64))
+pub fn covers_reminder(event: Id, start: NaiveDateTime, minutes: i64) -> bool {
+    covers(&reminder_id(event, start, minutes), start - Duration::minutes(minutes))
 }
 
 /// Mono shows its own banner for a reminder the system shows too ([`covers_reminder`]): does
 /// the system play the sound, so Mono doesn't chime as well? Not when the system showed it
 /// quietly, nor while Mono's window is in front — unless it came late and the system showed
 /// it in full.
-pub fn system_sounds_reminder(event: Id, start: NaiveDateTime, minutes: u32) -> bool {
+pub fn system_sounds_reminder(event: Id, start: NaiveDateTime, minutes: i64) -> bool {
     let id = reminder_id(event, start, minutes);
     match SOUNDED.lock() {
         Ok(mut s) => system_sounds(s.get_or_insert_with(HashMap::new), &id, window_in_front()),
@@ -1263,6 +1264,7 @@ mod tests {
             priority: Priority::None,
             reminder: None,
             more_reminders: vec![],
+            day_reminders: vec![],
         };
         e.set_reminders(reminders.to_vec());
         e

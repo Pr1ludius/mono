@@ -84,7 +84,10 @@ pub fn restore_look(app: App, i: usize, mut was: Look) {
             d.settings.looks.push(Look::default());
         }
         let now = &d.settings.looks[i];
-        if !file_kept {
+        // (A photo or video of the look's: the one on screen now stays — the file of the one
+        // before may be gone. Round 44: other backgrounds come back as they were, so Undo after
+        // the Christmas look brings back the glow or the colour.)
+        if !file_kept && (was.backdrop == Backdrop::Photo || now.backdrop == Backdrop::Photo) {
             was.backdrop = now.backdrop;
             was.media = now.media.clone();
         }

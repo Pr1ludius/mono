@@ -259,6 +259,7 @@ impl Template {
             priority: self.priority,
             reminder: None,
             more_reminders: vec![],
+            day_reminders: vec![],
         };
         e.set_reminders(self.reminders.clone());
         e
@@ -445,6 +446,7 @@ mod tests {
             priority: Priority::High,
             reminder: None,
             more_reminders: vec![],
+            day_reminders: vec![],
         };
         e.set_reminders(vec![60, 10]);
         e

@@ -322,6 +322,8 @@ fn fill(d: &mut Data, id: Id, events: Vec<Event>, now_utc: NaiveDateTime) -> usi
         e.calendar = id;
         e.task = None;
         e.set_reminders(reminders.clone());
+        // The feed's own alarms never count, those on an all-day event's day included.
+        e.day_reminders.clear();
         e.id = match old.get_mut(&key(&e)).and_then(Vec::pop) {
             Some(same) => same,
             None => {
@@ -395,6 +397,7 @@ pub fn apply_reminders(d: &mut Data, id: Id) {
     let r: Vec<u32> = d.reminder_for(id).into_iter().collect();
     for e in d.events.iter_mut().filter(|e| e.calendar == id) {
         e.set_reminders(r.clone());
+        e.day_reminders.clear();
     }
 }
 

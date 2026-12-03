@@ -263,6 +263,7 @@ pub fn create_from_opts(app: App, p: &Parsed, raw: &str, select: bool) {
                     priority: p.priority,
                     reminder: d.reminder_for(calendar),
                     more_reminders: vec![],
+                    day_reminders: vec![],
                 });
             });
             app.sound(crate::sound::Sound::Create);

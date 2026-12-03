@@ -235,18 +235,30 @@ fn handle(app: App, tool: &str, args: &Value) -> Value {
 /// with Undo. No sound: the user didn't click anything.
 fn after_change(app: App, done: &Done) {
     let t = crate::i18n::tr(app.data.peek().settings.lang);
-    let title = if done.title.trim().is_empty() { t.new_event.to_string() } else { done.title.clone() };
+    let mut title = if done.title.trim().is_empty() { t.new_event.to_string() } else { done.title.clone() };
+    // Several at once (create_events): "Physics +19".
+    if !done.more.is_empty() {
+        title = format!("{title} +{}", done.more.len());
+    }
     let msg = match done.change {
-        Change::Added => t.mcp_added,
+        Change::Added | Change::AddedSeveral => t.mcp_added,
         Change::Changed => t.mcp_changed,
         Change::Deleted => t.mcp_deleted,
         Change::TaskAdded => t.mcp_task_added,
         Change::TaskDone => t.mcp_task_done,
     };
-    if matches!(done.change, Change::Added | Change::Changed) {
+    if matches!(done.change, Change::Added | Change::Changed | Change::AddedSeveral) {
         app.reveal_calendar(done.calendar);
     }
-    if done.change == Change::Added {
+    // Every calendar the new events went into shows.
+    let others: Vec<crate::model::Id> = {
+        let d = app.data.peek();
+        done.more.iter().filter_map(|id| d.event(*id).map(|e| e.calendar)).filter(|c| *c != done.calendar).collect()
+    };
+    for c in others {
+        app.reveal_calendar(c);
+    }
+    if matches!(done.change, Change::Added | Change::AddedSeveral) {
         app.mark_born(done.id);
     }
     // A selected event that was deleted or moved: the card follows (or closes).

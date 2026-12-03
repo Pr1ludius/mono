@@ -67,6 +67,8 @@ pub struct Tr {
     /// "{t} before" — {t} is a duration like "10 min".
     pub reminder_before: &'static str,
     pub at_start: &'static str,
+    /// Round 44 — an all-day event's reminder on its own day: "On the day, 09:00".
+    pub reminder_on_day: &'static str,
     pub edit: &'static str,
     pub done: &'static str,
     pub delete: &'static str,
@@ -105,6 +107,11 @@ pub struct Tr {
     pub go_today: &'static str,
     pub toggle_sidebar: &'static str,
     pub toggle_theme: &'static str,
+    /// Round 44 — the window buttons on Windows (Mono's own title bar): Windows' own words.
+    pub win_minimize: &'static str,
+    pub win_maximize: &'static str,
+    pub win_restore: &'static str,
+    pub win_close: &'static str,
     pub show_widget: &'static str,
     // ---- settings ----
     pub settings: &'static str,
@@ -1073,6 +1080,56 @@ pub struct Tr {
     pub fx_q_best_desc: &'static str,
     pub fx_q_balanced_desc: &'static str,
     pub fx_q_saver_desc: &'static str,
+    // Round 44 — snow, the Christmas look and its December offer.
+    pub fx_snow: &'static str,
+    pub fx_snow_desc: &'static str,
+    pub fx_snow_edges: &'static str,
+    pub fx_snow_edges_desc: &'static str,
+    pub fx_snow_back_desc: &'static str,
+    pub fx_wind: &'static str,
+    pub fx_wind_desc: &'static str,
+    pub fx_garland: &'static str,
+    pub fx_garland_desc: &'static str,
+    pub fx_snowfall: &'static str,
+    pub fx_snow_vis: &'static str,
+    pub fx_snow_vis_desc: &'static str,
+    pub fx_fall_speed: &'static str,
+    pub fx_snow_amount: &'static str,
+    pub fx_snow_amount_desc: &'static str,
+    pub fx_flake_size: &'static str,
+    pub fx_far_flakes: &'static str,
+    pub fx_far_flakes_desc: &'static str,
+    pub fx_drifts: &'static str,
+    pub fx_drift_h: &'static str,
+    pub fx_drift_h_desc: &'static str,
+    pub fx_drift_rate: &'static str,
+    pub fx_drift_rate_desc: &'static str,
+    pub fx_lumps: &'static str,
+    pub fx_lumps_desc: &'static str,
+    pub fx_frost: &'static str,
+    pub fx_frost_desc: &'static str,
+    pub fx_icicles: &'static str,
+    pub fx_icicles_desc: &'static str,
+    pub fx_spill: &'static str,
+    pub fx_spill_desc: &'static str,
+    pub fx_lights: &'static str,
+    pub fx_lights_blink: &'static str,
+    pub fx_lights_steady: &'static str,
+    pub fx_bulbs: &'static str,
+    pub fx_bulbs_multi: &'static str,
+    pub fx_bulbs_warm: &'static str,
+    pub fx_sound_sec: &'static str,
+    pub fx_snow_sound: &'static str,
+    pub fx_snow_sound_desc: &'static str,
+    pub fx_volume: &'static str,
+    pub xmas_look: &'static str,
+    pub xmas_look_desc: &'static str,
+    pub xmas_turn_on: &'static str,
+    pub xmas_offer_kicker: &'static str,
+    pub xmas_offer_title: &'static str,
+    pub xmas_offer_text: &'static str,
+    pub xmas_not_now: &'static str,
+    pub xmas_done: &'static str,
     // ---- Settings: structure, search, action cards ----
     /// Settings tab: reminders, the morning summary and sounds.
     pub tab_notify: &'static str,
@@ -1587,6 +1644,17 @@ pub fn priority_name(lang: Lang, p: Priority) -> &'static str {
 
 pub fn events_word(lang: Lang, n: usize) -> &'static str {
     (locale(lang).events_word)(n)
+}
+
+/// One of [`crate::model::Event::alarms`]: [`reminder_label`], or for a time on an all-day
+/// event's own day (negative) "On the day, 09:00".
+pub fn alarm_label(lang: Lang, a: i64, use_24h: bool) -> String {
+    if a >= 0 {
+        return reminder_label(lang, Some(a.min(i64::from(u32::MAX)) as u32));
+    }
+    let m = (-a).min(24 * 60 - 1) as u32;
+    let at = NaiveTime::from_hms_opt(m / 60, m % 60, 0).unwrap_or_default();
+    tr(lang).reminder_on_day.replace("{t}", &fmt_time(at, use_24h))
 }
 
 /// "10 min before" / "At start of event" / "None".

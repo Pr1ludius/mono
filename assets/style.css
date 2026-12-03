@@ -840,12 +840,6 @@ kbd {
 }
 .sb-scroll::-webkit-scrollbar { display: none; }
 .brand { display: flex; align-items: center; gap: 9px; padding: 2px 6px 16px; }
-.brand-mark {
-  width: 17px; height: 17px;
-  border-radius: 50%;
-  border: 1.6px solid var(--fg);
-  background: linear-gradient(90deg, var(--fg) 50%, transparent 50%);
-}
 .brand-name { font-family: var(--font-display); font-weight: 680; font-size: calc(17px * var(--ts, 1)); letter-spacing: -.02em; }
 
 .mini { padding: 0 2px 14px; border-bottom: 1px solid var(--line); }
@@ -2707,31 +2701,12 @@ html.mac .rem-stack { top: 82px; }
 .mini:has(.fold.shut) .mini-nav { opacity: 0; pointer-events: none; }
 .mini-nav { transition: opacity .25s; }
 
-/* ---------- Brand mark = the app icon ("Light Glass Now") in miniature ---------- */
-.brand-mark {
-  position: relative;
-  display: block;
-  width: 20px; height: 20px; padding: 0;
-  border: 0; border-radius: 6px;
-  background: linear-gradient(160deg, #FFFFFF 0%, #F3F4F8 60%, #E7E6F7 100%);
-  box-shadow: inset 0 0 0 .5px rgba(0, 0, 0, .14), 0 1px 3px rgba(0, 0, 0, .18);
-}
-.brand-mark span { position: absolute; display: block; width: auto; }
-.brand-mark span:nth-child(1) {
-  left: 28%; top: 25%; width: 52%; height: 50%;
-  border-radius: 18%;
-  background: #B8DBFF;
-  box-shadow: inset 2px 0 0 #0088FF;
-}
-.brand-mark span:nth-child(2) { left: 14%; right: 18%; top: 48%; height: 1.5px; border-radius: 1px; background: #FF383C; }
-.brand-mark span:nth-child(3) { left: 8%; top: 41%; width: 4px; height: 4px; border-radius: 50%; background: #FF383C; }
-.brand-mark.big {
-  width: 88px; height: 88px; border-radius: 22px;
-  box-shadow: inset 0 0 0 1px rgba(0, 0, 0, .08), 0 10px 30px rgba(0, 0, 0, .28);
-}
-.brand-mark.big span:nth-child(1) { border-radius: 16%; box-shadow: inset 8px 0 0 #0088FF, 0 4px 12px rgba(0, 136, 255, .2); }
-.brand-mark.big span:nth-child(2) { height: 4px; border-radius: 2px; box-shadow: 0 0 8px rgba(255, 56, 60, .5); }
-.brand-mark.big span:nth-child(3) { width: 14px; height: 14px; top: 41%; left: 7%; box-shadow: 0 0 0 2.5px #fff; }
+/* ---------- Brand mark = the app icon (Round 44: the real artwork, src/ui/brand.rs) ----------
+   assets/icon/mark.svg fills the box; its tile is rounded at 230 of 1024 (22.5%), so the box's
+   radius matches and the shadow follows the tile. */
+.brand-mark { display: block; flex: none; width: 20px; height: 20px; border-radius: 22.5%; }
+.brand-mark > svg { display: block; width: 100%; height: 100%; }
+.brand-mark.big { width: 88px; height: 88px; box-shadow: 0 10px 30px rgba(0, 0, 0, .28); }
 
 /* ---------- Round 5 fixes ---------- */
 .import-note { display: flex; align-items: flex-start; gap: 8px; padding: 2px 4px; font-size: calc(12px * var(--ts, 1)); line-height: 1.4; color: var(--fg-2); }
@@ -4715,9 +4690,13 @@ html.low-power .fx-field, html.low-power .fx-top { display: none; }
 @media (prefers-reduced-motion: reduce) { .fx-field, .fx-top { display: none; } }
 @media print { .fx-field, .fx-top { display: none !important; } }
 
-/* The four effects as cards, each a small picture of itself. */
-.fx-cards { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; margin-bottom: 14px; }
-@media (max-width: 640px) { .fx-cards { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+/* The five effects as cards, each a small picture of itself (Round 44: snow is the fifth). On
+   a phone three to a row, the last two centred under them. */
+.fx-cards { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 10px; margin-bottom: 14px; }
+@media (max-width: 640px) {
+  .fx-cards { display: flex; flex-wrap: wrap; justify-content: center; }
+  .fx-cards > .fx-card { flex: 0 0 calc((100% - 20px) / 3); }
+}
 .fx-card { min-width: 0; display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 7px; border-radius: 15px; transition: background .2s, transform .3s var(--spring); }
 .fx-card:hover { background: rgba(var(--ink), .05); }
 .fx-card:active { transform: scale(.97); }
@@ -4781,7 +4760,46 @@ html.low-power .fx-field, html.low-power .fx-top { display: none; }
 .fx-card.fx-storm .fx-art-glint {
   background: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 75' preserveAspectRatio='none'><path d='M44 9.5 L50 6 L54 10 L61 6.5 L66 9.5 L73 6' fill='none' stroke='%23b794ff' stroke-opacity='.5' stroke-width='4' stroke-linejoin='round' stroke-linecap='round'/><path d='M44 9.5 L50 6 L54 10 L61 6.5 L66 9.5 L73 6' fill='none' stroke='%23f3ecff' stroke-width='1.2' stroke-linejoin='round' stroke-linecap='round'/><circle cx='86' cy='14' r='1.2' fill='%23e9dcff'/><circle cx='80' cy='3.5' r='.9' fill='%23e9dcff'/></svg>") center / 100% 100% no-repeat;
 }
+.fx-card.fx-snow .fx-art {
+  background:
+    radial-gradient(70% 55% at 28% 6%, rgba(196, 220, 248, .3), transparent 65%),
+    radial-gradient(60% 50% at 100% 100%, rgba(120, 150, 200, .22), transparent 60%),
+    linear-gradient(172deg, #23344d, #0d1521);
+}
+/* Snow lying on the panels' tops; frost in a corner. */
+.fx-card.fx-snow .fx-art-p {
+  background:
+    radial-gradient(45% 30% at 0% 100%, rgba(225, 238, 252, .22), transparent 70%),
+    rgba(255, 255, 255, .07);
+  box-shadow: inset 0 0 0 .5px rgba(214, 230, 250, .32), inset 0 2.5px 0 rgba(250, 252, 255, .92), 0 -1px 0 rgba(250, 252, 255, .7);
+}
+/* Flakes falling, and a string of lights along the calendar's top. */
+.fx-card.fx-snow .fx-art-glint {
+  background:
+    radial-gradient(1.5px 2px at 44% 15%, #ffc45c 60%, transparent),
+    radial-gradient(1.5px 2px at 54% 17%, #ff6c5a 60%, transparent),
+    radial-gradient(1.5px 2px at 64% 18%, #7cd28c 60%, transparent),
+    radial-gradient(1.5px 2px at 74% 17%, #ffeec8 60%, transparent),
+    radial-gradient(1.5px 2px at 84% 15%, #ffc45c 60%, transparent),
+    radial-gradient(1.6px 1.6px at 20% 30%, #fff 55%, transparent),
+    radial-gradient(1.1px 1.1px at 38% 48%, rgba(255, 255, 255, .85) 55%, transparent),
+    radial-gradient(1.4px 1.4px at 62% 40%, #fff 55%, transparent),
+    radial-gradient(1px 1px at 80% 62%, rgba(255, 255, 255, .8) 55%, transparent),
+    radial-gradient(1.5px 1.5px at 50% 78%, #fff 55%, transparent),
+    radial-gradient(1.2px 1.2px at 12% 70%, rgba(255, 255, 255, .85) 55%, transparent),
+    radial-gradient(1px 1px at 92% 34%, rgba(255, 255, 255, .8) 55%, transparent);
+}
 .fx-card:hover .fx-art-glint { transform: translateY(-1px) scale(1.02); }
+
+/* Round 44 — the Christmas look: its row in Settings → Effects (in the season), and the
+   December offer, with the Snow card's picture as its banner. */
+.xm-row { margin-bottom: 14px; }
+.xm-row .ghost-btn, .xm-sheet .primary-btn { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
+.modal-wrap.xm-wrap { z-index: 118; }
+.xm-art.fx-card { display: block; padding: 16px 16px 0; border-radius: 0; pointer-events: none; }
+.xm-art .fx-art { aspect-ratio: 16 / 7; border-radius: 14px; padding: 10px; gap: 8px; }
+.xm-art .fx-art-p { border-radius: 9px; }
+.xm-sheet .wn-head { padding-top: 14px; }
 
 /* The live preview: a tiny app (two glass panels) the effect plays on; press it to try. */
 .fx-preview {
@@ -6126,54 +6144,6 @@ html.idle .trash-fold, html.idle .trash-fold-in, html.idle .trash-chev { transit
 .ob-need-hint .icon { display: inline-block; margin-right: 5px; vertical-align: -2px; }
 @media (prefers-reduced-motion: reduce) { .ob-need-hint.on { animation: none; } }
 
-/* Round 19 — About: the app icon follows the theme
-   The icon in About (and on the first-run welcome) was always the light artwork, so in a dark
-   Mono it stood out as a white tile, unlike the dark icon macOS shows in the Dock. Now it is
-   the "Graphite glass" artwork of assets/icon/icon-dark.svg in dark (and Auto at night) and
-   the light one in light. */
-.brand-mark {
-  --bm-base: linear-gradient(180deg, #3D3D43 0%, #2A2A2F 50%, #18181B 100%);
-  --bm-edge: rgba(255, 255, 255, .14);
-  --bm-pill: linear-gradient(180deg, #2C62A4, #1B4479);
-  --bm-bar: #1A90FF;
-  --bm-red: #FF453A;
-  --bm-ring: #27272C;
-  --bm-drop: rgba(0, 0, 0, .45);
-  --bm-drop-big: rgba(0, 0, 0, .5);
-  --bm-pill-glow: rgba(0, 0, 0, .35);
-  background: var(--bm-base);
-  box-shadow: inset 0 0 0 .5px var(--bm-edge), 0 1px 3px var(--bm-drop);
-}
-.brand-mark span:nth-child(1) { background: var(--bm-pill); box-shadow: inset 2px 0 0 var(--bm-bar); }
-.brand-mark span:nth-child(2), .brand-mark span:nth-child(3) { background: var(--bm-red); }
-.brand-mark.big { box-shadow: inset 0 0 0 1px var(--bm-edge), 0 10px 30px var(--bm-drop-big); }
-.brand-mark.big span:nth-child(1) { box-shadow: inset 8px 0 0 var(--bm-bar), 0 4px 12px var(--bm-pill-glow); }
-.brand-mark.big span:nth-child(2) { box-shadow: 0 0 8px color-mix(in srgb, var(--bm-red) 50%, transparent); }
-.brand-mark.big span:nth-child(3) { box-shadow: 0 0 0 2.5px var(--bm-ring); }
-:root[data-theme="light"] .brand-mark {
-  --bm-base: linear-gradient(160deg, #FFFFFF 0%, #F3F4F8 60%, #E7E6F7 100%);
-  --bm-edge: rgba(0, 0, 0, .1);
-  --bm-pill: #B8DBFF;
-  --bm-bar: #0088FF;
-  --bm-red: #FF383C;
-  --bm-ring: #fff;
-  --bm-drop: rgba(0, 0, 0, .18);
-  --bm-drop-big: rgba(0, 0, 0, .28);
-  --bm-pill-glow: rgba(0, 136, 255, .2);
-}
-@media (prefers-color-scheme: light) {
-  :root[data-theme="system"] .brand-mark {
-    --bm-base: linear-gradient(160deg, #FFFFFF 0%, #F3F4F8 60%, #E7E6F7 100%);
-    --bm-edge: rgba(0, 0, 0, .1);
-    --bm-pill: #B8DBFF;
-    --bm-bar: #0088FF;
-    --bm-red: #FF383C;
-    --bm-ring: #fff;
-    --bm-drop: rgba(0, 0, 0, .18);
-  --bm-drop-big: rgba(0, 0, 0, .28);
-    --bm-pill-glow: rgba(0, 136, 255, .2);
-  }
-}
 
 /* Round 19 — What's new
    The card after an update: a small share-sheet (the modal-wrap fades only its scrim's colour,
@@ -6183,14 +6153,26 @@ html.idle .trash-fold, html.idle .trash-fold-in, html.idle .trash-chev { transit
 .share-sheet.wn-sheet { width: min(420px, 100%); max-height: min(560px, 86vh); }
 .wn-head { display: flex; align-items: center; gap: 12px; padding: 20px 16px 6px 22px; }
 .wn-head .icon-btn { align-self: flex-start; margin-left: auto; }
-.brand-mark.wn-mark { width: 40px; height: 40px; border-radius: 11px; flex: none; }
-.brand-mark.wn-mark span:nth-child(2) { height: 2px; }
-.brand-mark.wn-mark span:nth-child(3) { width: 7px; height: 7px; }
+.brand-mark.wn-mark { width: 40px; height: 40px; box-shadow: 0 4px 12px rgba(0, 0, 0, .22); }
 .wn-titles { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
 .wn-kicker { font-size: calc(11px * var(--ts, 1)); font-weight: 700; letter-spacing: .05em; text-transform: uppercase; color: var(--primary); }
 .wn-titles h2 { margin: 0; font-family: var(--font-display); font-size: calc(20px * var(--ts, 1)); font-weight: 700; letter-spacing: -.02em; font-variant-numeric: tabular-nums; }
 .wn-body { display: flex; flex-direction: column; gap: 8px; padding: 10px 24px 4px; overflow-y: auto; scrollbar-width: none; }
 .wn-body::-webkit-scrollbar { display: none; }
+/* Round 44 — a long list: its edges fade where there is more to scroll (whats_new.rs
+   `fade_edges`). */
+@property --wn-up { syntax: '<length>'; inherits: false; initial-value: 0px; }
+@property --wn-down { syntax: '<length>'; inherits: false; initial-value: 0px; }
+.wn-body {
+  -webkit-mask-image: linear-gradient(to bottom, transparent 0, #000 var(--wn-up), #000 calc(100% - var(--wn-down)), transparent 100%);
+  mask-image: linear-gradient(to bottom, transparent 0, #000 var(--wn-up), #000 calc(100% - var(--wn-down)), transparent 100%);
+  transition: --wn-up .25s ease, --wn-down .25s ease;
+  overscroll-behavior: contain;
+}
+.wn-body.more-up { --wn-up: 26px; }
+.wn-body.more-down { --wn-down: 34px; }
+/* (Round 44: .wn-text is also the quick note's ruled paper; no rules under these sentences.) */
+.wn-body .wn-text { background: none; }
 .wn-text, .wn-item { margin: 0; font-size: calc(13.5px * var(--ts, 1)); line-height: 1.45; color: var(--fg-2); overflow-wrap: anywhere; animation: wn-line .45s var(--spring) both; animation-delay: calc(.12s + var(--i, 0) * .05s); }
 .wn-item { display: flex; align-items: baseline; gap: 10px; color: var(--fg); }
 .wn-dot { flex: none; width: 6px; height: 6px; border-radius: 99px; background: var(--primary); translate: 0 -1px; }
@@ -6536,7 +6518,7 @@ html { -webkit-tap-highlight-color: transparent; }
 @media (max-height: 500px) {
   .onboard-card { padding: 16px 22px 14px; gap: 12px; }
   .ob-foot { margin: -10px -22px -14px; padding: 10px 22px 14px; }
-  .ob-hero .brand-mark.big { width: 56px; height: 56px; border-radius: 15px; margin-bottom: 0; }
+  .ob-hero .brand-mark.big { width: 56px; height: 56px; margin-bottom: 0; }
   .ob-hero h1 { font-size: calc(22px * var(--ts, 1)); }
   .ob-langs { grid-template-columns: repeat(auto-fill, minmax(112px, 1fr)); }
 }
@@ -7630,3 +7612,39 @@ html[data-qc-drag="s"] .qc-h.s, html[data-qc-drag="e"] .qc-h.e { transform: scal
   .inspector.qc .qc-cals { transition: opacity .3s var(--ease); }
   html.kb-open .inspector.qc:not(.qc-full) .qc-cals { opacity: 0; pointer-events: none; }
 }
+
+/* ---------- Round 44 — Windows: Mono's own title bar ----------
+   Windows shows no system title bar over Mono (like Telegram): the toolbar is the title bar.
+   Its — ▢ ✕ sit at the toolbar's right end, drawn with Windows' own icon font (Segoe Fluent
+   Icons on 11, Segoe MDL2 Assets on 10); ✕ turns red under the pointer, as on every window
+   there. ▢ becomes "restore" while the window is maximized (html.maximized). The top edge
+   resizes the window: desktop.rs TITLE_BAR_WIN_JS sets html.rz-* for the pointer's shape. */
+.win-caps {
+  display: flex; align-items: center; gap: 2px; flex: none;
+  margin-left: 2px; padding-left: 8px;
+  border-left: 1px solid rgba(var(--ink), .09);
+}
+.cap-btn {
+  width: 40px; height: 32px; flex: none;
+  display: inline-grid; place-items: center;
+  border-radius: 9px;
+  color: var(--fg-2);
+  transition: background .15s var(--ease), color .15s;
+}
+.cap-btn:hover { background: rgba(var(--ink), .08); color: var(--fg); }
+.cap-btn:active { background: rgba(var(--ink), .05); }
+.cap-btn.cap-close:hover { background: #C42B1C; color: #fff; }
+.cap-btn.cap-close:active { background: #C83C31; color: rgba(255, 255, 255, .85); }
+.cap-ic {
+  font-family: 'Segoe Fluent Icons', 'Segoe MDL2 Assets';
+  font-size: 10px; line-height: 1; font-weight: 400;
+  pointer-events: none;
+}
+.cap-restore { display: none; }
+html.maximized .cap-max { display: none; }
+html.maximized .cap-restore { display: inline-grid; }
+html.rz-n, html.rz-n * { cursor: ns-resize !important; }
+html.rz-nw, html.rz-nw * { cursor: nwse-resize !important; }
+html.rz-ne, html.rz-ne * { cursor: nesw-resize !important; }
+/* The Today widget's ✕, in the top-right corner of its card. */
+.w-close { position: absolute; top: 8px; right: 8px; z-index: 3; width: 34px; height: 28px; }

@@ -241,6 +241,12 @@ pub struct Event {
     /// Further reminders (minutes before the start), e.g. "1 day before" and "10 minutes before".
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub more_reminders: Vec<u32>,
+    /// Round 44 — an all-day event's reminders on its own day, as minutes after its midnight
+    /// (540 = 9:00): what `reminder` can't say, as it only counts back from the start. Ignored
+    /// on a timed event. Mono up to 0.1.3 doesn't know the field: it skips it when it reads
+    /// the data, and leaves it out when it saves the event.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub day_reminders: Vec<u32>,
 }
 
 /// Set when [`Data::migrate`] upgraded loaded data (it must then be saved once).
@@ -266,6 +272,42 @@ impl Event {
         v.truncate(MAX_REMINDERS);
         self.reminder = v.first().copied();
         self.more_reminders = v.into_iter().skip(1).collect();
+    }
+
+    /// The times of an all-day event's reminders on its own day, in minutes after midnight
+    /// (1 to 1439, earliest first; with the others at most [`MAX_REMINDERS`] in all). None on
+    /// a timed event.
+    pub fn day_reminder_times(&self) -> Vec<u32> {
+        if !self.all_day {
+            return vec![];
+        }
+        let mut v: Vec<u32> = self.day_reminders.iter().copied().filter(|m| (1..24 * 60).contains(m)).collect();
+        v.sort_unstable();
+        v.dedup();
+        v.truncate(MAX_REMINDERS.saturating_sub(self.reminders().len()));
+        v
+    }
+
+    /// Every reminder as minutes before the start, earliest first: those on an all-day
+    /// event's own day are negative (−540 = 9:00 that day). At most [`MAX_REMINDERS`].
+    pub fn alarms(&self) -> Vec<i64> {
+        let mut v: Vec<i64> = self.day_reminder_times().into_iter().map(|m| -i64::from(m)).chain(self.reminders().into_iter().map(i64::from)).collect();
+        v.sort_unstable();
+        v
+    }
+
+    /// Does the event remind at all?
+    pub fn has_reminders(&self) -> bool {
+        self.reminder.is_some() || !self.more_reminders.is_empty() || !self.day_reminder_times().is_empty()
+    }
+
+    /// Replace every reminder, as [`Event::alarms`] gives them: minutes before the start,
+    /// negative for a time on an all-day event's own day (dropped on a timed event, and
+    /// below −1439). Reminders before the start come first when there are too many.
+    pub fn set_alarms(&mut self, v: &[i64]) {
+        self.set_reminders(v.iter().filter(|m| **m >= 0).map(|m| (*m).min(i64::from(u32::MAX)) as u32).collect());
+        self.day_reminders = if self.all_day { v.iter().filter(|m| (-1439..0).contains(*m)).map(|m| (-*m) as u32).collect() } else { vec![] };
+        self.day_reminders = self.day_reminder_times();
     }
 
     pub fn duration(&self) -> Duration {
@@ -1451,6 +1493,10 @@ pub struct Settings {
     /// The "Getting started" tips were dismissed.
     #[serde(default)]
     pub tips_done: bool,
+    /// Round 44 — the season (its December's year) the Christmas look was last offered in; 0:
+    /// never (see ui::xmas).
+    #[serde(default)]
+    pub xmas_offered: u16,
     /// The to-do list (sidebar tasks, "task …" in quick add). Off by default — a calendar first.
     #[serde(default)]
     pub tasks_enabled: bool,
@@ -1885,6 +1931,7 @@ impl Default for Settings {
             lang_chosen: false,
             name: String::new(),
             tips_done: false,
+            xmas_offered: 0,
             tasks_enabled: false,
             collapsed: vec![],
             focus_calendar: None,
@@ -2373,6 +2420,7 @@ impl Data {
                 priority: Default::default(),
                 reminder: None,
                 more_reminders: vec![],
+                day_reminders: vec![],
             });
         };
         // Titles in the order of `Tr::demo_events` (Morning run, Standup … Day off).
@@ -2464,10 +2512,14 @@ pub enum FxKind {
     Magic,
     /// Swirling violet-black clouds, sparks along the edges.
     Storm,
+    /// Round 44 — snow: far flakes behind the glass, near ones in front, drifts on the panels'
+    /// tops, frost in their corners, and (by choice) a garland along the top panel. A version
+    /// before it reads a look with snow as Off (`Effects::from_value`).
+    Snow,
 }
 
 impl FxKind {
-    pub const ALL: [FxKind; 4] = [FxKind::Off, FxKind::Water, FxKind::Magic, FxKind::Storm];
+    pub const ALL: [FxKind; 5] = [FxKind::Off, FxKind::Water, FxKind::Magic, FxKind::Storm, FxKind::Snow];
     /// The name the page uses ("water" …).
     pub fn attr(self) -> &'static str {
         match self {
@@ -2475,6 +2527,7 @@ impl FxKind {
             FxKind::Water => "water",
             FxKind::Magic => "magic",
             FxKind::Storm => "storm",
+            FxKind::Snow => "snow",
         }
     }
 }
@@ -2518,6 +2571,31 @@ pub struct FxTune {
     pub tendrils: u8,
     /// Dark storm: how often lightning flashes in the clouds, percent (25–250).
     pub flash_rate: u8,
+    // ---- Round 44: snow (optional in saved files; older versions leave them alone) ----
+    /// Snow: how hard the wind blows the flakes sideways, percent (0–200).
+    pub wind: u8,
+    /// Snow: a garland of warm lights along the top panel.
+    pub garland: bool,
+    /// Snow: how deep the drifts on the panels pile up, percent (25–200).
+    pub drift: u8,
+    /// Snow: how quickly fresh snow builds them up, percent (25–250).
+    pub drift_rate: u8,
+    /// Snow: how lumpy they are, percent (0–200; 0: smooth and even).
+    pub lumps: u8,
+    /// Snow: the frost in the glass's corners, percent (0–200; 0: none).
+    pub frost: u8,
+    /// Snow: icicles hanging from the drifts.
+    pub icicles: bool,
+    /// Snow: a panel that moves or changes size shakes its snow off.
+    pub spill: bool,
+    /// Snow: the garland's lights blink in turns like a real one's (else they glow steadily).
+    pub blink: bool,
+    /// Snow: the garland in warm white (else in many colours).
+    pub warm: bool,
+    /// Snow: the quiet sound of falling snow and winter wind. Off unless chosen.
+    pub sound: bool,
+    /// Snow: how loud that is, percent (10–200).
+    pub volume: u8,
 }
 
 /// Round 43 — an effect's intensity when nothing was chosen (was 100).
@@ -2546,6 +2624,18 @@ impl Default for FxTune {
             smoke: 100,
             tendrils: 100,
             flash_rate: 100,
+            wind: 100,
+            garland: false,
+            drift: 100,
+            drift_rate: 100,
+            lumps: 100,
+            frost: 100,
+            icicles: false,
+            spill: true,
+            blink: true,
+            warm: false,
+            sound: false,
+            volume: 100,
         }
     }
 }
@@ -2594,6 +2684,13 @@ impl FxTune {
             ("smoke", 25.0, 200.0, &mut t.smoke),
             ("tendrils", 25.0, 200.0, &mut t.tendrils),
             ("flash_rate", 25.0, 250.0, &mut t.flash_rate),
+            // Round 44.
+            ("wind", 0.0, 200.0, &mut t.wind),
+            ("drift", 25.0, 200.0, &mut t.drift),
+            ("drift_rate", 25.0, 250.0, &mut t.drift_rate),
+            ("lumps", 0.0, 200.0, &mut t.lumps),
+            ("frost", 0.0, 200.0, &mut t.frost),
+            ("volume", 10.0, 200.0, &mut t.volume),
         ] {
             if let Some(x) = number(v, k, lo, hi) {
                 *slot = x as u8;
@@ -2601,6 +2698,18 @@ impl FxTune {
         }
         if let Some(x) = field(v, "click_any") {
             t.click_any = x;
+        }
+        for (k, slot) in [
+            ("garland", &mut t.garland),
+            ("icicles", &mut t.icicles),
+            ("spill", &mut t.spill),
+            ("blink", &mut t.blink),
+            ("warm", &mut t.warm),
+            ("sound", &mut t.sound),
+        ] {
+            if let Some(x) = field(v, k) {
+                *slot = x;
+            }
         }
         t
     }
@@ -2645,6 +2754,8 @@ pub struct Effects {
     pub water: FxTune,
     pub magic: FxTune,
     pub storm: FxTune,
+    /// Round 44.
+    pub snow: FxTune,
 }
 
 impl Effects {
@@ -2658,7 +2769,7 @@ impl Effects {
         if let Some(x) = field(v, "kind") {
             e.kind = x;
         }
-        for (k, t) in [("water", &mut e.water), ("magic", &mut e.magic), ("storm", &mut e.storm)] {
+        for (k, t) in [("water", &mut e.water), ("magic", &mut e.magic), ("storm", &mut e.storm), ("snow", &mut e.snow)] {
             if let Some(x) = v.get(k) {
                 *t = FxTune::from_value(x);
             }
@@ -2670,6 +2781,7 @@ impl Effects {
         match k {
             FxKind::Magic => &self.magic,
             FxKind::Storm => &self.storm,
+            FxKind::Snow => &self.snow,
             _ => &self.water,
         }
     }
@@ -2677,6 +2789,7 @@ impl Effects {
         match k {
             FxKind::Magic => &mut self.magic,
             FxKind::Storm => &mut self.storm,
+            FxKind::Snow => &mut self.snow,
             _ => &mut self.water,
         }
     }

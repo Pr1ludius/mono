@@ -1,16 +1,14 @@
 #!/usr/bin/env python3
-"""Build the Windows icons, assets/icon/Mono.ico and MonoDark.ico, from the macOS renders.
+"""Build the Windows icon, assets/icon/MonoDark.ico, from the macOS renders.
 
-    python3 assets/icon/make_ico.py             # Mono.ico (from the repo root; make_icon.py runs both)
-    python3 assets/icon/make_ico.py dark        # MonoDark.ico, from MonoDark.icns / icon-dark-1024.png
+    python3 assets/icon/make_ico.py             # from the repo root (make_icon.py runs it)
 
-Needs macOS `iconutil` and `sips`; pure standard library otherwise. build.rs embeds the
-dark one, MonoDark.ico, into Mono.exe (Explorer, taskbar, Start menu, window icon); the
-release installer must name the same one (APP_ICON in packaging/windows/installer.nsi).
-Mono.exe carries the light Mono.ico as well and gives its windows that one while the Windows
-taskbar is light (src/win.rs).
+Needs macOS `iconutil` and `sips`; pure standard library otherwise. build.rs embeds it into
+Mono.exe (Explorer, taskbar, Start menu, window icon); the release installer must name the
+same file (APP_ICON in packaging/windows/installer.nsi). The name says "Dark" for those two
+places only: since Round 44 the icon has one look (make_icon.py).
 
-Sizes: 16 and 32 are the pixel-snapped small artwork from Mono.icns, 20 and 24 are scaled
+Sizes: 16 and 32 are the pixel-snapped small artwork from MonoDark.icns, 20 and 24 are scaled
 from the small 32, and 40-256 from icon-1024.png. Windows icons fill their square, unlike the
 macOS grid with its wide margin, so the large renders are cropped to the squircle (and the
 edge of its shadow) first. Every entry is stored as PNG (supported since Windows Vista).
@@ -22,17 +20,15 @@ CROP = 864          # of 1024: the squircle (824) plus a little of its shadow
 SMALL = {16: 'icon_16x16.png', 32: 'icon_32x32.png'}
 FROM_SMALL_32 = (20, 24)
 LARGE = (40, 48, 64, 128, 256)
-# variant: (icns, 1024 px render, output)
-VARIANTS = {'light': ('Mono.icns', 'icon-1024.png', 'Mono.ico'),
-            'dark': ('MonoDark.icns', 'icon-dark-1024.png', 'MonoDark.ico')}
+ICNS, RENDER_1024, ICO = 'MonoDark.icns', 'icon-1024.png', 'MonoDark.ico'
 
 
 def sips(args):
     subprocess.run(['sips', *args], check=True, stdout=subprocess.DEVNULL)
 
 
-def main(variant='light'):
-    icns, render1024, ico = VARIANTS[variant]
+def main():
+    icns, render1024, ico = ICNS, RENDER_1024, ICO
     tmp = tempfile.mkdtemp(prefix='mono-ico-')
     try:
         iconset = os.path.join(tmp, 'Mono.iconset')
@@ -76,6 +72,6 @@ def main(variant='light'):
 
 
 if __name__ == '__main__':
-    if len(sys.argv) > 2 or (len(sys.argv) == 2 and sys.argv[1] not in VARIANTS):
-        sys.exit(f'usage: {sys.argv[0]} [{"|".join(VARIANTS)}]')
-    main(*sys.argv[1:])
+    if len(sys.argv) > 1:
+        sys.exit(f'usage: {sys.argv[0]}')
+    main()

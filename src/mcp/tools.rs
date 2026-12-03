@@ -39,6 +39,8 @@ pub enum Plan {
     Answer(Value),
     /// Add this event (its id is handed out when applied).
     AddEvent(Event),
+    /// Round 44 — add all of these at once (create_events), as one undo step.
+    AddEvents(Vec<Event>),
     /// Replace the event that has this event's id.
     PutEvent(Event),
     /// One occurrence of a series becomes an event of its own (the series skips that day).
@@ -61,6 +63,8 @@ pub struct Done {
     pub calendar: Id,
     /// The occurrence that was changed or deleted (series), or the new event's first day.
     pub date: Option<NaiveDate>,
+    /// Round 44 — the other events the same call added (create_events), in order.
+    pub more: Vec<Id>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -70,6 +74,8 @@ pub enum Change {
     Deleted,
     TaskAdded,
     TaskDone,
+    /// Round 44 — create_events: `Done::id` and `Done::more` are the new events.
+    AddedSeveral,
 }
 
 /// The longest timed event (31 days) and the longest all-day one (a year), and the widest
@@ -79,6 +85,10 @@ const MAX_ALL_DAY: i64 = 366;
 const MAX_RANGE_DAYS: i64 = 470;
 /// A reminder at most four weeks before.
 const MAX_REMINDER_MIN: i64 = 4 * 7 * 24 * 60;
+/// The latest reminder after the start: on an all-day event's own day, up to 23:59.
+const MAX_ON_THE_DAY_MIN: i64 = 24 * 60 - 1;
+/// At most this many events in one create_events call.
+const MAX_BATCH: usize = 100;
 /// Text is cut at these lengths (a pasted page isn't a title).
 const MAX_TITLE: usize = 300;
 const MAX_PLACE: usize = 500;
@@ -98,7 +108,7 @@ const TASK_TOOLS: [&str; 3] = ["list_tasks", "create_task", "complete_task"];
 
 /// Tools that change the calendar.
 pub fn writes(name: &str) -> bool {
-    matches!(name, "create_event" | "update_event" | "delete_event" | "create_from_template" | "create_task" | "complete_task")
+    matches!(name, "create_event" | "create_events" | "update_event" | "delete_event" | "create_from_template" | "create_task" | "complete_task")
 }
 
 /// Is `name` one of the tools (the task tools only while `tasks` is on)?
@@ -148,7 +158,25 @@ fn event_props(update: bool) -> Map<String, Value> {
     p.insert("notes".into(), json!({ "type": "string" }));
     p.insert(
         "reminders".into(),
-        json!({ "type": "array", "items": { "type": "integer", "minimum": 0 }, "maxItems": MAX_REMINDERS, "description": "Minutes before the start, e.g. [10] or [1440, 30]; [] for none. Default: the calendar's usual reminder." }),
+        json!({
+            "type": "array",
+            "items": { "type": "integer", "minimum": -MAX_ON_THE_DAY_MIN, "maximum": MAX_REMINDER_MIN },
+            "maxItems": MAX_REMINDERS,
+            "description": if update {
+                "Minutes before the start, e.g. [10] or [1440, 30]; [] for none. An all-day event starts at midnight: for a time on its own day give a negative number (-540 = 9:00 that day) or use remind_at. Giving reminders or remind_at replaces the event's reminders."
+            } else {
+                "Minutes before the start, e.g. [10] or [1440, 30]; [] for none. An all-day event starts at midnight: for a time on its own day give a negative number (-540 = 9:00 that day) or use remind_at. Default (neither given): the calendar's usual reminder."
+            },
+        }),
+    );
+    p.insert(
+        "remind_at".into(),
+        json!({
+            "type": "array",
+            "items": { "type": "string" },
+            "maxItems": MAX_REMINDERS,
+            "description": "Reminders at a clock time, with or instead of reminders (at most 5 in all). \"09:00\": that time on the event's day (an all-day event's own day; for a timed event it must be before the start). A local time like 2026-12-23T18:00: then, at most four weeks before (for a repeating event: before its first occurrence, and every occurrence keeps the same distance).",
+        }),
     );
     p.insert("repeat".into(), repeat_schema());
     p.insert("repeat_until".into(), json!({ "type": "string", "description": if update { "Last date a repeating event may happen on; an empty string repeats forever." } else { "Last date a repeating event may happen on." } }));
@@ -221,6 +249,22 @@ pub fn list(tasks: bool) -> Vec<Value> {
             "Add an event to Mono. It appears at once and the user can undo it. Give start and either end or duration_minutes (default: the user's usual length); for an all-day event give dates.",
             Value::Object(event_props(false)),
             &["title", "start"],
+            false,
+            false,
+        ),
+        tool(
+            "create_events",
+            "Create events",
+            "Add several events in one go (up to 100), e.g. a term's classes or a trip's bookings; each takes the same fields as create_event. All or nothing: if one of them can't be made, none is, and the error says which. In Mono it is one change the user can undo at once. For an event that simply repeats (every Monday), one create_event with repeat is better.",
+            json!({
+                "events": {
+                    "type": "array",
+                    "minItems": 1,
+                    "maxItems": MAX_BATCH,
+                    "items": { "type": "object", "properties": Value::Object(event_props(false)), "required": ["title", "start"], "additionalProperties": false },
+                },
+            }),
+            &["events"],
             false,
             false,
         ),
@@ -495,22 +539,62 @@ fn priority_key(p: Priority) -> &'static str {
     }
 }
 
-fn parse_reminders(v: &Value) -> Result<Vec<u32>, String> {
-    let Some(list) = v.as_array() else { return Err("reminders must be a list of minutes, e.g. [10].".into()) };
-    let mut out = vec![];
-    for x in list {
-        let m = x.as_i64().or_else(|| x.as_str().and_then(|s| s.trim().parse().ok())).ok_or("reminders must be whole minutes, e.g. [10, 60].")?;
-        if !(0..=MAX_REMINDER_MIN).contains(&m) {
-            return Err(format!("A reminder can be at most {MAX_REMINDER_MIN} minutes (four weeks) before."));
+/// The reminders a call gives (`reminders` and `remind_at` together) for an event that starts
+/// at `start`, as minutes before it (negative: later on an all-day event's own day). None
+/// when it gives neither.
+fn parse_alarms(a: &Value, ctx: &Ctx, start: NaiveDateTime, all_day: bool) -> Result<Option<Vec<i64>>, String> {
+    let (mins, at) = (arg(a, "reminders"), arg(a, "remind_at"));
+    if mins.is_none() && at.is_none() {
+        return Ok(None);
+    }
+    let mut out: Vec<i64> = vec![];
+    if let Some(v) = mins {
+        let Some(list) = v.as_array() else { return Err("reminders must be a list of minutes, e.g. [10].".into()) };
+        for x in list {
+            let m = x.as_i64().or_else(|| x.as_str().and_then(|s| s.trim().parse().ok())).ok_or("reminders must be whole minutes, e.g. [10, 60].")?;
+            out.push(check_alarm(m, all_day)?);
         }
-        out.push(m as u32);
+    }
+    if let Some(v) = at {
+        let bad = || "remind_at must be a list of times, e.g. [\"09:00\"] or [\"2026-12-23T18:00\"].".to_string();
+        let list: Vec<&Value> = match v {
+            Value::Array(l) => l.iter().collect(),
+            Value::String(_) => vec![v],
+            _ => return Err(bad()),
+        };
+        for x in list {
+            let raw = x.as_str().ok_or_else(bad)?.trim();
+            let m = match parse_hm(raw).filter(|m| *m < 24 * 60) {
+                // A clock time: on the event's (first) day.
+                Some(h) => (start - (cal::midnight(start.date()) + Duration::minutes(i64::from(h)))).num_minutes(),
+                None => match parse_when(raw, ctx)? {
+                    When::At(t) => (start - t).num_minutes(),
+                    When::Date(day) => (start - cal::midnight(day)).num_minutes(),
+                },
+            };
+            out.push(check_alarm(m, all_day).map_err(|e| format!("remind_at “{raw}”: {e}"))?);
+        }
     }
     out.sort_unstable();
     out.dedup();
     if out.len() > MAX_REMINDERS {
         return Err(format!("At most {MAX_REMINDERS} reminders per event."));
     }
-    Ok(out)
+    Ok(Some(out))
+}
+
+/// One reminder, in minutes before the start: at most four weeks before, and after the start
+/// only on an all-day event's own day.
+fn check_alarm(m: i64, all_day: bool) -> Result<i64, String> {
+    if m > MAX_REMINDER_MIN {
+        Err(format!("A reminder can be at most {MAX_REMINDER_MIN} minutes (four weeks) before."))
+    } else if m < 0 && !all_day {
+        Err("a timed event's reminder must come before it starts (0 = at the start).".into())
+    } else if m < -MAX_ON_THE_DAY_MIN {
+        Err("a reminder after an all-day event's start must be on its first day (-1439 = 23:59 at the latest).".into())
+    } else {
+        Ok(m)
+    }
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -585,6 +669,8 @@ fn check_writable(d: &Data, lang: Lang, id: Id) -> Result<(), String> {
 }
 
 /// A calendar by id or name (exact, else the only one that starts with it or contains it).
+/// A name that fits more than one calendar is refused with their ids (two calendars may
+/// well share a name: "Calendar" from two accounts).
 fn find_cal(d: &Data, lang: Lang, v: &Value) -> Result<Id, String> {
     let raw = match v {
         Value::Number(n) => n.to_string(),
@@ -598,18 +684,39 @@ fn find_cal(d: &Data, lang: Lang, v: &Value) -> Result<Id, String> {
     }
     let want = raw.to_lowercase();
     let named: Vec<(Id, String)> = d.calendars.iter().map(|c| (c.id, crate::i18n::calendar_name(lang, c).to_lowercase())).collect();
-    if let Some((id, _)) = named.iter().find(|(_, n)| *n == want) {
-        return Ok(*id);
-    }
-    let tests: [fn(&str, &str) -> bool; 2] = [|n, w| n.starts_with(w), |n, w| n.contains(w)];
-    for test in tests {
+    let tests: [fn(&str, &str) -> bool; 3] = [|n, w| n == w, |n, w| n.starts_with(w), |n, w| n.contains(w)];
+    for (i, test) in tests.into_iter().enumerate() {
         let hits: Vec<Id> = named.iter().filter(|(_, n)| !want.is_empty() && test(n, &want)).map(|(id, _)| *id).collect();
-        if hits.len() == 1 {
-            return Ok(hits[0]);
+        match hits.len() {
+            0 => {}
+            1 => return Ok(hits[0]),
+            n => {
+                let list = hits.iter().map(|id| describe_cal(d, lang, *id)).collect::<Vec<_>>().join("; ");
+                return Err(if i == 0 {
+                    format!("{} calendars are named “{raw}”: {list}. Pass the one meant by its id, e.g. calendar: \"{}\".", if n == 2 { "Two" } else { "Several" }, hits[0])
+                } else {
+                    format!("“{raw}” fits more than one calendar: {list}. Pass the id (or the whole name).")
+                });
+            }
         }
     }
     let all = d.calendars.iter().map(|c| format!("“{}” ({})", crate::i18n::calendar_name(lang, c), c.id)).collect::<Vec<_>>().join(", ");
     Err(format!("No calendar “{raw}”. The calendars are: {all}."))
+}
+
+/// “Calendar” (id 7, own, 152 events): enough to tell calendars of the same name apart.
+fn describe_cal(d: &Data, lang: Lang, id: Id) -> String {
+    let Some(c) = d.calendar(id) else { return format!("id {id}") };
+    let mut bits = vec![format!("id {id}"), cal_kind(c).to_string()];
+    if read_only_why(c).is_some() {
+        bits.push("read-only".into());
+    }
+    if d.is_hidden(id) {
+        bits.push("hidden".into());
+    }
+    let n = d.events.iter().filter(|e| e.calendar == id).count();
+    bits.push(format!("{n} event{}", if n == 1 { "" } else { "s" }));
+    format!("“{}” ({})", crate::i18n::calendar_name(lang, c), bits.join(", "))
 }
 
 /// The occurrence of `e` on `date` (a repeating event), or its own times.
@@ -670,8 +777,15 @@ fn event_json(d: &Data, lang: Lang, e: &Event, o: &Occ, full: bool) -> Value {
     if d.is_hidden(e.calendar) {
         m.insert("hidden".into(), json!(true));
     }
+    // Round 44 — the reminders in every answer that has any: minutes before the start
+    // (negative: later on an all-day event's own day), and when they go off for this
+    // occurrence.
+    let alarms = e.alarms();
+    if full || !alarms.is_empty() {
+        m.insert("remind_at".into(), json!(alarms.iter().map(|r| hm(o.start - Duration::minutes(*r))).collect::<Vec<_>>()));
+        m.insert("reminders".into(), json!(alarms));
+    }
     if full {
-        m.insert("reminders".into(), json!(e.reminders()));
         if let Some(t) = e.task {
             m.insert("task_id".into(), json!(t));
         }
@@ -718,6 +832,7 @@ pub fn plan(d: &Data, ctx: &Ctx, name: &str, args: &Value) -> Result<Plan, Strin
         "search_events" => search_events(d, ctx, a).map(Plan::Answer),
         "get_event" => get_event(d, ctx, a).map(Plan::Answer),
         "create_event" => plan_create(d, ctx, a),
+        "create_events" => plan_batch(d, ctx, a),
         "update_event" => plan_update(d, ctx, a),
         "delete_event" => plan_delete(d, ctx, a),
         "find_free_time" => find_free_time(d, ctx, a).map(Plan::Answer),
@@ -764,6 +879,23 @@ fn list_calendars(d: &Data, ctx: &Ctx) -> Value {
     let mut m = head(ctx);
     m.insert("calendars".into(), json!(cals));
     m.insert("to_do_list".into(), json!(d.settings.tasks_enabled));
+    // Round 44 — calendars that share a name: say so, and to use the ids.
+    let mut seen: Vec<(String, Vec<Id>)> = vec![];
+    for c in &d.calendars {
+        let n = crate::i18n::calendar_name(ctx.lang, c).to_lowercase();
+        match seen.iter_mut().find(|(x, _)| *x == n) {
+            Some((_, ids)) => ids.push(c.id),
+            None => seen.push((n, vec![c.id])),
+        }
+    }
+    let same: Vec<String> = seen
+        .iter()
+        .filter(|(_, ids)| ids.len() > 1)
+        .map(|(_, ids)| format!("“{}” (ids {})", d.calendar(ids[0]).map(|c| crate::i18n::calendar_name(ctx.lang, c)).unwrap_or_default(), ids.iter().map(|i| i.to_string()).collect::<Vec<_>>().join(", ")))
+        .collect();
+    if !same.is_empty() {
+        m.insert("note".into(), json!(format!("More than one calendar has the same name: {}. Name these by id.", same.join("; "))));
+    }
     Value::Object(m)
 }
 
@@ -949,9 +1081,9 @@ fn plan_create(d: &Data, ctx: &Ctx, a: &Value) -> Result<Plan, String> {
     if repeat_until.is_some_and(|u| u < s.date()) {
         return Err("repeat_until is before the start.".into());
     }
-    let reminders = match arg(a, "reminders") {
-        Some(v) => parse_reminders(v)?,
-        None => d.reminder_for(cal).into_iter().collect(),
+    let alarms = match parse_alarms(a, ctx, s, all_day)? {
+        Some(v) => v,
+        None => d.reminder_for(cal).into_iter().map(i64::from).collect(),
     };
     let mut ev = Event {
         id: 0,
@@ -969,9 +1101,41 @@ fn plan_create(d: &Data, ctx: &Ctx, a: &Value) -> Result<Plan, String> {
         priority: opt_str(a, "priority")?.map(|p| parse_priority(&p)).transpose()?.unwrap_or_default(),
         reminder: None,
         more_reminders: vec![],
+        day_reminders: vec![],
     };
-    ev.set_reminders(reminders);
+    ev.set_alarms(&alarms);
     Ok(Plan::AddEvent(ev))
+}
+
+/// create_events: every event planned as create_event plans one; all or nothing.
+fn plan_batch(d: &Data, ctx: &Ctx, a: &Value) -> Result<Plan, String> {
+    let list = match arg(a, "events") {
+        Some(Value::Array(l)) => l,
+        Some(_) => return Err("events must be a list of events, each with create_event's fields.".into()),
+        None => return Err("events is required.".into()),
+    };
+    if list.is_empty() {
+        return Err("events is empty.".into());
+    }
+    if list.len() > MAX_BATCH {
+        return Err(format!("At most {MAX_BATCH} events in one call: split the list."));
+    }
+    let mut out = Vec::with_capacity(list.len());
+    for (i, one) in list.iter().enumerate() {
+        let which = match one.get("title").and_then(Value::as_str) {
+            Some(t) => format!("events[{i}] (“{}”)", cut(t, 60)),
+            None => format!("events[{i}]"),
+        };
+        if !one.is_object() {
+            return Err(format!("{which} isn't an event (an object with title, start, …). Nothing was created."));
+        }
+        match plan_create(d, ctx, one) {
+            Ok(Plan::AddEvent(e)) => out.push(e),
+            Ok(_) => return Err(format!("{which} can't be added. Nothing was created.")),
+            Err(e) => return Err(format!("{which}: {e} Nothing was created.")),
+        }
+    }
+    Ok(Plan::AddEvents(out))
 }
 
 fn plan_update(d: &Data, ctx: &Ctx, a: &Value) -> Result<Plan, String> {
@@ -1008,9 +1172,6 @@ fn plan_update(d: &Data, ctx: &Ctx, a: &Value) -> Result<Plan, String> {
     }
     if let Some(p) = opt_str(a, "priority")? {
         new.priority = parse_priority(&p)?;
-    }
-    if let Some(v) = arg(a, "reminders") {
-        new.set_reminders(parse_reminders(v)?);
     }
     if let Some(v) = arg(a, "calendar") {
         new.calendar = find_cal(d, ctx.lang, v)?;
@@ -1060,6 +1221,10 @@ fn plan_update(d: &Data, ctx: &Ctx, a: &Value) -> Result<Plan, String> {
         new.start = s;
         new.end = e;
         new.all_day = all;
+    }
+    // After the times: a clock time in remind_at is on the (new) day.
+    if let Some(v) = parse_alarms(a, ctx, new.start, new.all_day)? {
+        new.set_alarms(&v);
     }
     if detach.is_none() {
         if let Some(r) = opt_str(a, "repeat")? {
@@ -1357,13 +1522,24 @@ pub fn apply(d: &mut Data, plan: Plan, now: NaiveDateTime) -> Option<Done> {
         Plan::Answer(_) => None,
         Plan::AddEvent(mut e) => {
             e.id = d.new_id();
-            let done = Done { change: Change::Added, id: e.id, title: e.title.clone(), calendar: e.calendar, date: Some(e.start.date()) };
+            let done = Done { change: Change::Added, id: e.id, title: e.title.clone(), calendar: e.calendar, date: Some(e.start.date()), more: vec![] };
             d.events.push(e);
             Some(done)
         }
+        Plan::AddEvents(list) => {
+            let first = list.first()?;
+            let (title, calendar, date) = (first.title.clone(), first.calendar, first.start.date());
+            let mut ids = Vec::with_capacity(list.len());
+            for mut e in list {
+                e.id = d.new_id();
+                ids.push(e.id);
+                d.events.push(e);
+            }
+            Some(Done { change: Change::AddedSeveral, id: ids[0], title, calendar, date: Some(date), more: ids.split_off(1) })
+        }
         Plan::PutEvent(e) => {
             let slot = d.event_mut(e.id)?;
-            let done = Done { change: Change::Changed, id: e.id, title: e.title.clone(), calendar: e.calendar, date: (!e.is_recurring()).then(|| e.start.date()) };
+            let done = Done { change: Change::Changed, id: e.id, title: e.title.clone(), calendar: e.calendar, date: (!e.is_recurring()).then(|| e.start.date()), more: vec![] };
             *slot = e;
             Some(done)
         }
@@ -1373,13 +1549,13 @@ pub fn apply(d: &mut Data, plan: Plan, now: NaiveDateTime) -> Option<Done> {
                 s.exdates.push(date);
             }
             event.id = d.new_id();
-            let done = Done { change: Change::Changed, id: event.id, title: event.title.clone(), calendar: event.calendar, date: Some(event.start.date()) };
+            let done = Done { change: Change::Changed, id: event.id, title: event.title.clone(), calendar: event.calendar, date: Some(event.start.date()), more: vec![] };
             d.events.push(event);
             Some(done)
         }
         Plan::DeleteEvent(id) => {
             let e = d.event(id)?;
-            let done = Done { change: Change::Deleted, id, title: e.title.clone(), calendar: e.calendar, date: None };
+            let done = Done { change: Change::Deleted, id, title: e.title.clone(), calendar: e.calendar, date: None, more: vec![] };
             d.trash_event(id, now);
             Some(done)
         }
@@ -1388,18 +1564,18 @@ pub fn apply(d: &mut Data, plan: Plan, now: NaiveDateTime) -> Option<Done> {
             if !e.exdates.contains(&date) {
                 e.exdates.push(date);
             }
-            Some(Done { change: Change::Deleted, id, title: e.title.clone(), calendar: e.calendar, date: Some(date) })
+            Some(Done { change: Change::Deleted, id, title: e.title.clone(), calendar: e.calendar, date: Some(date), more: vec![] })
         }
         Plan::AddTask(mut t) => {
             t.id = d.new_id();
-            let done = Done { change: Change::TaskAdded, id: t.id, title: t.title.clone(), calendar: 0, date: t.due };
+            let done = Done { change: Change::TaskAdded, id: t.id, title: t.title.clone(), calendar: 0, date: t.due, more: vec![] };
             d.tasks.push(t);
             Some(done)
         }
         Plan::CompleteTask(id) => {
             let title = d.task(id)?.title.clone();
             d.set_task_done(id, true, now);
-            Some(Done { change: Change::TaskDone, id, title, calendar: 0, date: None })
+            Some(Done { change: Change::TaskDone, id, title, calendar: 0, date: None, more: vec![] })
         }
     }
 }
@@ -1408,6 +1584,12 @@ pub fn apply(d: &mut Data, plan: Plan, now: NaiveDateTime) -> Option<Done> {
 pub fn answer(d: &Data, ctx: &Ctx, done: &Done) -> Value {
     let mut m = head(ctx);
     match done.change {
+        Change::AddedSeveral => {
+            let events: Vec<Value> = std::iter::once(done.id).chain(done.more.iter().copied()).filter_map(|id| d.event(id)).map(|e| event_json(d, ctx.lang, e, &occ_of(e, None), false)).collect();
+            m.insert("created".into(), json!(events.len()));
+            m.insert("events".into(), json!(events));
+            m.insert("note".into(), json!("They show in Mono now; the user can undo them there, all in one step."));
+        }
         Change::Added | Change::Changed => {
             m.insert(if done.change == Change::Added { "created" } else { "updated" }.into(), json!(true));
             if let Some(e) = d.event(done.id) {
@@ -1477,8 +1659,8 @@ mod tests {
     #[test]
     fn the_list_is_stable_and_knows_the_task_tools() {
         let names = |t: bool| list(t).iter().map(|x| x["name"].as_str().unwrap().to_string()).collect::<Vec<_>>();
-        assert_eq!(names(false).len(), 11);
-        assert_eq!(names(true).len(), 14);
+        assert_eq!(names(false).len(), 12);
+        assert_eq!(names(true).len(), 15);
         assert_eq!(names(false), names(false));
         assert!(!known("create_task", false) && known("create_task", true) && known("list_events", false));
         for t in list(true) {
@@ -1601,7 +1783,7 @@ mod tests {
         let err = plan(&d, &ctx, "create_event", &json!({ "title": "X", "start": "2026-11-24T10:00", "calendar": "uni" })).unwrap_err();
         assert!(err.contains("read-only") && err.contains("subscribed") && err.contains("Work"), "{err}");
         let ev = d.new_id();
-        d.events.push(Event { id: ev, title: "Exam".into(), notes: String::new(), location: String::new(), start: dt("2026-11-25T09:00"), end: dt("2026-11-25T11:00"), all_day: false, calendar: feed, repeat: Repeat::None, repeat_until: None, exdates: vec![], task: None, priority: Priority::None, reminder: None, more_reminders: vec![] });
+        d.events.push(Event { id: ev, title: "Exam".into(), notes: String::new(), location: String::new(), start: dt("2026-11-25T09:00"), end: dt("2026-11-25T11:00"), all_day: false, calendar: feed, repeat: Repeat::None, repeat_until: None, exdates: vec![], task: None, priority: Priority::None, reminder: None, more_reminders: vec![], day_reminders: vec![] });
         assert!(plan(&d, &ctx, "delete_event", &json!({ "id": ev })).unwrap_err().contains("read-only"));
         assert!(plan(&d, &ctx, "update_event", &json!({ "id": ev, "title": "Y" })).unwrap_err().contains("read-only"));
         // Reading is fine, and the answer marks it.
@@ -1664,6 +1846,79 @@ mod tests {
         assert_eq!(ev[0]["start"], "2026-11-23T10:15");
         assert_eq!(ev[1]["title"], "Lunch");
         assert!(run(&mut d, &ctx, "search_events", json!({ "query": "zzz" })).unwrap()["note"].as_str().unwrap().contains("Nothing"));
+    }
+
+    /// Round 44 — reminders at a clock time, and all-day events reminded on their own day.
+    #[test]
+    fn reminders_at_a_time_and_on_an_all_day_events_day() {
+        let (mut d, ctx) = setup();
+        // On the day at 9:00, and the evening before at 18:00.
+        let eve = run(&mut d, &ctx, "create_event", json!({ "title": "Christmas Eve", "start": "2026-12-24", "remind_at": ["09:00", "2026-12-23T18:00"] })).unwrap();
+        assert_eq!(eve["event"]["reminders"], json!([-540, 360]));
+        assert_eq!(eve["event"]["remind_at"], json!(["2026-12-24T09:00", "2026-12-23T18:00"]));
+        let id = eve["event"]["id"].as_u64().unwrap();
+        assert_eq!(d.event(id).unwrap().day_reminders, vec![540]);
+        // The same as minutes: negative is later on the day.
+        let same = run(&mut d, &ctx, "create_event", json!({ "title": "Fair", "start": "2026-12-05", "reminders": [-600] })).unwrap();
+        assert_eq!(same["event"]["remind_at"], json!(["2026-12-05T10:00"]));
+        // A timed event: a clock time before its start counts back from it; after it, no.
+        let call = run(&mut d, &ctx, "create_event", json!({ "title": "Call", "start": "2026-11-24T14:00", "remind_at": ["09:00"], "reminders": [10] })).unwrap();
+        assert_eq!(call["event"]["reminders"], json!([10, 300]));
+        assert!(plan(&d, &ctx, "create_event", &json!({ "title": "Call", "start": "2026-11-24T14:00", "remind_at": ["15:00"] })).unwrap_err().contains("before it starts"));
+        assert!(plan(&d, &ctx, "create_event", &json!({ "title": "Call", "start": "2026-11-24T14:00", "reminders": [-5] })).unwrap_err().contains("before it starts"));
+        assert!(plan(&d, &ctx, "create_event", &json!({ "title": "Eve", "start": "2026-12-24", "remind_at": ["2026-12-25T09:00"] })).unwrap_err().contains("first day"));
+        assert!(plan(&d, &ctx, "create_event", &json!({ "title": "Eve", "start": "2026-12-24", "remind_at": ["soon"] })).is_err());
+        // An update replaces them; a clock time is on the event's new day.
+        let moved = run(&mut d, &ctx, "update_event", json!({ "id": id, "start": "2026-12-26", "remind_at": ["08:30"] })).unwrap();
+        assert_eq!(moved["event"]["remind_at"], json!(["2026-12-26T08:30"]));
+        // Lists and searches show them; an event without any has no field.
+        let found = run(&mut d, &ctx, "search_events", json!({ "query": "fair" })).unwrap();
+        assert_eq!(found["events"][0]["reminders"], json!([-600]));
+        run(&mut d, &ctx, "create_event", json!({ "title": "Quiet", "start": "2026-11-25T10:00", "reminders": [] })).unwrap();
+        let quiet = run(&mut d, &ctx, "search_events", json!({ "query": "quiet" })).unwrap();
+        assert!(quiet["events"][0].get("reminders").is_none());
+        // A repeating all-day event: every occurrence on its own day.
+        run(&mut d, &ctx, "create_event", json!({ "title": "Bins", "start": "2026-11-23", "repeat": "weekly", "remind_at": ["07:00"] })).unwrap();
+        let bins = run(&mut d, &ctx, "list_events", json!({ "from": "2026-11-30", "to": "2026-11-30", "query": "bins" })).unwrap();
+        assert_eq!(bins["events"][0]["remind_at"], json!(["2026-11-30T07:00"]));
+    }
+
+    /// Round 44 — two calendars with one name: the name alone is refused, with the ids.
+    #[test]
+    fn calendars_with_the_same_name_need_their_id() {
+        let (mut d, ctx) = setup();
+        let (a, b) = (d.new_id(), d.new_id() + 1);
+        d.calendars.push(Calendar { id: a, name: "Calendar".into(), ..Default::default() });
+        d.calendars.push(Calendar { id: b, name: "Calendar".into(), other: true, ..Default::default() });
+        let err = plan(&d, &ctx, "create_event", &json!({ "title": "X", "start": "2026-11-24T10:00", "calendar": "calendar" })).unwrap_err();
+        assert!(err.contains("Two calendars") && err.contains(&format!("id {a}")) && err.contains(&format!("id {b}")), "{err}");
+        let made = run(&mut d, &ctx, "create_event", json!({ "title": "X", "start": "2026-11-24T10:00", "calendar": b.to_string() })).unwrap();
+        assert_eq!(made["event"]["calendar_id"], b);
+        let cals = run(&mut d, &ctx, "list_calendars", json!({})).unwrap();
+        assert!(cals["note"].as_str().unwrap().contains(&format!("ids {a}, {b}")));
+        // A part of a name that fits two: refused too, not "no calendar".
+        assert!(plan(&d, &ctx, "list_events", &json!({ "calendar": "cal" })).unwrap_err().contains("more than one"));
+        // Names that are unique still work.
+        assert!(plan(&d, &ctx, "list_events", &json!({ "calendar": "personal" })).is_ok());
+    }
+
+    /// Round 44 — create_events: many at once, all or nothing.
+    #[test]
+    fn many_events_in_one_call() {
+        let (mut d, ctx) = setup();
+        let classes: Vec<Value> = (0..20).map(|i| json!({ "title": format!("Class {}", i + 1), "start": format!("2026-12-{:02}T{}:00", 1 + i / 4, 9 + i % 4), "duration_minutes": 45 })).collect();
+        let made = run(&mut d, &ctx, "create_events", json!({ "events": classes })).unwrap();
+        assert_eq!(made["created"], 20);
+        assert_eq!(made["events"].as_array().unwrap().len(), 20);
+        assert_eq!(made["events"][19]["start"], "2026-12-05T12:00");
+        assert_eq!(d.events.len(), 20);
+        // One bad one: nothing is made, and the error says which.
+        let err = plan(&d, &ctx, "create_events", &json!({ "events": [ { "title": "A", "start": "2026-12-10T10:00" }, { "title": "B", "start": "tomorrow-ish" } ] })).unwrap_err();
+        assert!(err.contains("events[1]") && err.contains("“B”") && err.contains("Nothing was created"), "{err}");
+        assert!(plan(&d, &ctx, "create_events", &json!({ "events": [] })).unwrap_err().contains("empty"));
+        let many: Vec<Value> = (0..101).map(|_| json!({ "title": "x", "start": "2026-12-10T10:00" })).collect();
+        assert!(plan(&d, &ctx, "create_events", &json!({ "events": many })).unwrap_err().contains("At most 100"));
+        assert!(writes("create_events"));
     }
 
     #[test]

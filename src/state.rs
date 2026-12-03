@@ -343,7 +343,7 @@ pub struct App {
     /// The OS prefers a dark appearance (resolves Theme::System).
     pub system_dark: Signal<bool>,
     /// Reminders already shown: (event, occurrence start, minutes before).
-    pub fired: Signal<Vec<(Id, NaiveDateTime, u32)>>,
+    pub fired: Signal<Vec<(Id, NaiveDateTime, i64)>>,
     /// Today's date — changes once a day, so things that only need the date (month grids,
     /// task lists) don't redraw every minute along with the clock.
     pub today: Memo<NaiveDate>,
@@ -693,18 +693,19 @@ impl App {
         let today = now.date();
         // Reminders can be up to four weeks ahead: look that far for occurrences.
         let horizon = data_reminder_horizon(&self.data.peek());
-        let due: Vec<(Id, NaiveDateTime, NaiveDate, bool, String, u32)> = {
+        let due: Vec<(Id, NaiveDateTime, NaiveDate, bool, String, i64)> = {
             let data = self.data.peek();
             let fired = self.fired.peek();
             // (Round 15 perf: only events with a reminder are expanded.)
-            cal::occurrences_where(&data, today, today + Duration::days(horizon), |e| e.reminder.is_some() || !e.more_reminders.is_empty())
+            cal::occurrences_where(&data, today, today + Duration::days(horizon), |e| e.has_reminders())
                 .into_iter()
                 .flat_map(|(o, e)| {
                     let title = if e.title.trim().is_empty() { self.t().new_event.to_string() } else { e.title.clone() };
-                    e.reminders()
+                    // (Negative: later on an all-day event's own day.)
+                    e.alarms()
                         .into_iter()
                         .filter(|&r| {
-                            let at = o.start - Duration::minutes(r as i64);
+                            let at = o.start - Duration::minutes(r);
                             // Due now, and not something that was due long ago (e.g. after a reload).
                             let fresh = now >= at && now - at < Duration::minutes(2) && now < o.end;
                             fresh && !fired.contains(&(o.id, o.start, r))
@@ -1486,6 +1487,7 @@ impl App {
                 priority: Default::default(),
                 reminder: d.reminder_for(cal),
                 more_reminders: vec![],
+                day_reminders: vec![],
             });
         });
         if !quiet {
@@ -1771,6 +1773,7 @@ impl App {
                     priority: t.priority,
                     reminder: d.reminder_for(cal),
                     more_reminders: vec![],
+                    day_reminders: vec![],
                 });
             }
             if let Some(t) = d.task_mut(task) {

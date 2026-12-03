@@ -161,6 +161,7 @@ impl Shared {
                 priority: s.priority,
                 reminder: None,
                 more_reminders: vec![],
+                day_reminders: vec![],
             })
             .collect()
     }
@@ -479,6 +480,7 @@ mod phone_tests {
             priority: Priority::None,
             reminder: Some(10),
             more_reminders: vec![],
+            day_reminders: vec![],
         }
     }
     fn zone(tz: chrono_tz::Tz) -> impl Fn(NaiveDateTime) -> NaiveDateTime {
@@ -656,6 +658,7 @@ mod tests {
             priority: Priority::High,
             reminder: Some(10),
             more_reminders: vec![],
+            day_reminders: vec![],
         };
         let other = Event { id: 2, calendar: 8, ..ev.clone() };
         let s = Shared::from_calendar(&cal, "Uni".into(), &[ev.clone(), other.clone()], None, d(2026, 11, 16), None);

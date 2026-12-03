@@ -1,5 +1,5 @@
 // Mono's living effects (Settings → Effects, see effects.rs): water on the glass, black ink
-// smoke, a violet-black storm. Installed once per page as window.__monoFx.
+// smoke, a violet-black storm, snow (Round 44). Installed once per page as window.__monoFx.
 //
 // Two canvases, neither takes clicks:
 //  - the field (WebGL at about a third of the resolution, scaled up) sits inside .backdrop,
@@ -39,14 +39,17 @@
 
   let cfg = {
     kind: 'off', strength: 100, speed: 100, size: 100, density: 100, colour: '#7fc8dc', edges: true, back: true, clicks: false, flash: true,
-    click_size: 70, click_any: false, back_strength: 100, edge_width: 100, rain: 100, smoke: 100, tendrils: 100, flash_rate: 100, quality: 'auto',
+    click_size: 70, click_any: false, back_strength: 100, edge_width: 100, rain: 100, smoke: 100, tendrils: 100, flash_rate: 100, wind: 100, garland: false,
+    drift: 100, drift_rate: 100, lumps: 100, frost: 100, icicles: false, spill: true, blink: true, warm: false, sound: false, volume: 100, quality: 'auto',
   };
   let kind = 'off';
   // dens: the particles actually drawn (the slider × the quality's share); dens0: the slider.
   // click: a burst's reach; back: the field's share of the strength; edge: how far the edge
   // effects reach; rain, smoke, tend, fl: Water's drops, the smoke's density, the tendrils'
-  // reach, the storm's lightning rate. 1 = as designed.
-  let K = { str: 1, spd: 1, size: 1, dens: 1, dens0: 1, click: 0.7, back: 1, edge: 1, rain: 1, smoke: 1, tend: 1, fl: 1 };
+  // reach, the storm's lightning rate; wind: how hard it blows the snow; dh, dr, lump, frost:
+  // the snow's drifts (depth, how fast they build, how lumpy) and its frost; vol: its sound's
+  // volume. 1 = as designed.
+  let K = { str: 1, spd: 1, size: 1, dens: 1, dens0: 1, click: 0.7, back: 1, edge: 1, rain: 1, smoke: 1, tend: 1, fl: 1, wind: 1, dh: 1, dr: 1, lump: 1, frost: 1, vol: 1 };
 
   // ---- quality ----
   // dpr: the top canvas's pixel ratio at most; frame / burst: the shortest gap between frames
@@ -140,7 +143,7 @@ precision mediump float;
 #endif
 varying vec2 v;
 uniform vec2 uRes;
-uniform float uTime, uMode, uStr, uSize, uDark, uCell, uDens;
+uniform float uTime, uMode, uStr, uSize, uDark, uCell, uDens, uWind;
 uniform vec3 uTint, uFlash;
 uniform vec4 uRip[4];
 vec2 hsh(vec2 p){p=vec2(dot(p,vec2(127.1,311.7)),dot(p,vec2(269.5,183.3)));return fract(sin(p)*43758.5453)*2.-1.;}
@@ -242,7 +245,7 @@ void main(){
    oL=vec4(mix(vec3(.05,.035,.08),uTint*.45,.3)*a,a);
   }
   o=mix(oL,o,uDark);
- } else {
+ } else if(uMode<2.5){
   // Dark storm: violet-black clouds swirling around a wandering eye; lightning inside.
   vec2 ce=vec2(.5*asp.x+.22*asp.x*sin(uTime*.045),.5+.18*cos(uTime*.037));
   vec2 d0=p-ce;
@@ -265,6 +268,47 @@ void main(){
   vec3 cD=mix(base,hi,glow*dens*.8)+fc,cL=mix(base,hi,glow*dens*.6)+fc;
   float aD=clamp(a0*.8+fl*.5,0.,1.),aL=clamp(a0*.5+fl*.5,0.,1.);
   o=mix(vec4(cL*aL,aL),vec4(cD*aD,aD),uDark);
+ } else {
+  // Snow (Round 44): big soft flakes far behind the glass, in three depths, drifting down and
+  // swaying, blown sideways by the wind; the nearest are the biggest and softest. Each layer
+  // is a grid of cells moving down, a flake in some of them. The grid repeats every 64 cells
+  // (its hash too), so the offsets wrap there without a seam and stay small (precision).
+  // In the dark they glow faintly over a cold haze low down; in the light a pale winter haze
+  // shows them as lighter flakes.
+  float t=uTime;
+  float acc=0.;
+  for(int i=0;i<3;i++){
+   float fi=float(i);
+   float n=(7.+fi*4.5)/uSize;
+   vec2 off=vec2(mod(-uWind*t*(.035-fi*.008)*n,64.),mod(t*(.05-fi*.011)*n,64.));
+   vec2 pp=p*n+off;
+   vec2 id=mod(floor(pp),64.),f=fract(pp);
+   vec2 h=hsh(id+vec2(fi*17.3,fi*5.1));
+   if(h.x*.5+.5<uDens*(.42+fi*.08)){
+    vec2 h2=hsh(id.yx+vec2(3.7+fi,9.2));
+    vec2 c=vec2(.5)+h2*.24;
+    c.x+=.12*sin(t*(.45+.25*h.y)+h.x*6.283);
+    float r=.13+.05*h.y;
+    acc+=(.62-fi*.14)*smoothstep(r,r*(.2+fi*.25),length(f-c));
+   }
+  }
+  acc=min(acc,1.);
+  float hz=(.05+.1*(1.-v.y))*(.7+.3*edge);
+  float af=clamp(acc*.8*uStr,0.,1.);
+  vec4 oD=vec4(0.),oL=vec4(0.);
+  if(uDark>0.){
+   float ah=clamp(hz*uStr,0.,1.);
+   vec3 ch=mix(uTint,vec3(.55,.66,.86),.5)*.45;
+   vec3 cf=mix(uTint,vec3(1.),.62);
+   oD=vec4(cf*af+ch*ah*(1.-af),af+ah*(1.-af));
+  }
+  if(uDark<1.){
+   float aw=clamp((.14+.16*(1.-v.y))*uStr,0.,1.);
+   vec3 cw=mix(mix(uTint,vec3(.52,.64,.84),.65),vec3(1.),.1);
+   float al=clamp(af*.95,0.,1.);
+   oL=vec4(vec3(1.)*al+cw*aw*(1.-al),al+aw*(1.-al));
+  }
+  o=mix(oL,oD,uDark);
  }
  gl_FragColor=o;
 }`;
@@ -298,7 +342,7 @@ void main(){
     gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), gl.STATIC_DRAW);
     gl.enableVertexAttribArray(0);
     gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
-    for (const n of ['uRes', 'uTime', 'uMode', 'uStr', 'uSize', 'uDark', 'uCell', 'uDens', 'uTint', 'uFlash']) U[n] = gl.getUniformLocation(prog, n);
+    for (const n of ['uRes', 'uTime', 'uMode', 'uStr', 'uSize', 'uDark', 'uCell', 'uDens', 'uWind', 'uTint', 'uFlash']) U[n] = gl.getUniformLocation(prog, n);
     U.uRip = gl.getUniformLocation(prog, 'uRip[0]');
     gl.viewport(0, 0, field.width, field.height);
     gl.clearColor(0, 0, 0, 0);
@@ -367,12 +411,14 @@ void main(){
       gl.clear(gl.COLOR_BUFFER_BIT);
       gl.uniform2f(U.uRes, field.width, field.height);
       gl.uniform1f(U.uTime, T % 3600);
-      gl.uniform1f(U.uMode, kind === 'water' ? 0 : kind === 'magic' ? 1 : 2);
+      gl.uniform1f(U.uMode, kind === 'water' ? 0 : kind === 'magic' ? 1 : kind === 'storm' ? 2 : 3);
       gl.uniform1f(U.uStr, K.str * K.back);
       gl.uniform1f(U.uSize, K.size);
       // (Round 26: between 0 and 1 while a theme switch glides; see `glide`.)
       gl.uniform1f(U.uDark, xf && xf.fu ? xf.fu[0] + (xf.fu[1] - xf.fu[0]) * xf.k : dark ? 1 : 0);
-      gl.uniform1f(U.uDens, kind === 'magic' ? K.smoke : 1);
+      // (Round 44: snow's far flakes follow the Particles slider.)
+      gl.uniform1f(U.uDens, kind === 'magic' ? K.smoke : kind === 'snow' ? Math.max(0.15, K.dens0) : 1);
+      gl.uniform1f(U.uWind, kind === 'snow' ? K.wind : 0);
       // The water's light web: cells of about 140 pixels, whatever the window's size.
       gl.uniform1f(U.uCell, Math.max(2.2, H / 140));
       gl.uniform3f(U.uTint, tint[0] / 255, tint[1] / 255, tint[2] / 255);
@@ -397,6 +443,18 @@ void main(){
     const fw = field.width, fh = field.height;
     f2d.clearRect(0, 0, fw, fh);
     if (kind === 'water') return true;
+    // (Round 44: snow without WebGL: a few soft flakes drifting down.)
+    if (kind === 'snow') {
+      if (!fallbackPuffs.length) for (let i = 0; i < 40; i++) fallbackPuffs.push({ x: Math.random(), y: Math.random(), r: rnd(0.006, 0.016), v: rnd(0.5, 1), s: Math.random() * TAU });
+      f2d.globalAlpha = clamp(0.6 * K.str * K.back, 0, 1);
+      for (const p of fallbackPuffs) {
+        const y = ((p.y + T * 0.03 * p.v) % 1.1 + 1.1) % 1.1 - 0.05, x = ((p.x + T * 0.012 * K.wind * p.v + 0.02 * Math.sin(T * 0.5 + p.s)) % 1.1 + 1.1) % 1.1 - 0.05;
+        const r = p.r * fh * K.size * 2.4;
+        f2d.drawImage(sprites.flake, x * fw - r, y * fh - r, r * 2, r * 2);
+      }
+      f2d.globalAlpha = 1;
+      return true;
+    }
     if (!fallbackPuffs.length) for (let i = 0; i < 9; i++) fallbackPuffs.push({ x: Math.random(), y: Math.random(), r: rnd(0.25, 0.5), v: rnd(-1, 1), s: (Math.random() * 3) | 0 });
     f2d.globalAlpha = clamp(0.5 * K.str * K.back * (kind === 'magic' ? K.smoke : 1), 0, 1);
     for (const p of fallbackPuffs) {
@@ -484,10 +542,127 @@ void main(){
     }
     return c;
   }
+  // Round 44 — snow's sprites. A flake for light glass: a white core in a faint slate halo (a
+  // white dot alone vanishes on white).
+  function flakeLight() {
+    const n = 32, c = mk(n), g = c.getContext('2d'), m = n / 2;
+    // A soft cool shadow a little under it, then the white flake: it shows on white glass
+    // without reading as a ring.
+    const sh = g.createRadialGradient(m, m + 2.4, 0, m, m + 2.4, m * 0.86);
+    sh.addColorStop(0, 'rgba(52,72,106,.62)');
+    sh.addColorStop(0.5, 'rgba(52,72,106,.26)');
+    sh.addColorStop(1, 'rgba(52,72,106,0)');
+    g.fillStyle = sh; g.fillRect(0, 0, n, n);
+    const gr = g.createRadialGradient(m - 0.6, m - 0.8, 0, m, m, m * 0.6);
+    gr.addColorStop(0, 'rgba(255,255,255,1)');
+    gr.addColorStop(0.38, 'rgba(236,242,250,1)');
+    gr.addColorStop(0.72, 'rgba(168,186,216,.85)');
+    gr.addColorStop(1, 'rgba(168,186,216,0)');
+    g.fillStyle = gr; g.fillRect(0, 0, n, n);
+    return c;
+  }
+  // A six-armed crystal, each arm with two pairs of short branches; outlined in the light.
+  function crystalSprite() {
+    const N = 64, c = mk(N), g = c.getContext('2d'), m = N / 2, L = 25;
+    const arms = (lw, col) => {
+      g.strokeStyle = col; g.lineWidth = lw; g.lineCap = 'round';
+      g.beginPath();
+      for (let k = 0; k < 6; k++) {
+        const a = (k * TAU) / 6 - Math.PI / 2, ca = Math.cos(a), sa = Math.sin(a);
+        g.moveTo(m, m); g.lineTo(m + ca * L, m + sa * L);
+        for (const [u, b] of [[0.42, 8], [0.68, 5.5]]) {
+          const x = m + ca * L * u, y = m + sa * L * u;
+          for (const sg of [-1, 1]) {
+            const bb = a + sg * 0.95;
+            g.moveTo(x, y); g.lineTo(x + Math.cos(bb) * b, y + Math.sin(bb) * b);
+          }
+        }
+      }
+      g.stroke();
+    };
+    if (!dark) arms(3.6, 'rgba(64,84,116,.3)');
+    else {
+      const gr = g.createRadialGradient(m, m, 0, m, m, m);
+      gr.addColorStop(0, rgba(C.snow, 0.35)); gr.addColorStop(1, rgba(C.snow, 0));
+      g.fillStyle = gr; g.fillRect(0, 0, N, N);
+    }
+    arms(1.7, rgba(dark ? mix(C.snow, WHITE, 0.5) : WHITE, 1));
+    return c;
+  }
+  // Frost growing in from a corner (the sprite's top left): a faint haze, and feathery branches
+  // from the two edges and the corner with needles off them, fading away from the corner.
+  const FN = 192;
+  function frostSprite() {
+    const c = mk(FN), g = c.getContext('2d');
+    let gr = g.createRadialGradient(0, 0, 0, 0, 0, FN * 0.9);
+    gr.addColorStop(0, rgba(C.frost, dark ? 0.16 : 0.3));
+    gr.addColorStop(1, rgba(C.frost, 0));
+    g.fillStyle = gr; g.fillRect(0, 0, FN, FN);
+    const segs = [];
+    const grow = (x, y, a, len, d) => {
+      let walked = 0;
+      while (walked < len) {
+        const st = 3.2;
+        a += rnd(-0.16, 0.16);
+        const nx = x + Math.cos(a) * st, ny = y + Math.sin(a) * st;
+        segs.push([x, y, nx, ny, d, Math.hypot(nx, ny)]);
+        x = nx; y = ny; walked += st;
+        if (d < 2 && Math.random() < (d ? 0.28 : 0.36)) {
+          const rest = (len - walked) * (d ? 0.32 : 0.42);
+          if (rest > 3) for (const sg of [-1, 1]) if (Math.random() < 0.8) grow(x, y, a + sg * rnd(0.85, 1.15), rest * rnd(0.6, 1), d + 1);
+        }
+        if (x < -2 || y < -2 || x > FN || y > FN) break;
+      }
+    };
+    for (let k = 0; k < 9; k++) {
+      const top = k % 2 === 0, u = rnd(0.02, 0.62) * FN;
+      grow(top ? u : 0, top ? 0 : u, (top ? Math.PI / 2 : 0) + rnd(-0.6, 0.6), rnd(0.3, 0.62) * FN * (1 - (u / FN) * 0.7), 0);
+    }
+    for (const a of [0.35, 0.8, 1.2]) grow(0, 0, a + rnd(-0.12, 0.12), rnd(0.55, 0.8) * FN, 0);
+    const draw = (extra, col, aK) => {
+      for (let d = 0; d < 3; d++) {
+        g.lineWidth = [1.25, 0.85, 0.6][d] + extra;
+        g.lineCap = 'round';
+        for (const sg of segs) {
+          if (sg[4] !== d) continue;
+          const f = clamp(1 - sg[5] / (FN * 0.95), 0, 1);
+          if (f <= 0) continue;
+          g.strokeStyle = rgba(col, aK * [0.75, 0.6, 0.5][d] * (0.25 + 0.75 * f));
+          g.beginPath(); g.moveTo(sg[0], sg[1]); g.lineTo(sg[2], sg[3]); g.stroke();
+        }
+      }
+    };
+    if (!dark) draw(1.3, [64, 84, 116], 0.32);
+    draw(0, C.frost, 1);
+    return c;
+  }
+  // An icicle, drawn once and stretched to each one's width and length: clear ice, whiter at
+  // its root, a highlight down its lit side; outlined in the light.
+  function icicleSprite() {
+    const w = 24, h = 96, c = mk(w, h), g = c.getContext('2d'), m = w / 2, e = dark ? 1 : 2;
+    g.beginPath();
+    g.moveTo(e, 0);
+    g.quadraticCurveTo(m - (m - e) * 0.3, h * 0.55, m, h - e);
+    g.quadraticCurveTo(m + (m - e) * 0.3, h * 0.55, w - e, 0);
+    g.closePath();
+    const gr = g.createLinearGradient(0, 0, 0, h);
+    if (dark) { gr.addColorStop(0, 'rgba(236,244,255,.92)'); gr.addColorStop(1, 'rgba(190,215,250,.3)'); }
+    else { gr.addColorStop(0, 'rgba(252,253,255,1)'); gr.addColorStop(1, 'rgba(206,222,244,.8)'); }
+    g.fillStyle = gr;
+    g.fill();
+    if (!dark) { g.strokeStyle = 'rgba(64,84,116,.45)'; g.lineWidth = 2; g.stroke(); }
+    g.strokeStyle = 'rgba(255,255,255,.75)';
+    g.lineWidth = 2.4; g.lineCap = 'round';
+    g.beginPath(); g.moveTo(m - (m - e) * 0.45, 3); g.lineTo(m - (m - e) * 0.12, h * 0.62); g.stroke();
+    return c;
+  }
+  // The garland's lights: in many colours (red, amber, blue, green, yellow) or warm white.
+  const BULBS = [[255, 98, 84], [255, 190, 84], [104, 160, 255], [112, 214, 132], [255, 226, 118]];
+  const WARM = [[255, 214, 150], [255, 226, 178], [255, 204, 134], [255, 232, 196], [255, 218, 160]];
   function buildPalette() {
     const t = tint;
     // (A new set: a theme switch's crossfade keeps drawing with the old one meanwhile.)
-    sprites = { glow: null, smoke: [], drop: null, spec: null, ink: [], fringe: null, violet: null, ember: null, vig: null };
+    sprites = { glow: null, smoke: [], drop: null, spec: null, ink: [], fringe: null, violet: null, ember: null, vig: null, flake: null, crystal: null, frost: [], bulbs: [], warm: [], bokeh: null, icicle: null, twinkle: null };
     if (kind === 'water') {
       C = dark ? {
         body: mix(t, WHITE, 0.35), bodyA: 0.13, edge: [3, 8, 14], edgeA: 0.42, hi: mix(t, WHITE, 0.82),
@@ -508,6 +683,17 @@ void main(){
         violet: mix([92, 50, 180], t, 0.2), ember: [208, 90, 38],
       };
       C.glow = t; C.core = C.lit;
+    } else if (kind === 'snow') {
+      // Round 44 — snow: white tinted by the colour, a cool shade on its lower side; in the
+      // light a fine slate line and shadow so it shows on white glass.
+      C = dark ? {
+        snow: mix(t, WHITE, 0.72), shade: mix(mix(t, [118, 146, 196], 0.55), BLACK, 0.1), crest: WHITE, line: null,
+        frost: mix(t, WHITE, 0.62), wire: [34, 46, 40], wireA: 0.85,
+      } : {
+        snow: mix(t, WHITE, 0.92), shade: mix(t, [156, 176, 210], 0.7), crest: WHITE, line: [64, 84, 116],
+        frost: WHITE, wire: [40, 56, 46], wireA: 0.8,
+      };
+      C.glow = mix(t, WHITE, 0.5); C.core = WHITE;
     } else {
       C = { core: dark ? mix(t, WHITE, 0.55) : mix(t, BLACK, 0.25), glow: t, rim: dark ? mix(t, WHITE, 0.3) : mix(t, BLACK, 0.15) };
     }
@@ -519,6 +705,16 @@ void main(){
     if (kind === 'water') {
       sprites.drop = dropSprite();
       sprites.spec = dot(WHITE, WHITE, 32);
+    }
+    if (kind === 'snow') {
+      sprites.flake = dark ? dot(C.snow, WHITE, 32) : flakeLight();
+      sprites.crystal = crystalSprite();
+      sprites.frost = [frostSprite(), frostSprite()];
+      sprites.bulbs = BULBS.map((c) => dot(c, mix(c, WHITE, 0.7), 48));
+      sprites.warm = WARM.map((c) => dot(c, mix(c, WHITE, 0.7), 48));
+      sprites.icicle = icicleSprite();
+      sprites.bokeh = dark ? dot(C.snow, C.snow, 32) : flakeLight();
+      sprites.twinkle = dot(WHITE, WHITE, 16);
     }
     if (kind === 'magic') {
       sprites.ink = [inkSprite(C.ink, 0.62), inkSprite(C.ink, 0.62), inkSprite(C.ink, 0.62)];
@@ -585,6 +781,31 @@ void main(){
   // the others, as before.
   let fastUntil = 0, sigM = null, sigC = null, sigI = null, sigP = null, sigS = null, sigCm = null, ms = 0, mz = -1, mSet = false;
   const gone = [], GONE = 320, MS = 0.32;
+  // How far below a panel's top its first line of text starts (the garland keeps clear of it):
+  // the nearest of the first few dozen text nodes that start in its top 40 px (about where their
+  // letters start: a fifth of the way down their box).
+  const depthOf = new WeakMap();
+  function textDepth(el, top) {
+    // (Looked up again only when the panel moved or resized, or every 2 s.)
+    const r0 = el.getBoundingClientRect(), sig = Math.round(r0.top) + ',' + Math.round(r0.width) + ',' + Math.round(r0.height), now = performance.now();
+    const c = depthOf.get(el);
+    if (c && c.sig === sig && now - c.t < 2000) return c.v;
+    const v = depthNow(el, top);
+    depthOf.set(el, { sig, t: now, v });
+    return v;
+  }
+  function depthNow(el, top) {
+    const w = document.createTreeWalker(el, NodeFilter.SHOW_TEXT), rg = document.createRange();
+    let best = 1e4;
+    for (let n = w.nextNode(), k = 0; n && k < 40; n = w.nextNode()) {
+      if (!n.data.trim()) continue;
+      k++;
+      rg.selectNodeContents(n);
+      const r = rg.getBoundingClientRect();
+      if (r.width > 0 && r.height > 0 && r.top >= top - 2 && r.top < top + 40) best = Math.min(best, r.top + r.height * 0.22 - top);
+    }
+    return best;
+  }
   function refreshPanels() {
     const list = [];
     modalZ = -1;
@@ -623,6 +844,29 @@ void main(){
       list.push({ el, op, z, depth, r, box, sc, br: box ? parseFloat(getComputedStyle(box).borderTopLeftRadius) || 0 : 0 });
     }
     list.sort((a, b) => a.z - b.z || a.depth - b.depth);
+    // Round 44 — the garland's panel: in the app the calendar (it hangs over the row of day names,
+    // where it covers nothing; along the toolbar it hid the tops of its buttons), or without one
+    // the highest panel on the lowest layer (never a sheet, card or menu over it); on each little
+    // stage its wider panel.
+    if (kind === 'snow' && cfg.garland) {
+      const best = new Map();
+      for (const q of list) {
+        if (!q.box && q.el.closest('.modal-wrap, .event-card, .inspector, .palette-wrap, .cal-menu')) continue;
+        const r = q.el.getBoundingClientRect();
+        if (r.width < 120) continue;
+        const k = q.box || null, b = best.get(k), st = !q.box && q.el.classList.contains('stage');
+        if (!b || (st && !b.st) || (!b.st && (q.z < b.z || (q.z === b.z && (r.top < b.top - 4 || (Math.abs(r.top - b.top) <= 4 && r.width > b.w)))))) best.set(k, { q, z: q.z, top: r.top, w: r.width, st });
+      }
+      for (const b of best.values()) { b.q.gar = true; b.q.gclear = textDepth(b.q.el, b.top); }
+    }
+    // (The icicles keep clear of each panel's first line of text too.)
+    if (kind === 'snow' && cfg.icicles && cfg.edges) {
+      for (const q of list) {
+        if (q.box) continue;
+        const r = q.el.getBoundingClientRect();
+        q.tclear = q.gclear !== undefined ? q.gclear : textDepth(q.el, r.top);
+      }
+    }
     // (A panel that cut what was under it and is gone now: its cut fades. Round 39.)
     const now = performance.now();
     for (const p of panels) if (p.cut && p.w > 0 && !list.some((q) => q.el === p.el)) gone.push({ x: p.x, y: p.y, w: p.w, h: p.h, rr: p.rr, a: p.cut, t: now });
@@ -779,7 +1023,7 @@ void main(){
   function stateOf(p) {
     let s = pstate.get(p.el);
     if (!s || s.kind !== kind) {
-      s = { kind, flows: [], parts: [], arcs: [], drops: [], res: [], falls: [], ghosts: [], acc: 0, acc2: 0, seed: Math.random() };
+      s = { kind, flows: [], parts: [], arcs: [], drops: [], res: [], falls: [], ghosts: [], spill: [], acc: 0, acc2: 0, seed: Math.random() };
       pstate.set(p.el, s);
     }
     p.seed = s.seed;
@@ -807,6 +1051,9 @@ void main(){
       q.s = ((v % p.P) + p.P) % p.P;
     }
     const dl = p.x - o[0], dr = p.x + p.w - o[0] - o[2], dt = p.y - o[1], db = p.y + p.h - o[1] - o[3];
+    // (Round 44: the snow on its top falls off when the top moves or changes width; the bottom
+    // moving leaves it be — a phone's toolbars come and go.)
+    if (kind === 'snow' && cfg.spill && Math.abs(dl) + Math.abs(dr) + Math.abs(dt) > 2) spill(p, s, o);
     const mx = o[0] + o[2] / 2, my = o[1] + o[3] / 2, D = 90;
     for (const list of [s.parts, s.arcs, s.falls]) {
       for (const q of list) {
@@ -1367,6 +1614,498 @@ void main(){
     }
   }
 
+  // ---- snow (Round 44) ----
+  // On each panel's top lies snow: a height every DS px along its top edge, growing slowly
+  // towards a lumpy shape of its own (knots about 40 px apart, eased between), smoothed and fed
+  // by the near flakes that land on it. Only the flatter part of a rounded corner holds any.
+  // It spills when the panel moves or changes size (`follow`). Frost grows in from the panel's
+  // corners over half a minute. Settings' little stage gets both within seconds (a preview).
+  const DS = 3;
+  const ease = (x) => x * x * (3 - 2 * x);
+  const snowH = () => 10 * Math.sqrt(K.size) * K.dh;
+  // How high snow may pile on a panel's top: up to the panel above it (or the window's top), so a
+  // drift never covers the bottom of the toolbar (on the little stage's small panels, less).
+  function roomAbove(p) {
+    let room = p.box ? 8 : p.y;
+    for (const q of panels) {
+      if (q === p || q.box !== p.box || !(q.w > 0) || q.x + q.w <= p.x + p.rr || q.x >= p.x + p.w - p.rr) continue;
+      const b = q.y + q.h;
+      if (b <= p.y + 2 && p.y - b < room) room = p.y - b;
+    }
+    return Math.max(3, room - 1.5);
+  }
+  function driftOf(p, s) {
+    const n = Math.max(2, Math.ceil(p.w / DS) + 1);
+    let d = s.dr;
+    if (d && d.n === n) return d;
+    const h = new Float32Array(n), tg = new Float32Array(n);
+    // (A new width: what lay there is stretched onto it.)
+    if (d) for (let i = 0; i < n; i++) h[i] = d.h[Math.min(d.n - 1, Math.round((i * (d.n - 1)) / Math.max(1, n - 1)))];
+    // Its shape: soft mounds about 40 px apart with smaller lumps on them; under the crest, the
+    // part that hangs over the panel's front edge, lumpy too.
+    const noise = (step) => {
+      const kn = [];
+      for (let k = 0, m = Math.ceil((n * DS) / step) + 2; k < m; k++) kn.push(Math.random());
+      return (i) => { const u = (i * DS) / step, k = Math.floor(u); return kn[k] + (kn[k + 1] - kn[k]) * ease(u - k); };
+    };
+    const big = noise(46), small = noise(17), hang = noise(29), ov = new Float32Array(n), nb = new Float32Array(n), ns = new Float32Array(n);
+    for (let i = 0; i < n; i++) {
+      nb[i] = big(i); ns[i] = small(i);
+      ov[i] = 0.2 + 0.3 * hang(i);
+    }
+    // Icicles in little groups of one to three, 26–70 px apart, the middle one of a group the
+    // longest (where the snow lies flat: see `icicles`).
+    const ic = [];
+    for (let x = rnd(10, 40); x < n * DS; x += rnd(26, 70)) {
+      const m = 1 + ((Math.random() * 3) | 0), top = rnd(0.55, 1);
+      for (let j = 0; j < m; j++) {
+        const L = j === ((m - 1) >> 1) ? top : top * rnd(0.3, 0.7);
+        ic.push({ i: Math.round((x + j * rnd(5, 9)) / DS), L, w: rnd(1.1, 2) * (0.7 + 0.3 * L), drip: rnd(3, 14) });
+      }
+    }
+    const gls = [];
+    for (let i = 0, m = Math.max(1, Math.round(n / 24)); i < m; i++) gls.push({ i: (Math.random() * n) | 0, ph: Math.random() * TAU, w: rnd(0.5, 1.4) });
+    return (s.dr = { n, h, tg, ov, nb, ns, ic, gls, bx: new Float32Array(n), tp: new Float32Array(n), lump: -1, cv: d && d.cv, hc: new Float32Array(0) });
+  }
+  // Where the top edge is under each sample, and how much of the snow its slope holds there
+  // (none on the steep part of a rounded corner).
+  function topAt(p, d) {
+    const r = p.rr, l = p.x + r, rr = p.x + p.w - r, hold = Math.max(1, r * 0.62);
+    for (let i = 0; i < d.n; i++) {
+      const x = Math.min(p.x + i * DS, p.x + p.w);
+      const u = x < l ? l - x : x > rr ? x - rr : 0;
+      d.bx[i] = u > 0 ? p.y + r - Math.sqrt(Math.max(0, r * r - u * u)) : p.y;
+      d.tp[i] = u > 0 ? Math.pow(clamp(1 - u / hold, 0, 1), 0.7) : 1;
+    }
+  }
+  function addSnow(d, i, amt) {
+    for (let j = -2; j <= 2; j++) {
+      const k = i + j;
+      if (k >= 0 && k < d.n) d.h[k] = Math.min(d.cap || 0, d.h[k] + amt * [0.25, 0.6, 1, 0.6, 0.25][j + 2]);
+    }
+  }
+  // Round 44 — the snow on a panel that moved or changed size (see `follow`): most of it falls off
+  // in clumps.
+  function spill(p, s, o) {
+    const d = s.dr;
+    if (!d) return;
+    const sz = Math.sqrt(K.size);
+    for (let i = 0; i < d.n; i += 4) {
+      const hh = d.h[i] * d.tp[i];
+      if (hh < 1.2 || Math.random() < 0.35 || s.spill.length > 90) continue;
+      s.spill.push({ x: o[0] + i * DS, y: d.bx[i] - hh * 0.5, vx: rnd(-25, 25), vy: rnd(-15, 25), t: 0, life: rnd(0.8, 1.3), r: rnd(1, 2.2) * sz * Math.min(1.6, hh / 4) });
+    }
+    for (let i = 0; i < d.n; i++) d.h[i] *= 0.3;
+    s.icy = 0;
+  }
+  function snow(p, s, dt, A, tops) {
+    const quick = !!p.box;
+    if (cfg.edges) {
+      const d = driftOf(p, s);
+      topAt(p, d);
+      // Most of its shape in half a minute (on the little stage in a few seconds), then slowly
+      // more over the next few minutes.
+      s.age = (s.age || 0) + dt * K.spd * K.dr;
+      // Its shape (Lumps: 0 lies flat and even, 200 % in soft heaps).
+      if (d.lump !== K.lump) {
+        d.lump = K.lump;
+        const L = Math.min(1.4, K.lump);
+        for (let i = 0; i < d.n; i++) d.tg[i] = clamp(1 - 0.65 * L * (1 - d.nb[i]) + 0.16 * L * (d.ns[i] - 0.5), 0.25, 1);
+      }
+      const Hm = Math.min(snowH(), roomAbove(p)) * (quick ? 1 : 0.78 + 0.22 * ease(Math.min(1, s.age / 240))), h = d.h, n = d.n;
+      const g = 1 - Math.exp(-dt * (quick ? 0.6 : 0.09) * K.dr * (0.35 + 0.65 * Math.min(1.5, K.dens0)));
+      if (g > 0) {
+        d.cap = Hm * 1.25;
+        for (let i = 0; i < n; i++) h[i] += (d.tg[i] * Hm - h[i]) * g;
+        const k = Math.min(0.25, dt * 6) * 0.5;
+        let prev = h[0];
+        for (let i = 1; i < n - 1; i++) { const c = h[i]; h[i] = c + k * (prev + h[i + 1] - 2 * c); prev = c; }
+      }
+      frost(p, s, dt, A, quick);
+      drawDrift(p, d, A);
+      if (cfg.icicles) icicles(p, s, d, dt, A, quick);
+      if (tops) tops.push({ p, s });
+    }
+    if (s.spill.length) clumps(s.spill, dt, A);
+    if (cfg.garland && p.gar) garland(p, s, A);
+  }
+  function drawDrift(p, d, A) {
+    const n = d.n, h = d.h, bx = d.bx, tp = d.tp, ov = d.ov;
+    let i0 = 0, i1 = n - 1, top = 0;
+    while (i0 < n && !(tp[i0] > 0)) i0++;
+    while (i1 > i0 && !(tp[i1] > 0)) i1--;
+    if (i1 - i0 < 2) return;
+    for (let i = i0; i <= i1; i++) top = Math.max(top, h[i] * tp[i]);
+    if (top < 0.4) return;
+    const X = (i) => Math.min(p.x + i * DS, p.x + p.w);
+    // Under the crest the snow hangs a little over the panel's front edge (lumpy, like a
+    // cornice), which is what makes it read as a soft cap sitting on the glass, not a line.
+    const dh = clamp(K.dh, 0.4, 2), lo = (i) => bx[i] + (0.6 + h[i] * ov[i] * dh) * tp[i];
+    const ovm = top * 0.6 * dh + 0.6;
+    // Energy: the drift is drawn into a picture of its own, and that is drawn each frame; the
+    // picture is made again only when the snow has changed by a quarter of a pixel somewhere
+    // (it grows slowly, a flake lands), the panel moved, or the colours or depth changed.
+    const ox = p.x - 4, oy = Math.floor(p.y - top - 4), cw = p.w + 8, ch = Math.ceil(p.y + ovm + 6 - oy);
+    const key = ox + ',' + oy + ',' + cw + ',' + ch + ',' + p.rr + ',' + dpr;
+    let stale = !d.cv || d.key !== key || d.pal !== C || d.hc.length !== n;
+    if (!stale) for (let i = i0; i <= i1; i++) if (Math.abs(h[i] - d.hc[i]) > 0.25) { stale = true; break; }
+    if (stale) {
+      if (!d.cv) d.cv = document.createElement('canvas');
+      const W2 = Math.ceil(cw * dpr), H2 = Math.ceil(ch * dpr);
+      if (d.cv.width !== W2 || d.cv.height !== H2) { d.cv.width = W2; d.cv.height = H2; }
+      const g = d.cv.getContext('2d');
+      g.setTransform(1, 0, 0, 1, 0, 0);
+      g.clearRect(0, 0, W2, H2);
+      g.setTransform(dpr, 0, 0, dpr, -ox * dpr, -oy * dpr);
+      const crest = () => {
+        g.beginPath();
+        g.moveTo(X(i0), bx[i0]);
+        for (let i = i0; i <= i1; i++) g.lineTo(X(i), bx[i] - h[i] * tp[i]);
+      };
+      const under = () => {
+        g.beginPath();
+        g.moveTo(X(i0), bx[i0]);
+        for (let i = i0; i <= i1; i++) g.lineTo(X(i), lo(i));
+      };
+      g.lineJoin = 'round'; g.lineCap = 'round';
+      // Its soft shadow on the glass under it (in the light also a fine slate line round it,
+      // so white snow shows on white glass).
+      under();
+      g.strokeStyle = C.line ? rgba(C.line, 0.2) : 'rgba(0,0,0,.3)';
+      g.lineWidth = 5;
+      g.stroke();
+      if (C.line) {
+        crest();
+        g.strokeStyle = rgba(C.line, 0.42); g.lineWidth = 1.6;
+        g.stroke();
+        under();
+        g.strokeStyle = rgba(C.line, 0.38); g.lineWidth = 1.5;
+        g.stroke();
+      }
+      crest();
+      for (let i = i1; i >= i0; i--) g.lineTo(X(i), lo(i));
+      g.closePath();
+      const gr = g.createLinearGradient(0, p.y - top, 0, p.y + ovm);
+      gr.addColorStop(0, rgba(C.snow, 1));
+      gr.addColorStop(0.45, rgba(C.snow, 1));
+      gr.addColorStop(1, rgba(C.shade, 1));
+      g.fillStyle = gr;
+      g.fill();
+      // Its crest catches the light.
+      crest();
+      g.strokeStyle = rgba(C.crest, dark ? 0.7 : 0.95); g.lineWidth = 0.9;
+      g.stroke();
+      d.key = key; d.pal = C;
+      if (d.hc.length !== n) d.hc = new Float32Array(n);
+      d.hc.set(h);
+    }
+    ctx.globalCompositeOperation = 'source-over';
+    ctx.globalAlpha = clamp(A, 0, 1);
+    ctx.drawImage(d.cv, ox, oy, cw, ch);
+    ctx.globalAlpha = 1;
+    // Glints now and then, in the dark.
+    if (dark) {
+      ctx.globalCompositeOperation = 'lighter';
+      for (const q of d.gls) {
+        const i = clamp(q.i, i0, i1), hh = h[i] * tp[i];
+        if (hh < 1.5) continue;
+        const k = Math.pow(Math.max(0, Math.sin(rt * q.w + q.ph)), 14);
+        if (k < 0.02) continue;
+        ctx.globalAlpha = clamp(k * A, 0, 1);
+        const r = 3.4 * k + 1;
+        ctx.drawImage(sprites.twinkle, X(i) - r, bx[i] - hh * 0.75 - r, r * 2, r * 2);
+      }
+      ctx.globalAlpha = 1;
+      ctx.globalCompositeOperation = 'source-over';
+    }
+  }
+  // Round 44 — icicles hanging from the snow's front edge where it lies flat: they grow over a
+  // minute and a half (on the little stage in a few seconds), each to a length of its own, as
+  // long as the panel's first line of text leaves room; now and then a drop forms at a tip
+  // and falls.
+  function icicles(p, s, d, dt, A, quick) {
+    s.icy = Math.min(1, (s.icy || 0) + (dt * K.spd * K.dr) / (quick ? 4 : 90));
+    const k = ease(s.icy);
+    if (k < 0.02) return;
+    const sz = Math.sqrt(K.size), room = (p.tclear === undefined ? 14 : p.tclear) - 3;
+    const Lm = Math.min((9 + 6 * Math.min(2, K.dh)) * sz, room);
+    if (Lm < 2.5) return;
+    const X = (i) => Math.min(p.x + i * DS, p.x + p.w);
+    ctx.globalCompositeOperation = 'source-over';
+    ctx.lineJoin = 'round';
+    for (const q of d.ic) {
+      const i = q.i;
+      if (i < 0 || i >= d.n || !(d.tp[i] > 0.85) || d.h[i] < 1.5) continue;
+      const x = X(i), y = d.bx[i] + (0.6 + d.h[i] * d.ov[i] * clamp(K.dh, 0.4, 2)) * d.tp[i] - 1.2;
+      const l = q.L * Lm * k, w = q.w * sz * (0.6 + 0.4 * k);
+      if (l < 1 || !sprites.icicle) continue;
+      ctx.globalAlpha = clamp(A * 1.1, 0, 1);
+      ctx.drawImage(sprites.icicle, x - w, y, w * 2, l);
+      // Now and then, once it has grown, a drop at its tip falls.
+      if (k > 0.9 && dt > 0) {
+        q.drip -= dt * K.spd;
+        if (q.drip <= 0) {
+          q.drip = rnd(5, 16);
+          if (!s.drops) s.drops = [];
+          if (s.drops.length < 12) s.drops.push({ x, y: y + l, vy: 0, t: 0, r: rnd(0.8, 1.2) * sz });
+        }
+      }
+    }
+    if (s.drops && s.drops.length) {
+      for (let j = s.drops.length - 1; j >= 0; j--) {
+        const q = s.drops[j];
+        q.t += dt;
+        // (It swells at the tip for half a second, then falls.)
+        if (q.t > 0.5) { q.vy += 900 * dt; q.y += q.vy * dt; }
+        if (q.t > 1.4 || q.y > p.y + p.h) { s.drops.splice(j, 1); continue; }
+        const r = q.r * (q.t < 0.5 ? 0.4 + 1.2 * q.t : 1);
+        ctx.globalAlpha = clamp(A * (q.t > 0.9 ? (1.4 - q.t) / 0.5 : 1), 0, 1);
+        ctx.fillStyle = dark ? 'rgba(220,236,255,.9)' : 'rgba(150,176,214,.9)';
+        ctx.beginPath(); ctx.ellipse(q.x, q.y + r, r, r * (q.t > 0.5 ? 1.5 : 1.1), 0, 0, TAU); ctx.fill();
+      }
+    }
+    ctx.globalAlpha = 1;
+  }
+  // Frost in the corners of the glass, clipped to the panel: full at the bottom, smaller at the
+  // top (under the snow).
+  function frost(p, s, dt, A, quick) {
+    s.fr = Math.min(1, (s.fr || 0) + (dt * K.spd) / (quick ? 3 : 32));
+    const k = ease(s.fr);
+    if (k <= 0.01 || K.frost <= 0.01 || !sprites.frost.length) return;
+    const R = clamp(80 * Math.sqrt(K.size) * Math.sqrt(K.frost), 14, Math.min(p.w, p.h) * 0.45);
+    if (s.fv === undefined) s.fv = (Math.random() * 2) | 0;
+    ctx.save();
+    rrPath(p, 0.5);
+    ctx.clip();
+    ctx.globalCompositeOperation = dark ? 'lighter' : 'source-over';
+    ctx.globalAlpha = clamp(A * k * (dark ? 0.7 : 0.9) * Math.min(1, 0.35 + 0.65 * K.frost), 0, 1);
+    const cs = [[p.x, p.y + p.h, 1, -1, 1], [p.x + p.w, p.y + p.h, -1, -1, 0.9], [p.x, p.y, 1, 1, 0.5], [p.x + p.w, p.y, -1, 1, 0.45]];
+    for (let j = 0; j < 4; j++) {
+      const c = cs[j], z = (R * c[4] * (0.45 + 0.55 * k)) / FN;
+      ctx.setTransform(c[2] * z * dpr, 0, 0, c[3] * z * dpr, c[0] * dpr, c[1] * dpr);
+      ctx.drawImage(sprites.frost[(s.fv + j) & 1], 0, 0);
+    }
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.restore();
+  }
+  // Clumps of snow falling off a panel that moved.
+  function clumps(list, dt, A) {
+    ctx.globalCompositeOperation = C.comp;
+    for (let i = list.length - 1; i >= 0; i--) {
+      const q = list[i];
+      q.t += dt;
+      if (q.t > q.life) { list.splice(i, 1); continue; }
+      q.vy += 520 * dt; q.vx *= Math.exp(-1.5 * dt);
+      q.x += q.vx * dt; q.y += q.vy * dt;
+      ctx.globalAlpha = clamp((1 - q.t / q.life) * A, 0, 1);
+      const r = q.r * 2.4;
+      ctx.drawImage(sprites.flake, q.x - r, q.y - r, r * 2, r * 2);
+    }
+    ctx.globalAlpha = 1;
+  }
+  // The garland: a dark wire hung from the top panel's upper edge in shallow swags, a light on
+  // it every so often, each glowing and breathing at its own pace, a slow wave running along.
+  // Round 44 — a real garland's controller: a program of patterns, a new one about every 7½ s,
+  // each easing into the next: the two halves in turns, a light running along, all breathing
+  // together, colour after colour, each twinkling on its own, all flashing at once. An unlit
+  // light is dim coloured glass, never gone.
+  const PROG = 7.5, NPROG = 6;
+  const soft = (x) => ease(clamp(x, 0, 1));
+  function pattern(m, idx, c, b, t) {
+    switch (m) {
+      case 0: return soft(0.5 + 2.2 * Math.sin(t * 2.4) * (idx % 2 ? 1 : -1));
+      case 1: return Math.pow(0.5 + 0.5 * Math.sin(t * 4 - idx * 0.8), 4);
+      case 2: return 0.12 + 0.88 * ease(0.5 + 0.5 * Math.sin(t * 1.5));
+      case 3: return Math.pow(Math.max(0, Math.sin(t * 1.8 - c * 1.2566)), 2);
+      case 4: return soft(0.5 + 3 * (Math.sin(t * b.w * 4 + b.ph) + 0.35));
+      default: return soft(0.5 + 6 * Math.sin(t * 7.5));
+    }
+  }
+  function blinkLum(idx, c, b) {
+    const t = rt, m = Math.floor(t / PROG) % NPROG, f = soft((t % PROG) / 0.8);
+    const now = pattern(m, idx, c, b, t);
+    return f >= 1 ? now : pattern((m + NPROG - 1) % NPROG, idx, c, b, t) * (1 - f) + now * f;
+  }
+  function garland(p, s, A) {
+    const x0 = p.x + p.rr + 4, x1 = p.x + p.w - p.rr - 4, len = x1 - x0;
+    if (len < 60) return;
+    let bs = Math.sqrt(K.size);
+    let spans = Math.max(1, Math.round(len / (120 * bs)));
+    let sw = len / spans, sag = Math.min(7 * bs, sw * 0.1);
+    // Hung in swags, its lowest lights reach about 16 px into the panel. Where the panel's first
+    // line of text is nearer its top than that (the calendar on a phone), it runs along the top
+    // edge instead, a little smaller, its lights turned up and down in turn.
+    const flat = p.gclear !== undefined && p.gclear < 1 + sag + 8 * bs + 3;
+    if (flat) { bs *= 0.85; spans = Math.max(1, Math.round(len / (64 * bs))); sw = len / spans; sag = 1.4 * bs; }
+    const y0 = p.y + (flat ? 0.5 : 1), off = (flat ? 3.9 : 4.2) * bs;
+    const per = flat ? Math.max(2, Math.round(sw / (22 * bs))) : Math.max(2, Math.round(sw / (30 * bs)));
+    const nb = spans * per;
+    if (!s.gb || s.gb.length !== nb) {
+      s.gb = [];
+      for (let i = 0; i < nb; i++) s.gb.push({ ph: Math.random() * TAU, w: rnd(0.45, 1.2), c: i % BULBS.length });
+    }
+    ctx.globalCompositeOperation = 'source-over';
+    ctx.globalAlpha = 1;
+    ctx.strokeStyle = rgba(C.wire, C.wireA * Math.min(1, A * 1.2));
+    ctx.lineWidth = 1.1; ctx.lineCap = 'round';
+    ctx.beginPath();
+    for (let k = 0; k < spans; k++) {
+      const a = x0 + k * sw;
+      ctx.moveTo(a, y0);
+      ctx.quadraticCurveTo(a + sw / 2, y0 + 2 * sag, a + sw, y0);
+    }
+    ctx.stroke();
+    for (let k = 0, idx = 0; k < spans; k++) {
+      for (let j = 0; j < per; j++, idx++) {
+        const b = s.gb[idx], col = (cfg.warm ? WARM : BULBS)[b.c];
+        const u = (j + 0.5) / per, x = x0 + (k + u) * sw, y = y0 + 4 * sag * u * (1 - u);
+        const ang = Math.atan((4 * sag * (1 - 2 * u)) / sw) * 0.6 + (flat && idx % 2 ? Math.PI : 0);
+        const blink = cfg.blink !== false;
+        const lum = blink ? 0.06 + 0.94 * blinkLum(idx, b.c, b)
+          : (0.5 + 0.5 * ease(0.5 + 0.5 * Math.sin(rt * b.w * 2 + b.ph))) * (0.82 + 0.18 * Math.sin(rt * 1.3 - idx * 0.5));
+        const cx = x - Math.sin(ang) * off, cy = y + Math.cos(ang) * off;
+        ctx.globalCompositeOperation = dark ? 'lighter' : 'source-over';
+        ctx.globalAlpha = clamp(lum * A * (dark ? 0.75 : 0.55), 0, 1);
+        const gr = 14 * bs * (0.75 + 0.35 * lum);
+        if (lum > 0.08) ctx.drawImage((cfg.warm ? sprites.warm : sprites.bulbs)[b.c], cx - gr, cy - gr, gr * 2, gr * 2);
+        ctx.globalCompositeOperation = 'source-over';
+        ctx.globalAlpha = clamp(A * 1.25, 0, 1);
+        // (Its little cap: square to the wire, the swag's slight tilt is too small to see.)
+        ctx.fillStyle = 'rgb(58,64,60)';
+        ctx.fillRect(x - 1.25 * bs, Math.cos(ang) > 0 ? y - 0.2 : y - 1.9 * bs, 2.5 * bs, 2.1 * bs);
+        const lit = mix(col, WHITE, 0.12 + (dark ? 0.45 : 0.25) * lum);
+        ctx.fillStyle = rgba(blink ? mix(mix(col, BLACK, dark ? 0.6 : 0.32), lit, clamp(lum * 1.4, 0, 1)) : lit, 1);
+        ctx.beginPath(); ctx.ellipse(cx, cy, 2.7 * bs, 3.8 * bs, ang, 0, TAU); ctx.fill();
+        if (!dark) { ctx.strokeStyle = rgba(mix(col, BLACK, 0.45), 0.55); ctx.lineWidth = 0.7; ctx.stroke(); }
+        ctx.fillStyle = 'rgba(255,255,255,' + (blink ? 0.25 + 0.65 * lum : 0.45 + 0.45 * lum).toFixed(3) + ')';
+        ctx.beginPath(); ctx.arc(cx - 0.8 * bs, cy - 1.2 * bs, 0.75 * bs, 0, TAU); ctx.fill();
+      }
+    }
+    ctx.globalAlpha = 1;
+  }
+
+
+  // The near flakes, in front of everything: small and sharp, at different depths (nearer:
+  // bigger, faster, some of them crystals), swaying, carried by the wind and its gusts,
+  // swirling out of the pointer's way. The nearer ones that cross a panel's top may land and
+  // add to its snow. Their number follows the window's area (a phone has fewer). Settings'
+  // little stage has a few of its own, kept inside it.
+  const flakes = [], boxFlakes = new WeakMap();
+  const ptr = { x: -1e4, y: -1e4, vx: 0, vy: 0, t: -1e4 };
+  document.addEventListener('pointermove', (e) => {
+    if (kind !== 'snow') return;
+    const now = performance.now(), gap = now - ptr.t, d = Math.max(8, gap) / 1000;
+    const vx = clamp((e.clientX - ptr.x) / d, -3000, 3000), vy = clamp((e.clientY - ptr.y) / d, -3000, 3000);
+    ptr.vx = gap > 120 ? 0 : ptr.vx * 0.6 + vx * 0.4;
+    ptr.vy = gap > 120 ? 0 : ptr.vy * 0.6 + vy * 0.4;
+    ptr.x = e.clientX; ptr.y = e.clientY; ptr.t = now;
+  }, { capture: true, passive: true });
+  function respawn(f, w, h, anywhere) {
+    const z = (f.z = Math.pow(Math.random(), 1.5)), sz = Math.sqrt(K.size);
+    f.r = (0.9 + 2 * z) * sz;
+    f.vy = (15 + 40 * z) * rnd(0.85, 1.15);
+    f.cr = z > 0.72 && Math.random() < 0.45;
+    f.ex = 0; f.ey = 0;
+    f.x = Math.random() * (w + 60) - 30;
+    f.y = anywhere ? Math.random() * h : -rnd(6, 40);
+    f.a = anywhere ? 0 : 1;
+    return f;
+  }
+  function moveFlakes(list, dt, X0, Y0, w, h, tops, A, now, share) {
+    const want = Math.min(260, Math.round(((w * h) / 10000) * K.dens * share));
+    const empty = list.length === 0;
+    while (list.length < want) list.push(respawn({ ph: Math.random() * TAU, sw: rnd(0.5, 1.3), rot: Math.random() * TAU, vr: rnd(-0.9, 0.9) }, w, h, empty || list.length > want * 0.6));
+    if (list.length > want) list.length = want;
+    const sz = Math.sqrt(K.size), wind = 24 * K.wind;
+    const gust = gustAt(rt);
+    const near = now - ptr.t < 260, R = 95 * sz, R2 = R * R, px = ptr.x - X0, py = ptr.y - Y0;
+    ctx.globalCompositeOperation = C.comp;
+    for (const f of list) {
+      if (dt > 0) {
+        const y0 = f.y;
+        if (near) {
+          const dx = f.x - px, dy = f.y - py, d2 = dx * dx + dy * dy;
+          if (d2 < R2) {
+            const d = Math.sqrt(d2) + 1, q = (1 - d / R) * (1 - d / R);
+            f.ex += ((dx / d) * 700 + ptr.vx * 1.6) * q * dt;
+            f.ey += ((dy / d) * 700 + ptr.vy * 1.6) * q * dt;
+          }
+        }
+        const e = Math.exp(-1.7 * dt);
+        f.ex *= e; f.ey *= e;
+        const sway = Math.cos(rt * f.sw + f.ph) * (8 + 10 * f.z);
+        f.x += ((wind * gust * (0.45 + 0.55 * f.z) + sway) * K.spd + f.ex) * dt;
+        f.y += (f.vy * K.spd + f.ey) * dt;
+        f.rot += f.vr * dt * K.spd;
+        if (f.a < 1) f.a = Math.min(1, f.a + dt / 0.8);
+        let gone = f.y > h + 14;
+        if (tops && !gone && f.z > 0.45 && f.ey < 40) {
+          const lx = f.x + X0;
+          for (const q of tops) {
+            const p = q.p, d = q.s.dr;
+            if (!d || lx < p.x || lx > p.x + p.w) continue;
+            const i = Math.round((lx - p.x) / DS);
+            if (i < 0 || i >= d.n || !(d.tp[i] > 0.3)) continue;
+            const yl = d.bx[i] - d.h[i] * d.tp[i] - Y0;
+            if (y0 < yl && f.y >= yl) {
+              if (Math.random() < 0.2 + 0.3 * f.z) { addSnow(d, i, (0.5 + 0.7 * f.z) * sz); gone = true; }
+              break;
+            }
+          }
+        }
+        if (gone) respawn(f, w, h, false);
+        else if (f.x > w + 30) f.x -= w + 60;
+        else if (f.x < -30) f.x += w + 60;
+      }
+      const al = clamp((dark ? 0.32 + 0.58 * f.z : 0.55 + 0.45 * f.z) * A * f.a, 0, 1);
+      if (al < 0.01) continue;
+      ctx.globalAlpha = al;
+      const x = f.x + X0, y = f.y + Y0;
+      // (Crystals catch the light as they turn, in the dark; the very nearest flakes are out of
+      // focus there: big, soft and faint.)
+      if (f.cr) {
+        if (dark) ctx.globalAlpha = clamp(al * (0.75 + 0.7 * Math.pow(Math.max(0, Math.sin(f.rot * 2.3)), 10)), 0, 1);
+        const r = f.r * 3.4;
+        blit(sprites.crystal, x, y, r, r, f.rot);
+      } else if (dark && f.z > 0.92 && sprites.bokeh) {
+        ctx.globalAlpha = al * 0.32;
+        const r = f.r * 5.5;
+        ctx.drawImage(sprites.bokeh, x - r, y - r, r * 2, r * 2);
+      } else { const r = f.r * (dark ? 2.5 : 3); ctx.drawImage(sprites.flake, x - r, y - r, r * 2, r * 2); }
+    }
+    ctx.globalAlpha = 1;
+    ctx.globalCompositeOperation = 'source-over';
+  }
+  // The wind's gusts (0.2–1), slow and irregular; the flakes and the sound follow them.
+  const gustAt = (t) => 0.6 + 0.4 * Math.sin(t * 0.23) * Math.sin(t * 0.097 + 1.3);
+  // The flakes of a frame: the window's (quieter under an open sheet, none under Settings), then
+  // each little stage's, clipped to it (and to the pane it scrolls in).
+  function snowfall(dt, now, tops) {
+    if (!sprites.flake) return;
+    const me = ms * ms * (3 - 2 * ms), under = 1 - (mSet ? 1 : 0.65) * me;
+    const A = K.str * (mz >= 0 ? under : 1);
+    const app = tops.filter((q) => !q.p.box);
+    if (A > 0.003) moveFlakes(flakes, dt, 0, 0, W, H, app, A, now, 1);
+    const seen = new Set();
+    for (const p of panels) {
+      const box = p.box;
+      if (!box || seen.has(box) || !box.isConnected) continue;
+      seen.add(box);
+      const b = box.getBoundingClientRect();
+      if (b.width < 40 || b.height < 40) continue;
+      const v = p.sc && p.sc.isConnected ? p.sc.getBoundingClientRect() : null;
+      if (v && (b.bottom <= v.top || b.top >= v.bottom)) continue;
+      let list = boxFlakes.get(box);
+      if (!list) boxFlakes.set(box, (list = []));
+      ctx.save();
+      if (v) { ctx.beginPath(); ctx.rect(v.left, v.top, v.width, v.height); ctx.clip(); }
+      rrect(b.left, b.top, b.width, b.height, Math.min(p.br, b.width / 2, b.height / 2));
+      ctx.clip();
+      moveFlakes(list, dt, b.left, b.top, b.width, b.height, tops.filter((q) => q.p.box === box), K.str, now, 1.6);
+      ctx.restore();
+    }
+  }
+
   // ---- clicks ----
   const bursts = [];
   const HIT = 'button, a[href], [role="button"], [role="switch"], [role="radio"], [role="tab"], [role="menuitem"], [role="option"], [role="checkbox"], label, select, summary, .ev, .mv-chip, .fx-preview';
@@ -1408,6 +2147,19 @@ void main(){
         // Drag only (gravity hardly counts in their short life): reach goes with speed.
         const a = Math.random() * TAU, v = rnd(140, 380) * Math.sqrt(S) * C;
         bursts.push({ k: 'spark', x, y, vx: Math.cos(a) * v, vy: Math.sin(a) * v, t: 0, life: rnd(0.3, 0.65) });
+      }
+    }
+    else if (kind === 'snow') {
+      // Round 44 — a puff of snow: a soft cloud (in the dark), powder thrown up and floating
+      // down, a crystal or two spinning away.
+      if (dark) bursts.push({ k: 'poof', x, y, t: 0, life: 0.9, r: 34 * L });
+      for (let i = 0, m = n(16); i < m; i++) {
+        const a = -Math.PI / 2 + rnd(-1.4, 1.4), v = rnd(60, 190) * Math.sqrt(S) * C;
+        bursts.push({ k: 'powder', x, y, vx: Math.cos(a) * v, vy: Math.sin(a) * v, t: 0, life: rnd(1.1, 1.9), r: rnd(0.9, 2) * Math.sqrt(S) * rC, cr: false });
+      }
+      for (let i = 0, m = Math.max(1, Math.round(2 * nC)); i < m; i++) {
+        const a = Math.random() * TAU, v = rnd(50, 110) * Math.sqrt(S) * C;
+        bursts.push({ k: 'powder', x, y, vx: Math.cos(a) * v, vy: Math.sin(a) * v - 40 * C, t: 0, life: rnd(1.4, 2.2), r: rnd(2.4, 3.4) * Math.sqrt(S) * rC, cr: true, rot: Math.random() * TAU, vr: rnd(-3, 3) });
       }
     }
     if (bursts.length > 400) bursts.splice(0, bursts.length - 400);
@@ -1538,6 +2290,25 @@ void main(){
           }
           break;
         }
+        case 'poof': {
+          ctx.globalCompositeOperation = C.comp;
+          const r = b.r * (0.35 + 0.65 * (1 - Math.pow(1 - k, 2.4)));
+          ctx.globalAlpha = clamp((1 - k) * 0.5 * A, 0, 1);
+          ctx.drawImage(sprites.flake, b.x - r, b.y - r, r * 2, r * 2);
+          ctx.globalAlpha = 1;
+          break;
+        }
+        case 'powder': {
+          ctx.globalCompositeOperation = C.comp;
+          const drag = Math.exp(-2.4 * dt);
+          b.vx *= drag; b.vy = b.vy * drag + 90 * dt;
+          b.x += b.vx * dt; b.y += b.vy * dt;
+          ctx.globalAlpha = clamp(Math.min(1, (1 - k) * 2.2) * Math.min(1, k * 14 + 0.3) * A, 0, 1);
+          if (b.cr) { b.rot += b.vr * dt; const R = b.r * 3; blit(sprites.crystal, b.x, b.y, R, R, b.rot); }
+          else { const R = b.r * 2.6; ctx.drawImage(sprites.flake, b.x - R, b.y - R, R * 2, R * 2); }
+          ctx.globalAlpha = 1;
+          break;
+        }
         case 'spark': {
           ctx.globalCompositeOperation = C.comp;
           const drag = Math.exp(-3.5 * dt);
@@ -1603,10 +2374,101 @@ void main(){
     prevBlank = !fresh;
   }
 
+  // ---- the sound of snow (Round 44) ----
+  // Off unless chosen (Settings → Effects → Sound). A quiet hush: five seconds of pink noise
+  // made once (each ear its own) and looped by the audio thread, through a low "wind" band
+  // that swells and opens with the gusts and a faint high band, the flakes. Its own
+  // AudioContext, which runs only while the snow does with the sound on: it fades out and is
+  // suspended (the audio device may sleep) when the window is hidden, the effects rest (three
+  // minutes untouched), in Battery saver or with reduced motion, or the sound is turned off,
+  // and is closed after three minutes unused. A browser lets sound start only after a press:
+  // the next press anywhere starts it then.
+  const snd = { c: null, g: null, lp: null, wg: null, hg: null, t: 0, off: 0, end: 0 };
+  let gest = false;
+  const sndWant = () => kind === 'snow' && !!cfg.sound && !blocked() && !resting() && napGoal === 1;
+  function sndMake() {
+    const AC = window.AudioContext || window.webkitAudioContext;
+    if (!AC) return false;
+    let c;
+    try { c = new AC({ latencyHint: 'playback' }); } catch (e) { return false; }
+    const sr = c.sampleRate, n = Math.round(sr * 5), x = Math.round(sr * 0.5), buf = c.createBuffer(2, n, sr);
+    for (let ch = 0; ch < 2; ch++) {
+      // Pink noise (Paul Kellet's filter), its last half second faded into its first: no seam.
+      const d = new Float32Array(n + x);
+      let b0 = 0, b1 = 0, b2 = 0, b3 = 0, b4 = 0, b5 = 0, b6 = 0;
+      for (let i = 0; i < n + x; i++) {
+        const w = Math.random() * 2 - 1;
+        b0 = 0.99886 * b0 + w * 0.0555179; b1 = 0.99332 * b1 + w * 0.0750759; b2 = 0.969 * b2 + w * 0.153852;
+        b3 = 0.8665 * b3 + w * 0.3104856; b4 = 0.55 * b4 + w * 0.5329522; b5 = -0.7616 * b5 - w * 0.016898;
+        d[i] = (b0 + b1 + b2 + b3 + b4 + b5 + b6 + w * 0.5362) * 0.11;
+        b6 = w * 0.115926;
+      }
+      const o = buf.getChannelData(ch);
+      o.set(d.subarray(0, n));
+      for (let i = 0; i < x; i++) { const a = ((i + 0.5) / x) * (Math.PI / 2); o[i] = d[i] * Math.sin(a) + d[n + i] * Math.cos(a); }
+    }
+    const src = c.createBufferSource();
+    src.buffer = buf; src.loop = true;
+    const hp = c.createBiquadFilter(); hp.type = 'highpass'; hp.frequency.value = 110;
+    const lp = c.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 600; lp.Q.value = 0.3;
+    const wg = c.createGain(); wg.gain.value = 0.6;
+    const hi = c.createBiquadFilter(); hi.type = 'bandpass'; hi.frequency.value = 5200; hi.Q.value = 0.7;
+    const hg = c.createGain(); hg.gain.value = 0.08;
+    const g = c.createGain(); g.gain.value = 0;
+    src.connect(hp); hp.connect(lp); lp.connect(wg); wg.connect(g);
+    src.connect(hi); hi.connect(hg); hg.connect(g);
+    g.connect(c.destination);
+    src.start();
+    Object.assign(snd, { c, g, lp, wg, hg });
+    return true;
+  }
+  function sndTick(now, force) {
+    const want = sndWant();
+    if (!snd.c) {
+      if (!want || !gest || !sndMake()) return;
+      force = true;
+    }
+    if (!force && now - snd.t < 200) return;
+    snd.t = now;
+    const c = snd.c, at = c.currentTime;
+    if (want) {
+      if (snd.off) { clearTimeout(snd.off); snd.off = 0; }
+      if (snd.end) { clearTimeout(snd.end); snd.end = 0; }
+      if (c.state === 'suspended') c.resume().catch(() => {});
+      const gu = gustAt(rt), w = Math.min(2, K.wind);
+      snd.g.gain.setTargetAtTime(0.45 * K.vol, at, 0.8);
+      snd.wg.gain.setTargetAtTime((0.3 + 0.7 * gu) * (0.45 + 0.3 * w), at, 0.5);
+      snd.lp.frequency.setTargetAtTime(340 + 700 * gu * (0.55 + 0.25 * w), at, 0.6);
+      snd.hg.gain.setTargetAtTime(0.09 * (0.4 + 0.6 * Math.min(1.5, K.dens0)), at, 0.8);
+    } else if (c.state === 'running' && !snd.off) {
+      snd.g.gain.setTargetAtTime(0, at, 0.25);
+      snd.off = setTimeout(() => {
+        snd.off = 0;
+        if (sndWant() || !snd.c) return;
+        snd.c.suspend().catch(() => {});
+        snd.end = setTimeout(() => {
+          snd.end = 0;
+          if (sndWant() || !snd.c) return;
+          snd.c.close().catch(() => {});
+          Object.assign(snd, { c: null, g: null, lp: null, wg: null, hg: null });
+        }, 180000);
+      }, 1500);
+    }
+  }
+  const sndGesture = () => {
+    gest = true;
+    if (!sndWant()) return;
+    if (snd.c && snd.c.state === 'suspended') snd.c.resume().catch(() => {});
+    sndTick(performance.now(), true);
+  };
+  document.addEventListener('pointerdown', sndGesture, { capture: true, passive: true });
+  document.addEventListener('keydown', sndGesture, { capture: true, passive: true });
+
   // ---- the loop ----
   const blocked = () => kind === 'off' || root.classList.contains('low-power') || !!(reduce && reduce.matches);
   const resting = () => document.hidden || root.classList.contains('idle');
-  const ambient = () => cfg.edges || cfg.back;
+  // (Round 44: snow's flakes in front and its garland count too.)
+  const ambient = () => cfg.edges || cfg.back || (kind === 'snow' && (K.dens0 > 0 || cfg.garland));
   // Round 19 — the sidebar slides in or out (style.css, "sb-main-*"): the panels move on the
   // compositor at the display's own rate, which this canvas (about 30 frames a second) would
   // trail behind, a step at a time. What lives along the edges fades out for the move
@@ -1730,6 +2592,7 @@ void main(){
       if (fieldOk && !field.classList.contains('on')) field.classList.add('on');
     } else if (field.classList.contains('on')) field.classList.remove('on');
     paint(dt, now, rdt);
+    if (kind === 'snow' || snd.c) sndTick(now, false);
     // Round 26 — during a theme switch's crossfade, the same again in the old colours, onto the
     // ghost (dt 0: nothing moves on twice; see `glide`).
     if (xf && xf.live) {
@@ -1785,7 +2648,9 @@ void main(){
     const sliding = held || holdK < 1;
     let xb = -Infinity, xr = Infinity;
     const yb = [];
-    if (cfg.edges && sliding) for (const p of panels) {
+    // (Round 44: the garland lives on a panel too.)
+    const edgesOn = cfg.edges || (kind === 'snow' && cfg.garland), tops = [];
+    if (edgesOn && sliding) for (const p of panels) {
       const f = p.el.__sbFx || (pstate.get(p.el) || {}).fx;
       if (!f) continue;
       if (!f.ig) { xb = Math.max(xb, f.s[0], f.e[0]); continue; }
@@ -1797,7 +2662,7 @@ void main(){
     }
     const banded = xb > -Infinity || xr < Infinity || yb.length > 0;
     if (!banded && lay && lay.width) { lay.width = 0; lay.height = 0; }
-    if (cfg.edges && (holdK > 0 || banded)) {
+    if (edgesOn && (holdK > 0 || banded)) {
       const base = ctx;
       if (banded) ctx = layer();
       let zTop = -Infinity;
@@ -1849,6 +2714,7 @@ void main(){
         ctx.globalCompositeOperation = C.comp;
         if (kind === 'water') water(p, s, dt, A);
         else if (kind === 'magic') magic(p, s, dt, A);
+        else if (kind === 'snow') snow(p, s, dt, A, tops);
         else storm(p, s, dt, A);
         if (clipped) ctx.restore();
         ctx.globalCompositeOperation = 'source-over';
@@ -1895,6 +2761,7 @@ void main(){
         ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
       }
     }
+    if (kind === 'snow') snowfall(dt, now, tops);
     drawBursts(rdt);
   }
 
@@ -1910,6 +2777,7 @@ void main(){
 
   function update() {
     applyQuality();
+    sndTick(performance.now(), true);
     if (blocked()) {
       if (raf) { cancelAnimationFrame(raf); raf = 0; }
       endXf();
@@ -1918,6 +2786,7 @@ void main(){
       if (heldCv) heldCv.remove();
       bursts.length = 0;
       ripples.length = 0;
+      flakes.length = 0;
       pcache = new WeakMap();
       return;
     }
@@ -2085,7 +2954,8 @@ void main(){
         str: clamp((c.strength || 100) / 100, 0.1, 2), spd: clamp((c.speed || 100) / 100, 0.25, 2), size: clamp((c.size || 100) / 100, 0.5, 2),
         dens0: pc(c.density, 100, 0, 2), dens: 1, click: pc(c.click_size, 70, 0.25, 2), back: pc(c.back_strength, 100, 0.1, 2),
         edge: pc(c.edge_width, 100, 0.5, 2), rain: pc(c.rain, 100, 0, 2), smoke: pc(c.smoke, 100, 0.25, 2), tend: pc(c.tendrils, 100, 0.25, 2),
-        fl: pc(c.flash_rate, 100, 0.25, 2.5),
+        fl: pc(c.flash_rate, 100, 0.25, 2.5), wind: pc(c.wind, 100, 0, 2),
+        dh: pc(c.drift, 100, 0.25, 2), dr: pc(c.drift_rate, 100, 0.25, 2.5), lump: pc(c.lumps, 100, 0, 2), frost: pc(c.frost, 100, 0, 2), vol: pc(c.volume, 100, 0.1, 2),
       };
       applyQuality();
       // More lightning asked for: the next flash comes soon, not after the old long wait.
@@ -2099,6 +2969,7 @@ void main(){
         bursts.length = 0;
         ripples.length = 0;
         fallbackPuffs.length = 0;
+        flakes.length = 0;
         refreshAt = 0;
         fieldAt = 0;
         pcache = new WeakMap();
@@ -2142,6 +3013,8 @@ void main(){
     },
     // For a quick look in the browser: the level drawn at now.
     level: () => Q,
+    // (Round 44 — for checks: the snow sound's state, 'none' while it has none.)
+    sound: () => (snd.c ? snd.c.state + ' ' + snd.g.gain.value.toFixed(3) : 'none'),
   };
   let sampleTimer = 0;
   readTheme();

@@ -1,7 +1,6 @@
 <!doctype html>
 <!-- The installer's header picture (top right of the Options, Installing and Uninstall pages).
      render.py turns this page into header.bmp; see its notes. 150 x 57 CSS px, rendered at 3x.
-     ?icon=light shows the light app icon instead of the dark one.
      The left edge must end in the plain background colour (#060914): the header beside it is
      painted in exactly that colour, and the installer keeps the picture's right edge at the
      window's edge and may crop or pad the left (installer.nsi, SmoothImage). -->
@@ -16,7 +15,7 @@
   .w1 { left: 80px; top: -36px; width: 90px; height: 70px; background: #0B5BD6; opacity: .66; }
   .w2 { left: 100px; top: 24px; width: 80px; height: 60px; background: #5B3FE0; opacity: .5; }
   .edge { position: absolute; inset: 0; background: linear-gradient(270deg, rgba(6, 9, 20, 0) 30%, rgba(6, 9, 20, .85) 55%, #060914 70%); }
-  .icon { position: absolute; left: 97px; top: 6px; width: 45px; height: 45px; filter: drop-shadow(0 3px 6px rgba(0, 0, 0, .5)); }
+  .icon { position: absolute; left: 101px; top: 10px; width: 37px; height: 37px; filter: drop-shadow(0 3px 6px rgba(0, 0, 0, .5)); }
   .grain { position: absolute; inset: 0; width: 100%; height: 100%; mix-blend-mode: overlay; opacity: .2; -webkit-mask-image: linear-gradient(270deg, #000 34%, transparent 66%); mask-image: linear-gradient(270deg, #000 34%, transparent 66%); }
 </style>
 </head>
@@ -25,11 +24,8 @@
   <div class="wash w1"></div>
   <div class="wash w2"></div>
   <div class="edge"></div>
-  <img class="icon" id="icon" alt="" src="../../../assets/icon/icon-dark.svg">
+  <img class="icon" id="icon" alt="" src="../../../assets/icon/mark.svg">
   <svg class="grain" xmlns="http://www.w3.org/2000/svg"><filter id="n"><feTurbulence type="fractalNoise" baseFrequency="1.1" numOctaves="2" seed="5" stitchTiles="stitch"/><feColorMatrix type="saturate" values="0"/></filter><rect width="100%" height="100%" filter="url(#n)"/></svg>
 </div>
-<script>
-  if (new URLSearchParams(location.search).get('icon') === 'light') document.getElementById('icon').src = '../../../assets/icon/icon.svg';
-</script>
 </body>
 </html>

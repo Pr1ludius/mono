@@ -368,6 +368,14 @@ pub fn WidgetRoot() -> Element {
                 div { class: "grain" }
             }
             div { class: "w-card glass",
+                // Round 44 — Windows: no system title bar, so the widget brings its own ✕.
+                if crate::platform::OWN_CAPTION {
+                    button { class: "cap-btn cap-close w-close", title: "{t.win_close}", aria_label: "{t.win_close}",
+                        onmousedown: move |e| e.stop_propagation(),
+                        onclick: move |_| crate::platform::caption(crate::platform::Caption::Close),
+                        span { class: "cap-ic", "\u{E8BB}" }
+                    }
+                }
                 header { class: "w-head",
                     div { class: "w-daynum", "{day_num}" }
                     div { class: "w-date",

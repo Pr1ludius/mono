@@ -107,7 +107,9 @@ pub fn Toolbar() -> Element {
                 // Keyed dynamic child: remounts on navigation so the title fades in again.
                 {rsx! {
                     div { class: "tb-title", key: "{seq}",
-                        onmousedown: move |_| crate::platform::drag_window(),
+                        // (Windows: the page moves the window from here once the pointer moves,
+                        // so a double-click can maximize; desktop.rs `TITLE_BAR_WIN_JS`.)
+                        onmousedown: move |_| if !crate::platform::OWN_CAPTION { crate::platform::drag_window() },
                         h1 { "{title}" if !light.is_empty() { span { class: "tb-light", " {light}" } } }
                         if !sub.is_empty() { span { class: "tb-sub", "{sub}" } }
                     }
@@ -254,7 +256,32 @@ pub fn Toolbar() -> Element {
                     onclick: move |_| app.with_ui(|u| u.settings = true),
                     Icon { i: I::Gear, size: 18.0 }
                 }
+                if crate::platform::OWN_CAPTION {
+                    CaptionButtons {}
+                }
             }
+        }
+    }
+}
+
+/// Round 44 — Windows: the window's — ▢ ✕ at the right end of the toolbar, which is the
+/// window's title bar there (no system one). Drawn with Windows' own icon font (Segoe Fluent
+/// Icons on Windows 11, Segoe MDL2 Assets on 10), so they look like every window's; ▢ turns
+/// into "restore" while the window is maximized (html.maximized, style.css "Round 44").
+#[component]
+pub fn CaptionButtons() -> Element {
+    use crate::platform::{caption, Caption};
+    let t = use_app().t();
+    rsx! {
+        div { class: "win-caps",
+            button { class: "cap-btn", title: "{t.win_minimize}", aria_label: "{t.win_minimize}",
+                onclick: move |_| caption(Caption::Minimize), span { class: "cap-ic", "\u{E921}" } }
+            button { class: "cap-btn cap-max", title: "{t.win_maximize}", aria_label: "{t.win_maximize}",
+                onclick: move |_| caption(Caption::Maximize), span { class: "cap-ic", "\u{E922}" } }
+            button { class: "cap-btn cap-restore", title: "{t.win_restore}", aria_label: "{t.win_restore}",
+                onclick: move |_| caption(Caption::Maximize), span { class: "cap-ic", "\u{E923}" } }
+            button { class: "cap-btn cap-close", title: "{t.win_close}", aria_label: "{t.win_close}",
+                onclick: move |_| caption(Caption::Close), span { class: "cap-ic", "\u{E8BB}" } }
         }
     }
 }

@@ -795,6 +795,7 @@ pub fn ambient_file(file: &str) -> Option<std::path::PathBuf> {
     let name = format!("{file}.m4a");
     let exe = std::env::current_exe().ok()?;
     let dir = exe.parent()?;
+    #[cfg_attr(not(any(target_os = "macos", debug_assertions)), allow(unused_mut))]
     let mut places = vec![dir.join("ambient").join(&name)];
     #[cfg(target_os = "macos")]
     places.insert(0, dir.parent()?.join("Resources").join("ambient").join(&name));
@@ -1010,6 +1011,27 @@ pub fn save(data: &Data) -> bool {
 pub fn drag_window() {
     #[cfg(feature = "desktop")]
     dioxus::desktop::window().drag();
+}
+
+/// Round 44 — the Windows app has no system title bar: its toolbar is the title bar and shows
+/// Mono's own window buttons (ui/toolbar.rs `CaptionButtons`, the widget's ✕). On a Mac and
+/// on the web, never.
+pub const OWN_CAPTION: bool = cfg!(all(windows, feature = "desktop"));
+
+/// One of the window buttons (Windows, see [`OWN_CAPTION`]).
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Caption {
+    Minimize,
+    /// Maximize, or restore a maximized window.
+    Maximize,
+    Close,
+}
+
+pub fn caption(c: Caption) {
+    #[cfg(all(windows, feature = "desktop"))]
+    crate::desktop::caption(c);
+    #[cfg(not(all(windows, feature = "desktop")))]
+    let _ = c;
 }
 
 /// The operating system / browser language (BCP-47-ish tag), if known.

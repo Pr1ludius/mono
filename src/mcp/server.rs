@@ -31,7 +31,8 @@ const META_SERVER: &str = "io.modelcontextprotocol/serverInfo";
 const INSTRUCTIONS: &str = "Mono is the user's calendar (and to-do list) app on this computer. \
 Times are wall-clock times in the user's time zone (every answer gives time_zone and now), written ISO 8601 without an offset: 2026-11-21T14:30; all-day events use dates, and their end is the last day. \
 Find events with list_events (a range) or search_events (words); each has an id, and a repeating event's occurrence also a date — pass both to change or delete just that occurrence. \
-Calendars that follow a subscription, the public holidays and calendars shared read-only can't be changed. \
+Calendars that follow a subscription, the public holidays and calendars shared read-only can't be changed; two calendars may share a name, then name them by id. \
+create_events adds many events in one call. An all-day event's reminder on its own day is remind_at [\"09:00\"]. \
 Every change shows in Mono at once and the user can undo it there.";
 
 fn versions() -> Vec<&'static str> {

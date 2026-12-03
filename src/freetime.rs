@@ -631,6 +631,7 @@ mod tests {
             priority: Priority::None,
             reminder: None,
             more_reminders: vec![],
+            day_reminders: vec![],
         }
     }
     fn data() -> (Data, Id) {

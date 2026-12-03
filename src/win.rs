@@ -228,14 +228,8 @@ pub fn system_time_zone() -> Option<String> {
 }
 
 // ---------------------------------------------------------------------------
-// The light app icon (for a light taskbar)
+// The system's look
 // ---------------------------------------------------------------------------
-
-/// The light variant of the app icon (PNG images, 16 to 256 px; see assets/icon/make_ico.py).
-/// Mono.exe's own icon resource is the dark one, MonoDark.ico (build.rs); this one is carried
-/// inside for the windows' taskbar buttons while the taskbar is light (src/desktop.rs,
-/// `adapt_taskbar_icon`).
-const LIGHT_ICO: &[u8] = include_bytes!("../assets/icon/Mono.ico");
 
 /// Do apps use dark mode? Settings → Personalization → Colors → "Choose your default app
 /// mode": `AppsUseLightTheme` = 0. Unknown counts as light.
@@ -258,53 +252,6 @@ pub fn apps_are_dark() -> bool {
     read.is_ok() && value == 0
 }
 
-/// Is the taskbar dark? Settings → Personalization → Colors → "Choose your mode" (the
-/// Windows mode): `SystemUsesLightTheme` = 0. Unknown counts as dark: the windows then keep
-/// Mono.exe's own icon (the value is missing on Windows 10 before 1903, where the taskbar is
-/// always dark).
-#[cfg(windows)]
-pub fn taskbar_is_dark() -> bool {
-    use windows::Win32::System::Registry::{RegGetValueW, HKEY_CURRENT_USER, RRF_RT_REG_DWORD};
-    let mut value = 1u32;
-    let mut len = std::mem::size_of::<u32>() as u32;
-    let read = unsafe {
-        RegGetValueW(
-            HKEY_CURRENT_USER,
-            w!("Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize"),
-            w!("SystemUsesLightTheme"),
-            RRF_RT_REG_DWORD,
-            None,
-            Some(&mut value as *mut u32 as *mut core::ffi::c_void),
-            Some(&mut len),
-        )
-    };
-    read.is_err() || value == 0
-}
-
-/// The light icon's PNG image for an icon of `px` × `px` pixels.
-pub fn light_icon_png(px: u32) -> Option<&'static [u8]> {
-    ico_image(LIGHT_ICO, px)
-}
-
-/// From an .ico file: the smallest image at least `px` wide (or else the largest), as stored
-/// (here always PNG). The file is an ICONDIR (0, type 1, count) followed by 16-byte entries:
-/// width (0 = 256), height, …, then the image's size and offset at bytes 8 and 12.
-fn ico_image(ico: &[u8], px: u32) -> Option<&[u8]> {
-    if ico.get(..4)? != [0, 0, 1, 0] {
-        return None;
-    }
-    let count = u16::from_le_bytes([ico[4], *ico.get(5)?]) as usize;
-    let images = (0..count).filter_map(|i| {
-        let e = ico.get(6 + 16 * i..22 + 16 * i)?;
-        let width = if e[0] == 0 { 256 } else { u32::from(e[0]) };
-        let len = u32::from_le_bytes(e[8..12].try_into().ok()?) as usize;
-        let at = u32::from_le_bytes(e[12..16].try_into().ok()?) as usize;
-        Some((width, ico.get(at..at.checked_add(len)?)?))
-    });
-    // Large enough first, then the closest size.
-    images.min_by_key(|(w, _)| (*w < px, w.abs_diff(px))).map(|(_, data)| data)
-}
-
 // ---------------------------------------------------------------------------
 // Links
 // ---------------------------------------------------------------------------
@@ -322,6 +269,62 @@ pub fn open_url(url: &str) {
     unsafe {
         ShellExecuteW(None, w!("open"), &HSTRING::from(url), PCWSTR::null(), PCWSTR::null(), SW_SHOWNORMAL);
     }
+}
+
+// ---------------------------------------------------------------------------
+// Round 44 — the window without Windows' title bar
+// ---------------------------------------------------------------------------
+//
+// Mono's windows have no system title bar on Windows (like Telegram's): the toolbar is the
+// title bar and carries its own — ▢ ✕ (src/ui/toolbar.rs, `CaptionButtons`). tao keeps the
+// window's shadow and its invisible resize borders on the left, right and bottom; the page
+// handles the top edge (desktop.rs, `TITLE_BAR_WIN_JS`).
+
+/// Round corners on Windows 11, as a window with a title bar has them (Windows 10 ignores the
+/// request: square corners there, as every window has).
+#[cfg(windows)]
+pub fn round_corners(hwnd: isize) {
+    // dwmapi.h, declared here like GetSystemPowerStatus below: one call, no extra crate feature.
+    #[link(name = "dwmapi")]
+    extern "system" {
+        fn DwmSetWindowAttribute(hwnd: isize, attribute: u32, value: *const core::ffi::c_void, size: u32) -> i32;
+    }
+    const DWMWA_WINDOW_CORNER_PREFERENCE: u32 = 33;
+    const DWMWCP_ROUND: u32 = 2;
+    let pref = DWMWCP_ROUND;
+    // SAFETY: a DWORD attribute read during the call; a failure (Windows 10) changes nothing.
+    unsafe {
+        DwmSetWindowAttribute(hwnd, DWMWA_WINDOW_CORNER_PREFERENCE, (&pref as *const u32).cast(), 4);
+    }
+}
+
+/// The ✕ button: the same message the system's ✕ sends, so closing goes through exactly
+/// the same path (saving, hiding to the tray when its icon is on, quitting otherwise).
+#[cfg(windows)]
+pub fn request_close(hwnd: isize) {
+    use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
+    use windows::Win32::UI::WindowsAndMessaging::{PostMessageW, WM_CLOSE};
+    // SAFETY: posting a message to our own window.
+    unsafe {
+        let _ = PostMessageW(Some(HWND(hwnd as _)), WM_CLOSE, WPARAM(0), LPARAM(0));
+    }
+}
+
+/// The page's name for a stretch of the top edge ("n", "nw", "ne") → the side to resize.
+pub fn top_edge(name: &str) -> Option<TopEdge> {
+    match name {
+        "n" => Some(TopEdge::Top),
+        "nw" => Some(TopEdge::TopLeft),
+        "ne" => Some(TopEdge::TopRight),
+        _ => None,
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum TopEdge {
+    Top,
+    TopLeft,
+    TopRight,
 }
 
 // ---------------------------------------------------------------------------
@@ -369,6 +372,15 @@ mod tests {
     use super::*;
 
     #[test]
+    fn top_edge_names() {
+        assert_eq!(top_edge("n"), Some(TopEdge::Top));
+        assert_eq!(top_edge("nw"), Some(TopEdge::TopLeft));
+        assert_eq!(top_edge("ne"), Some(TopEdge::TopRight));
+        assert_eq!(top_edge("s"), None);
+        assert_eq!(top_edge(""), None);
+    }
+
+    #[test]
     fn power_line_status() {
         assert_eq!(on_battery_from(0), Some(true));
         assert_eq!(on_battery_from(1), Some(false));
@@ -389,30 +401,33 @@ mod tests {
         (u32::from_be_bytes(png[16..20].try_into().unwrap()), u32::from_be_bytes(png[20..24].try_into().unwrap()))
     }
 
-    #[test]
-    fn light_icon_has_a_fitting_png_for_each_size() {
-        for (want, got) in [(16, 16), (24, 24), (30, 32), (32, 32), (40, 40), (48, 48), (60, 64), (100, 128), (256, 256), (400, 256), (1, 16)] {
-            let png = light_icon_png(want).expect("an image");
-            assert_eq!(png_size(png), (got, got), "for {want} px");
+    /// From an .ico file: the image `px` wide, as stored (here always PNG). The file is an
+    /// ICONDIR (0, type 1, count) followed by 16-byte entries: width (0 = 256), height, …, then
+    /// the image's size and offset at bytes 8 and 12.
+    fn ico_image(ico: &[u8], px: u32) -> Option<&[u8]> {
+        if ico.get(..4)? != [0, 0, 1, 0] {
+            return None;
         }
-        assert!(ico_image(b"not an icon", 32).is_none());
-        assert!(ico_image(&LIGHT_ICO[..40], 32).is_none());
+        let count = u16::from_le_bytes([ico[4], *ico.get(5)?]) as usize;
+        (0..count).find_map(|i| {
+            let e = ico.get(6 + 16 * i..22 + 16 * i)?;
+            let width = if e[0] == 0 { 256 } else { u32::from(e[0]) };
+            let len = u32::from_le_bytes(e[8..12].try_into().ok()?) as usize;
+            let at = u32::from_le_bytes(e[12..16].try_into().ok()?) as usize;
+            (width == px).then(|| ico.get(at..at.checked_add(len)?)).flatten()
+        })
     }
 
-    /// Mono.exe's icon resource (build.rs) and the icon carried inside for a light taskbar
-    /// must be the two variants, never the same file twice, and hold the same sizes: the
-    /// taskbar button then changes its colours only, whichever size Windows asks for.
+    /// Mono.exe's icon (build.rs embeds the file named there; assets/icon/make_ico.py) holds a
+    /// PNG for every size Windows asks for, so it never scales one itself.
     #[test]
-    fn light_and_dark_icons_hold_the_same_sizes() {
-        const DARK_ICO: &[u8] = include_bytes!("../assets/icon/MonoDark.ico");
-        // The file build.rs embeds is the dark one named here.
+    fn app_icon_holds_every_size() {
+        const ICO: &[u8] = include_bytes!("../assets/icon/MonoDark.ico");
         assert!(include_str!("../build.rs").contains(r#"const APP_ICON: &str = "MonoDark.ico";"#));
-        assert_ne!(LIGHT_ICO, DARK_ICO);
         for px in [16, 20, 24, 32, 40, 48, 64, 128, 256] {
-            let (light, dark) = (ico_image(LIGHT_ICO, px).expect("light"), ico_image(DARK_ICO, px).expect("dark"));
-            assert_eq!(png_size(light), (px, px), "light, {px} px");
-            assert_eq!(png_size(dark), (px, px), "dark, {px} px");
-            assert_ne!(light, dark, "{px} px");
+            assert_eq!(png_size(ico_image(ICO, px).expect("an image")), (px, px), "{px} px");
         }
+        assert!(ico_image(b"not an icon", 32).is_none());
+        assert!(ico_image(&ICO[..40], 32).is_none());
     }
 }

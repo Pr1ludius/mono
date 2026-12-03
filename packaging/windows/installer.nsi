@@ -51,9 +51,9 @@ RequestExecutionLevel user
 !define WEBVIEW2_URL "https://go.microsoft.com/fwlink/p/?LinkId=2124703"
 !define WEBVIEW2_PAGE "https://developer.microsoft.com/microsoft-edge/webview2/"
 
-; The icon of Mono-Windows-Setup.exe and of "Uninstall Mono.exe". For the dark icon, put
-; MonoDark.ico here: this line is the only place. The shortcuts and Settings -> Apps show
-; Mono.exe's own icon, the one build.rs puts into it, so they always match the app.
+; The icon of Mono-Windows-Setup.exe and of "Uninstall Mono.exe": the app's own icon file,
+; the one build.rs puts into Mono.exe (one look for light and dark since Round 44; the name
+; stays). The shortcuts and Settings -> Apps show Mono.exe's own icon, so they always match.
 !define APP_ICON "..\..\assets\icon\MonoDark.ico"
 
 ; The look: the website's dark colours. The two pictures in art\ end in ART_BG at the edge

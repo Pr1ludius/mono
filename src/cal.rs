@@ -308,6 +308,7 @@ mod tests {
             priority: Default::default(),
             reminder: None,
             more_reminders: vec![],
+            day_reminders: vec![],
         }
     }
     fn d(y: i32, m: u32, dd: u32) -> NaiveDate {

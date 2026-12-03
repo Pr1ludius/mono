@@ -1180,6 +1180,7 @@ fn csv_event(row: &[String], cols: &Columns, day_first: bool, now: NaiveDateTime
         priority: priority_word(cell(row, cols, Field::Priority)),
         reminder,
         more_reminders: vec![],
+        day_reminders: vec![],
     })
 }
 
@@ -2204,6 +2205,7 @@ Plain line 1h\n";
                 priority: Default::default(),
                 reminder: None,
                 more_reminders: vec![],
+                day_reminders: vec![],
             });
         }
         let ics = crate::ics::export_ics(&data);

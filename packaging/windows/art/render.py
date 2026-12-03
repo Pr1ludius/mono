@@ -2,9 +2,8 @@
 """Render the Windows installer's two pictures, side.bmp and header.bmp, from side.html and
 header.html in this folder.
 
-    python3 packaging/windows/art/render.py                # both, with the dark app icon
-    python3 packaging/windows/art/render.py --icon light   # with the light app icon
-    python3 packaging/windows/art/render.py --png DIR      # also keep the PNG renders in DIR
+    python3 packaging/windows/art/render.py             # both
+    python3 packaging/windows/art/render.py --png DIR   # also keep the PNG renders in DIR
 
 Needs macOS: Google Chrome (or CHROME=/path/to/chrome) draws the pages without a window,
 `sips` turns the PNG into a BMP, and this script rewrites that BMP the way NSIS wants it.
@@ -71,11 +70,11 @@ def check_bmp(path, width, height):
         sys.exit(f'{path}: not the BMP NSIS needs: header {hsize} bytes, {w} x {h}, {bpp} bpp, compression {compression}, {len(d)} bytes')
 
 
-def render(name, icon, tmp, png_dir):
+def render(name, tmp, png_dir):
     css_w, css_h = PICTURES[name]
     width, height = css_w * SCALE, css_h * SCALE
     png = os.path.join(tmp, name + '.png')
-    url = 'file://' + os.path.join(HERE, name + '.html') + ('?icon=light' if icon == 'light' else '')
+    url = 'file://' + os.path.join(HERE, name + '.html')
     subprocess.run([CHROME, '--headless=new', '--user-data-dir=' + os.path.join(tmp, 'profile'), '--mute-audio', '--no-first-run',
                     '--hide-scrollbars', f'--force-device-scale-factor={SCALE}', f'--window-size={css_w},{css_h}',
                     '--default-background-color=060914ff', '--virtual-time-budget=2000', '--screenshot=' + png, url],
@@ -96,7 +95,6 @@ def render(name, icon, tmp, png_dir):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split('\n')[0])
-    ap.add_argument('--icon', choices=('dark', 'light'), default='dark', help='which app icon the pictures show (default: dark)')
     ap.add_argument('--png', metavar='DIR', help='also keep the PNG renders in DIR')
     args = ap.parse_args()
     if not os.path.exists(CHROME):
@@ -104,7 +102,7 @@ def main():
     tmp = tempfile.mkdtemp(prefix='mono-installer-art-')
     try:
         for name in PICTURES:
-            render(name, args.icon, tmp, args.png)
+            render(name, tmp, args.png)
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
 
