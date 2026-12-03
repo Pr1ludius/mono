@@ -265,9 +265,9 @@ jobs:
           $f = 'wshots\small-0-loaded.jpg'
           if (Test-Path $f) {
             $b64 = [Convert]::ToBase64String([IO.File]::ReadAllBytes($f))
-            $n = [Math]::Ceiling($b64.Length / 16000)
+            $n = [Math]::Ceiling($b64.Length / 7800)
             for ($k = 0; $k -lt $n; $k++) {
-              Write-Output "::notice title=small-0-loaded $($k + 1)/$n::$($b64.Substring($k * 16000, [Math]::Min(16000, $b64.Length - $k * 16000)))"
+              Write-Output "::notice title=small-0-loaded $($k + 1)/$n::$($b64.Substring($k * 7800, [Math]::Min(7800, $b64.Length - $k * 7800)))"
             }
           }
       # A small picture as base64 in notices: anyone can read a public run's annotations (its
@@ -279,9 +279,9 @@ jobs:
           $f = 'wshots\small-1-open.jpg'
           if (Test-Path $f) {
             $b64 = [Convert]::ToBase64String([IO.File]::ReadAllBytes($f))
-            $n = [Math]::Ceiling($b64.Length / 16000)
+            $n = [Math]::Ceiling($b64.Length / 7800)
             for ($k = 0; $k -lt $n; $k++) {
-              Write-Output "::notice title=small-1-open $($k + 1)/$n::$($b64.Substring($k * 16000, [Math]::Min(16000, $b64.Length - $k * 16000)))"
+              Write-Output "::notice title=small-1-open $($k + 1)/$n::$($b64.Substring($k * 7800, [Math]::Min(7800, $b64.Length - $k * 7800)))"
             }
           }
       # A small picture as base64 in notices: anyone can read a public run's annotations (its
@@ -293,9 +293,9 @@ jobs:
           $f = 'wshots\small-2-dragged.jpg'
           if (Test-Path $f) {
             $b64 = [Convert]::ToBase64String([IO.File]::ReadAllBytes($f))
-            $n = [Math]::Ceiling($b64.Length / 16000)
+            $n = [Math]::Ceiling($b64.Length / 7800)
             for ($k = 0; $k -lt $n; $k++) {
-              Write-Output "::notice title=small-2-dragged $($k + 1)/$n::$($b64.Substring($k * 16000, [Math]::Min(16000, $b64.Length - $k * 16000)))"
+              Write-Output "::notice title=small-2-dragged $($k + 1)/$n::$($b64.Substring($k * 7800, [Math]::Min(7800, $b64.Length - $k * 7800)))"
             }
           }
       - uses: actions/upload-artifact@v4

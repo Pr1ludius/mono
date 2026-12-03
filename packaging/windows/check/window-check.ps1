@@ -47,6 +47,22 @@ public static class MonoWin {
   [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetClassNameW(IntPtr h, System.Text.StringBuilder s, int n);
   public static string Class(IntPtr h) { var s = new System.Text.StringBuilder(256); GetClassNameW(h, s, 256); return s.ToString(); }
   public static uint Pid(IntPtr h) { uint p; GetWindowThreadProcessId(h, out p); return p; }
+  public delegate bool EnumProc(IntPtr h, IntPtr l);
+  [DllImport("user32.dll")] public static extern bool EnumWindows(EnumProc cb, IntPtr l);
+  // Mono's own window: the process's biggest visible top-level window (tao also has a small
+  // hidden-ish "Tao Thread Event Target" one, which .NET's MainWindowHandle may pick).
+  public static IntPtr Main(uint pid) {
+    IntPtr best = IntPtr.Zero; long area = 0;
+    EnumWindows(delegate(IntPtr h, IntPtr l) {
+      if (IsWindowVisible(h) && Pid(h) == pid && Class(h) != "Tao Thread Event Target") {
+        RECT r; GetWindowRect(h, out r);
+        long a = (long)(r.Right - r.Left) * (r.Bottom - r.Top);
+        if (r.Right - r.Left >= 200 && r.Bottom - r.Top >= 200 && a > area) { area = a; best = h; }
+      }
+      return true;
+    }, IntPtr.Zero);
+    return best;
+  }
   [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
   [DllImport("user32.dll")] public static extern void mouse_event(uint flags, int dx, int dy, uint data, UIntPtr extra);
   public static void Move(int x, int y) { SetCursorPos(x, y); mouse_event(0x0001, 0, 0, 0, UIntPtr.Zero); }
@@ -157,8 +173,8 @@ try {
   $proc = Start-Process -FilePath (Resolve-Path $Exe).Path -PassThru
   $h = [IntPtr]::Zero
   for ($i = 0; $i -lt 60 -and $h -eq [IntPtr]::Zero; $i++) {
-    Start-Sleep -Milliseconds 500; $proc.Refresh()
-    if ($proc.MainWindowHandle -ne [IntPtr]::Zero -and [MonoWin]::IsWindowVisible($proc.MainWindowHandle)) { $h = $proc.MainWindowHandle }
+    Start-Sleep -Milliseconds 500
+    $h = [MonoWin]::Main([uint32]$proc.Id)
   }
   if ($h -eq [IntPtr]::Zero) { Problem 'Mono showed no window in 30 s'; Shot '0-no-window'; throw 'no window' }
   Note "window: $(Show (Rect $h)), class $([MonoWin]::Class($h))"
@@ -231,7 +247,7 @@ try {
   Front $h
   $r2 = Rect $h
   $from = At $h ([int](($r2.Right - $r2.Left) / 2)) 2
-  Drag $from 0 -50
+  Drag $from 0 (-50)
   $r3 = Rect $h; Note "after pulling the top edge: $(Show $r3)"
   $grew = ($r3.Bottom - $r3.Top) - ($r2.Bottom - $r2.Top)
   if ($grew -ge 30 -and [Math]::Abs($r3.Bottom - $r2.Bottom) -le 4) { Ok "the top edge resizes (+$grew px)" }
