@@ -106,7 +106,8 @@ that doesn't match the version in `Cargo.toml` stops the workflow.
    notes generated from the commits; edit them on GitHub if you like. Running the workflow again
    for the same tag replaces the files.
 
-To try the builds without publishing anything: Actions → Release → *Run workflow*. The files are
+To try the builds without publishing anything: Actions → Release → *Run workflow*, or push the
+commit to a branch whose name starts with `try/` (`git push origin HEAD:try/0.2.0`). The files are
 then attached to that run as artifacts. Such a run also tries the Windows window with the real
 mouse (job *Try the window*: drag, double-click, — ▢ ✕, the top edge;
 `packaging/windows/check/window-check.ps1`): its notes are in the run's summary, its pictures in
