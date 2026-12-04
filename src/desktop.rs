@@ -317,8 +317,10 @@ window.__monoShown=(v)=>{if(off===!v)return;off=!v;document.dispatchEvent(new Ev
         );
         // Round 16 — an update test (update-test builds only) runs in a small window that
         // never takes the focus from the user's own work.
+        // (Round 44: MONO_TEST_SIZE=<w>x<h> for a look at a wider layout.)
         let window = if crate::update::test_window() {
-            window.with_inner_size(LogicalSize::new(400.0, 280.0)).with_min_inner_size(LogicalSize::new(300.0, 200.0)).with_focused(false)
+            let (w, h) = crate::update::service::test_size();
+            window.with_inner_size(LogicalSize::new(w, h)).with_min_inner_size(LogicalSize::new(300.0, 200.0)).with_focused(false)
         } else {
             window
         };
@@ -1394,7 +1396,24 @@ await new Promise(() => {});
             let scale = mon.scale_factor();
             let pos = mon.position().to_logical::<f64>(scale);
             let size = mon.size().to_logical::<f64>(scale);
-            w.window.set_outer_position(LogicalPosition::new(pos.x + size.width - 412.0, pos.y + size.height - 380.0));
+            let (tw, th) = crate::update::service::test_size();
+            w.window.set_outer_position(LogicalPosition::new(pos.x + size.width - tw - 12.0, pos.y + size.height - th - 100.0));
+        }
+        // Round 44 — Stage Manager keeps a window that opens without the focus in its strip,
+        // where WebKit stops drawing it: a test window keeps drawing (for its snapshots).
+        #[cfg(all(feature = "update-test", target_os = "macos"))]
+        {
+            use dioxus::desktop::wry::WebViewExtMacOS;
+            use objc2::{msg_send, sel};
+            let wk = w.webview.webview();
+            // SAFETY: wry's live WKWebView, on the main thread; the (private) setter is only
+            // called when WebKit has it.
+            unsafe {
+                let can: bool = msg_send![&*wk, respondsToSelector: sel!(_setWindowOcclusionDetectionEnabled:)];
+                if can {
+                    let _: () = msg_send![&*wk, _setWindowOcclusionDetectionEnabled: false];
+                }
+            }
         }
         w.window.set_visible(true);
     }

@@ -200,7 +200,7 @@ fn zone_name(app: App) -> String {
 
 /// Run one call: `{"ok": true, "result": …}` or `{"ok": false, "error": "…"}`, and whether
 /// the to-do list is on (the tools offered depend on it).
-fn handle(app: App, tool: &str, args: &Value) -> Value {
+pub(crate) fn handle(app: App, tool: &str, args: &Value) -> Value {
     let (allowed, tasks, lang) = {
         let s = &app.data.peek().settings;
         (s.mcp_enabled, s.tasks_enabled, s.lang)

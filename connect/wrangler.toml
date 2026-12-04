@@ -1,0 +1,33 @@
+# Mono for Claude: the connector on Cloudflare Workers — see README.md for the steps.
+name = "mono-connect"
+main = "worker.js"
+compatibility_date = "2026-10-01"
+# Only the custom domain below; no *.workers.dev address.
+workers_dev = false
+
+# One Durable Object per linked Mono: its socket, its key's hash, Claude's tokens (hashes).
+[[durable_objects.bindings]]
+name = "ROOMS"
+class_name = "Room"
+
+# One Durable Object for the pairing codes and self-registered clients.
+[[durable_objects.bindings]]
+name = "DIR"
+class_name = "Directory"
+
+# Request counters per client address (rate limits), see worker.js.
+[[durable_objects.bindings]]
+name = "LIMITS"
+class_name = "Limiter"
+
+# SQLite-backed Durable Objects are what the free plan offers.
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["Room", "Directory", "Limiter"]
+
+# The connector's address — what people paste into Claude is https://connect.monocalendar.app/mcp
+# (src/links.rs CONNECT). Cloudflare creates the DNS record and certificate for it on deploy;
+# the zone monocalendar.app is in this account.
+[[routes]]
+pattern = "connect.monocalendar.app"
+custom_domain = true

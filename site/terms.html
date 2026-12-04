@@ -98,7 +98,7 @@
 <header class="doc-head">
 <p class="eyebrow">Legal</p>
 <h1 id="en-title">Mono Terms of Use</h1>
-<div class="doc-meta"><span class="pill glass"><strong>Effective date:</strong> 18 November 2026</span></div>
+<div class="doc-meta"><span class="pill glass"><strong>Effective date:</strong> 4 December 2026</span></div>
 </header>
 <div class="doc-layout">
 <nav class="toc glass" aria-labelledby="en-toc-h"><h2 id="en-toc-h">On this page</h2><ol>
@@ -144,9 +144,9 @@
 <p>These Terms of Use ("Terms") set out the rules for using Mono, a calendar and to-do app, and its website at <a href="https://monocalendar.app">https://monocalendar.app</a>. If anything is unclear, write to <a href="mailto:hello@monocalendar.app">hello@monocalendar.app</a>.</p>
 <h2 id="en-s1">1. Who provides Mono</h2>
 <p>Mono is made and maintained by Pr1ludius, an individual developer ("we", "us"). It is a personal open-source project, not a company product.</p>
-<p>"Mono" means the app in every form we publish: the web version that runs in your browser, the installable web app, the macOS app and its "Today" widget, and the Windows app. The "website" means <a href="https://monocalendar.app">https://monocalendar.app</a> and the files served from it. The "sync server" means the server we run for the optional sync between your devices.</p>
+<p>"Mono" means the app in every form we publish: the web version that runs in your browser, the installable web app, the macOS app and its "Today" widget, and the Windows app. The "website" means <a href="https://monocalendar.app">https://monocalendar.app</a> and the files served from it. The "sync server" means the server we run for the optional sync between your devices. The "connector" means the server at <a href="https://connect.monocalendar.app">https://connect.monocalendar.app</a> that we run so Claude on the web and on the phone can use Mono.</p>
 <h2 id="en-s2">2. Accepting these Terms</h2>
-<p>By using Mono, the website or the sync server, you agree to these Terms and to the <a href="aup.html?lang=en">Acceptable Use Policy</a>. The <a href="privacy.html?lang=en">Privacy Policy</a> explains how information is handled. If you do not agree, please do not use Mono.</p>
+<p>By using Mono, the website, the sync server or the connector, you agree to these Terms and to the <a href="aup.html?lang=en">Acceptable Use Policy</a>. The <a href="privacy.html?lang=en">Privacy Policy</a> explains how information is handled. If you do not agree, please do not use Mono.</p>
 <p>If you are below the age at which you can enter into an agreement where you live, use Mono only with the permission of a parent or guardian.</p>
 <h2 id="en-s3">3. The licence: Mono is free software</h2>
 <p>Mono's source code is licensed under the GNU General Public License, version 3 or (at your option) any later version ("GPL"). The full text is in the <a href="LICENSE.txt"><code>LICENSE</code></a> file and at <a href="https://www.gnu.org/licenses/gpl-3.0.html">https://www.gnu.org/licenses/gpl-3.0.html</a>. The source code is available at <a href="https://github.com/pr1ludius/mono">https://github.com/pr1ludius/mono</a>.</p>
@@ -179,6 +179,15 @@
 <li><strong>Pair only your own devices.</strong> Whoever has the pairing code, link or QR code can read and change your synced calendar.</li>
 <li><strong>Do not abuse it.</strong> Use it only to sync Mono between your own devices. Do not store other data on it, flood it or try to get around its limits.</li>
 </ul>
+<h3 id="en-ai-assistants-and-the-connector-for-claude">AI assistants and the connector for Claude</h3>
+<p>AI assistants are optional and stay off until you set them up in Settings → Data → AI assistants. The <a href="privacy.html?lang=en">Privacy Policy</a> explains what they receive. If you connect one:</p>
+<ul>
+<li><strong>You stay in charge.</strong> An assistant acts on your instructions and can add, change and delete events and to-dos. AI makes mistakes: it may misunderstand you or change the wrong thing. Check what it did. Every change shows in Mono at once and can be undone there. We are not responsible for what an assistant does or says.</li>
+<li><strong>The assistant is someone else's service.</strong> Claude is made by Anthropic, and other assistants by their own companies. Their terms and privacy policies govern your use of them and what Mono gives them. Claude is a trademark of Anthropic, PBC. Mono is an independent app, not affiliated with, endorsed or sponsored by Anthropic.</li>
+<li><strong>The connector is provided as is.</strong> It is free. We may limit, change or discontinue it at any time. It works only while Mono runs on your computer, and it does not store your calendar.</li>
+<li><strong>Link only your own Claude.</strong> Whoever types the code Mono shows can use your calendar through their Claude. Keep the code to yourself. You can unlink at any time in Mono.</li>
+<li><strong>Do not abuse it.</strong> Use the connector only to link your own Mono with your own assistant. Do not try to guess codes, get around its limits, overload it or reach anyone else's Mono.</li>
+</ul>
 <h2 id="en-s7">7. Shared links</h2>
 <p>Mono lets you share a calendar as a link. The link carries a read-only snapshot of the calendar after the "#" sign: its events with their titles, places and notes or, if you choose "Only show when I’m busy", only the times when you are busy. Browsers do not send that part to the website's server, so the calendar is never uploaded to us. Keep in mind:</p>
 <ul>
@@ -189,28 +198,30 @@
 <li>We do not check links other people make. Add one to your Mono only if you trust the sender.</li>
 </ul>
 <h2 id="en-s8">8. Acceptable use</h2>
-<p>You must follow the <a href="aup.html?lang=en">Acceptable Use Policy</a>. In short, do not use Mono or Mono links to break the law or harm others, do not misuse the sync server, and do not pass off modified builds as the official app.</p>
+<p>You must follow the <a href="aup.html?lang=en">Acceptable Use Policy</a>. In short, do not use Mono or Mono links to break the law or harm others, do not misuse the sync server or the connector, and do not pass off modified builds as the official app.</p>
 <h2 id="en-s9">9. Third-party services</h2>
 <p>Mono depends on services we do not control:</p>
 <ul>
 <li>The website is hosted by Cloudflare, Inc. (<a href="https://www.cloudflare.com/privacypolicy/">https://www.cloudflare.com/privacypolicy/</a>) under its own terms and privacy policy.</li>
 <li>Our sync server, which Mono uses only if you turn on sync, is hosted by Cloudflare, Inc. (<a href="https://www.cloudflare.com/privacypolicy/">https://www.cloudflare.com/privacypolicy/</a>) under its own terms and privacy policy. A sync server run by someone else, whose address you enter in the app, is not ours.</li>
+<li>The connector, which Mono uses only if you link Claude, and the server the desktop apps get updates from are hosted by Cloudflare, Inc. (<a href="https://www.cloudflare.com/privacypolicy/">https://www.cloudflare.com/privacypolicy/</a>) under its own terms and privacy policy.</li>
+<li>AI assistants you connect are services of their providers under their own terms, for Claude those of Anthropic (<a href="https://www.anthropic.com/legal/consumer-terms">https://www.anthropic.com/legal/consumer-terms</a>). Mono only answers what they ask.</li>
 <li>Your browser and operating system store data, show notifications and install the web app under their own terms.</li>
 <li>Calendar files and task lists you import may come from other services. Mono reads them on your device and is not affiliated with those services.</li>
 <li>Mono is built with open-source components, each under its own licence.</li>
 </ul>
 <p>Except where the law says otherwise, we are not responsible for these services.</p>
 <h2 id="en-s10">10. Updates and changes to Mono</h2>
-<p>We may change or remove features, or stop working on Mono, at any time. The web version updates when you open it while online; you choose when to install a new desktop version. Older versions keep running, but we may stop fixing them. Your data and installed app keep working even if the website or the sync server goes away.</p>
+<p>We may change or remove features, or stop working on Mono, at any time. The web version updates when you open it while online. The desktop apps look for a new version once a day unless you turn that off, and you choose when to install it. Older versions keep running, but we may stop fixing them. Your data and installed app keep working even if the website or the sync server goes away.</p>
 <h2 id="en-s11">11. Changes to these Terms</h2>
 <p>We may update these Terms. The new version will be posted on the website and in the source repository with a new effective date. Mono has no accounts, so we cannot notify you personally; we will point out significant changes on the website or in the release notes. If you keep using Mono after a change takes effect, you accept the updated Terms. If you do not accept them, stop using Mono. Your GPL rights in copies you already have are not affected.</p>
 <h2 id="en-s12">12. No warranty</h2>
-<p>Mono is free and is provided <strong>"as is" and "as available"</strong>, without warranties of any kind, express or implied (including merchantability, fitness for a particular purpose and non-infringement), to the fullest extent permitted by law. We do not promise that Mono will be free of errors, that reminders will always arrive on time, that sync will always work, that every import will be perfect or that no data will be lost. Do not rely on Mono alone where a missed reminder could cause serious harm, such as medication, legal or financial deadlines, or safety matters. Sections 15 and 16 of the GPL also apply.</p>
+<p>Mono is free and is provided <strong>"as is" and "as available"</strong>, without warranties of any kind, express or implied (including merchantability, fitness for a particular purpose and non-infringement), to the fullest extent permitted by law. We do not promise that Mono will be free of errors, that reminders will always arrive on time, that sync or the connector will always work, that an AI assistant will do what you meant, that every import will be perfect or that no data will be lost. Do not rely on Mono alone where a missed reminder could cause serious harm, such as medication, legal or financial deadlines, or safety matters. Sections 15 and 16 of the GPL also apply.</p>
 <h2 id="en-s13">13. Limitation of liability</h2>
 <p>To the extent permitted by law, Pr1ludius and Mono's contributors are not liable for indirect, incidental, special or consequential losses arising from using, or being unable to use, Mono or the website, including lost data, missed appointments and lost profits. Where liability cannot be excluded but can be limited, our total liability is limited to EUR 50.</p>
 <p>Nothing in these Terms limits liability that the law does not allow to be limited, such as liability for intentional misconduct, gross negligence, or death or personal injury caused by negligence. If you are a consumer, you keep the rights that consumer law gives you and that cannot be waived.</p>
 <h2 id="en-s14">14. Ending use</h2>
-<p>You can stop using Mono at any time. To remove your content, use Settings → Data → Erase all data, which deletes your calendars, events and tasks. To remove everything, settings included, delete the website's data in your browser or the <code>Mono</code> folder on your computer (see section 10 of the Privacy Policy); uninstalling the app leaves that folder in place. If sync is on, turn it off on every device: the synced copy is then deleted automatically after 180 days, as the Privacy Policy explains. We may block access to the website or the sync server for anyone who abuses them or breaks these Terms or the Acceptable Use Policy. Your rights under the GPL end only as section 8 of the GPL provides. Sections 6, 12, 13 and 15 continue to apply after you stop using Mono.</p>
+<p>You can stop using Mono at any time. To remove your content, use Settings → Data → Erase all data, which deletes your calendars, events and tasks. To remove everything, settings included, delete the website's data in your browser or the <code>Mono</code> folder on your computer (see section 10 of the Privacy Policy); uninstalling the app leaves that folder in place. If sync is on, turn it off on every device: the synced copy is then deleted automatically after 180 days, as the Privacy Policy explains. If you linked Claude, press Unlink in Mono. We may block access to the website, the sync server or the connector for anyone who abuses them or breaks these Terms or the Acceptable Use Policy. Your rights under the GPL end only as section 8 of the GPL provides. Sections 6, 12, 13 and 15 continue to apply after you stop using Mono.</p>
 <h2 id="en-s15">15. Governing law and disputes</h2>
 <p>These Terms are governed by the laws of Belgium, without regard to its conflict-of-law rules, and disputes go to its courts. If you are a consumer, you keep the protection of the mandatory laws of the country where you live and may bring a claim in your local courts where the law allows. Please contact us first: most problems can be solved by email.</p>
 <h2 id="en-s16">16. General</h2>
@@ -229,7 +240,7 @@ Website: <a href="https://monocalendar.app">https://monocalendar.app</a></p>
 <header class="doc-head">
 <p class="eyebrow">Документы</p>
 <h1 id="ru-title">Условия использования Mono</h1>
-<div class="doc-meta"><span class="pill glass"><strong>Дата вступления в силу:</strong> 18 ноября 2026 г.</span></div>
+<div class="doc-meta"><span class="pill glass"><strong>Дата вступления в силу:</strong> 4 декабря 2026 г.</span></div>
 </header>
 <div class="doc-layout">
 <nav class="toc glass" aria-labelledby="ru-toc-h"><h2 id="ru-toc-h">Содержание</h2><ol>
@@ -275,9 +286,9 @@ Website: <a href="https://monocalendar.app">https://monocalendar.app</a></p>
 <p>Эти Условия использования («Условия») устанавливают правила пользования Mono — календарём и списком дел — и его сайтом <a href="https://monocalendar.app">https://monocalendar.app</a>. Если что-то непонятно, напишите на <a href="mailto:hello@monocalendar.app">hello@monocalendar.app</a>.</p>
 <h2 id="ru-s1">1. Кто предоставляет Mono</h2>
 <p>Mono создаёт и поддерживает Pr1ludius — частный разработчик («мы»). Это личный проект с открытым исходным кодом, а не продукт компании.</p>
-<p>«Mono» — это приложение во всех формах, в которых мы его выпускаем: веб-версия, работающая в браузере, устанавливаемое веб-приложение, приложение для macOS и его виджет «Сегодня», а также приложение для Windows. «Сайт» — это <a href="https://monocalendar.app">https://monocalendar.app</a> и файлы, которые с него загружаются. «Сервер синхронизации» — это сервер, который мы держим для необязательной синхронизации между вашими устройствами.</p>
+<p>«Mono» — это приложение во всех формах, в которых мы его выпускаем: веб-версия, работающая в браузере, устанавливаемое веб-приложение, приложение для macOS и его виджет «Сегодня», а также приложение для Windows. «Сайт» — это <a href="https://monocalendar.app">https://monocalendar.app</a> и файлы, которые с него загружаются. «Сервер синхронизации» — это сервер, который мы держим для необязательной синхронизации между вашими устройствами. «Коннектор» — это сервер по адресу <a href="https://connect.monocalendar.app">https://connect.monocalendar.app</a>, который мы держим, чтобы Claude в браузере и на телефоне мог работать с Mono.</p>
 <h2 id="ru-s2">2. Принятие Условий</h2>
-<p>Пользуясь Mono, сайтом или сервером синхронизации, вы соглашаетесь с этими Условиями и с <a href="aup.html?lang=ru">Правилами допустимого использования</a>. Как мы обращаемся с информацией, описано в <a href="privacy.html?lang=ru">Политике конфиденциальности</a>. Если вы не согласны, пожалуйста, не пользуйтесь Mono.</p>
+<p>Пользуясь Mono, сайтом, сервером синхронизации или коннектором, вы соглашаетесь с этими Условиями и с <a href="aup.html?lang=ru">Правилами допустимого использования</a>. Как мы обращаемся с информацией, описано в <a href="privacy.html?lang=ru">Политике конфиденциальности</a>. Если вы не согласны, пожалуйста, не пользуйтесь Mono.</p>
 <p>Если по законам вашей страны вы ещё не можете самостоятельно заключать соглашения из-за возраста, пользуйтесь Mono только с разрешения родителей или другого законного представителя.</p>
 <h2 id="ru-s3">3. Лицензия: Mono — свободная программа</h2>
 <p>Исходный код Mono распространяется на условиях Стандартной общественной лицензии GNU (GNU General Public License) версии 3 или, по вашему выбору, любой более поздней версии (далее — GPL). Полный текст лицензии — в файле <a href="LICENSE.txt"><code>LICENSE</code></a> и по адресу <a href="https://www.gnu.org/licenses/gpl-3.0.html">https://www.gnu.org/licenses/gpl-3.0.html</a>. Исходный код доступен по адресу <a href="https://github.com/pr1ludius/mono">https://github.com/pr1ludius/mono</a>.</p>
@@ -310,6 +321,15 @@ Website: <a href="https://monocalendar.app">https://monocalendar.app</a></p>
 <li><strong>Связывайте только свои устройства.</strong> Тот, у кого есть код, ссылка или QR-код для подключения, может читать и менять ваш синхронизированный календарь.</li>
 <li><strong>Не злоупотребляйте им.</strong> Используйте его только для синхронизации Mono между своими устройствами. Не храните на нём другие данные, не перегружайте его запросами и не пытайтесь обойти его ограничения.</li>
 </ul>
+<h3 id="ru-claude">ИИ-ассистенты и коннектор для Claude</h3>
+<p>ИИ-ассистенты необязательны и не работают, пока вы сами не настроите их в разделе «Настройки → Данные → ИИ-ассистенты». Что они получают, объясняет <a href="privacy.html?lang=ru">Политика конфиденциальности</a>. Если вы подключили ассистента:</p>
+<ul>
+<li><strong>Решаете вы.</strong> Ассистент действует по вашим указаниям и может добавлять, менять и удалять события и задачи. ИИ ошибается: он может неправильно вас понять или изменить не то. Проверяйте, что он сделал. Каждое изменение сразу появляется в Mono, и его можно там отменить. Мы не отвечаем за то, что ассистент делает или говорит.</li>
+<li><strong>Ассистент — чужой сервис.</strong> Claude делает Anthropic, других ассистентов — их собственные компании. Пользование ими и то, что им отдаёт Mono, регулируются их условиями и политиками конфиденциальности. Claude — товарный знак Anthropic, PBC. Mono — независимое приложение: Anthropic не связана с ним, не одобряла и не спонсирует его.</li>
+<li><strong>Коннектор предоставляется «как есть».</strong> Он бесплатный. Мы можем в любой момент ограничить или изменить его работу либо прекратить её. Он работает, только пока Mono запущен на вашем компьютере, и не хранит ваш календарь.</li>
+<li><strong>Подключайте только свой Claude.</strong> Тот, кто введёт код, который показывает Mono, сможет пользоваться вашим календарём через свой Claude. Никому не показывайте код. Отключить Claude можно в Mono в любой момент.</li>
+<li><strong>Не злоупотребляйте им.</strong> Используйте коннектор только для того, чтобы связать свой Mono со своим ассистентом. Не пытайтесь подбирать коды, обходить его ограничения, перегружать его или добраться до чужого Mono.</li>
+</ul>
 <h2 id="ru-s7">7. Ссылки для обмена</h2>
 <p>Mono позволяет поделиться календарём по ссылке. Ссылка содержит снимок календаря только для чтения — его события с названиями, местами и заметками или, если вы выбрали «Показывать только занятость», только время, когда вы заняты. Снимок хранится в части ссылки после знака «#», которую браузеры не отправляют на сервер сайта. Поэтому календарь к нам не загружается. Учтите:</p>
 <ul>
@@ -320,28 +340,30 @@ Website: <a href="https://monocalendar.app">https://monocalendar.app</a></p>
 <li>Ссылки, созданные другими людьми, мы не проверяем. Добавляйте такой календарь в свой Mono, только если доверяете отправителю.</li>
 </ul>
 <h2 id="ru-s8">8. Допустимое использование</h2>
-<p>Соблюдайте <a href="aup.html?lang=ru">Правила допустимого использования</a>. Коротко: не используйте Mono и его ссылки, чтобы нарушать закон или вредить другим, не злоупотребляйте сервером синхронизации и не выдавайте изменённые сборки за официальное приложение.</p>
+<p>Соблюдайте <a href="aup.html?lang=ru">Правила допустимого использования</a>. Коротко: не используйте Mono и его ссылки, чтобы нарушать закон или вредить другим, не злоупотребляйте сервером синхронизации и коннектором и не выдавайте изменённые сборки за официальное приложение.</p>
 <h2 id="ru-s9">9. Сторонние сервисы</h2>
 <p>Работа Mono зависит от сервисов, которыми мы не управляем:</p>
 <ul>
 <li>Сайт размещён у Cloudflare, Inc. (<a href="https://www.cloudflare.com/privacypolicy/">https://www.cloudflare.com/privacypolicy/</a>), у которого свои условия и своя политика конфиденциальности.</li>
 <li>Наш сервер синхронизации, к которому Mono обращается, только если вы включили синхронизацию, размещён у Cloudflare, Inc. (<a href="https://www.cloudflare.com/privacypolicy/">https://www.cloudflare.com/privacypolicy/</a>), у которого свои условия и своя политика конфиденциальности. Сервер синхронизации, который держит кто-то другой и адрес которого вы указали в приложении, нам не принадлежит.</li>
+<li>Коннектор, к которому Mono обращается, только если вы подключили Claude, и сервер, с которого приложения для компьютера получают обновления, размещены у Cloudflare, Inc. (<a href="https://www.cloudflare.com/privacypolicy/">https://www.cloudflare.com/privacypolicy/</a>), у которого свои условия и своя политика конфиденциальности.</li>
+<li>ИИ-ассистенты, которых вы подключаете, — это сервисы их компаний со своими условиями, для Claude — условиями Anthropic (<a href="https://www.anthropic.com/legal/consumer-terms">https://www.anthropic.com/legal/consumer-terms</a>). Mono лишь отвечает на их запросы.</li>
 <li>Браузер и операционная система хранят данные, показывают уведомления и устанавливают веб-приложение по собственным правилам.</li>
 <li>Файлы календарей и списки задач, которые вы импортируете, могут быть выгружены из других сервисов. Mono читает их на вашем устройстве и с этими сервисами никак не связан.</li>
 <li>Mono собран из компонентов с открытым исходным кодом, у каждого из которых своя лицензия.</li>
 </ul>
 <p>Если закон не предусматривает иного, мы не отвечаем за работу этих сервисов.</p>
 <h2 id="ru-s10">10. Обновления Mono</h2>
-<p>Мы можем в любой момент менять или убирать функции либо прекратить работу над Mono. Веб-версия обновляется, когда вы открываете её при подключении к интернету, а новую версию для macOS или Windows вы устанавливаете, когда сами решите. Старые версии продолжают работать, но исправлять их мы со временем можем перестать. Ваши данные и установленное приложение никуда не денутся, даже если сайт или сервер синхронизации перестанет работать.</p>
+<p>Мы можем в любой момент менять или убирать функции либо прекратить работу над Mono. Веб-версия обновляется, когда вы открываете её при подключении к интернету. Приложения для macOS и Windows раз в день проверяют, нет ли новой версии (если вы это не выключили), а устанавливаете её вы, когда сами решите. Старые версии продолжают работать, но исправлять их мы со временем можем перестать. Ваши данные и установленное приложение никуда не денутся, даже если сайт или сервер синхронизации перестанет работать.</p>
 <h2 id="ru-s11">11. Изменение Условий</h2>
 <p>Мы можем обновлять эти Условия. Новая редакция с новой датой вступления в силу будет опубликована на сайте и в репозитории исходного кода. Учётных записей в Mono нет, поэтому предупредить каждого лично мы не можем; о существенных изменениях мы сообщим на сайте или в примечаниях к выпуску. Если вы продолжаете пользоваться Mono после того, как изменения вступили в силу, вы принимаете новую редакцию. Если вы с ней не согласны, перестаньте пользоваться Mono. Ваши права по GPL на уже полученные копии от этого не меняются.</p>
 <h2 id="ru-s12">12. Отказ от гарантий</h2>
-<p>Mono бесплатен и предоставляется <strong>«как есть» и «по мере доступности»</strong>, без каких-либо явных или подразумеваемых гарантий (в том числе гарантий товарной пригодности, пригодности для определённой цели и ненарушения прав третьих лиц) — в максимальной степени, допустимой законом. Мы не обещаем, что в Mono не будет ошибок, что напоминания всегда придут вовремя, что синхронизация всегда будет работать, что любой импорт пройдёт безупречно и что данные не потеряются. Не полагайтесь только на Mono там, где пропущенное напоминание может обернуться серьёзным вредом: приём лекарств, юридические и финансовые сроки, вопросы безопасности. Кроме того, действуют разделы 15 и 16 GPL.</p>
+<p>Mono бесплатен и предоставляется <strong>«как есть» и «по мере доступности»</strong>, без каких-либо явных или подразумеваемых гарантий (в том числе гарантий товарной пригодности, пригодности для определённой цели и ненарушения прав третьих лиц) — в максимальной степени, допустимой законом. Мы не обещаем, что в Mono не будет ошибок, что напоминания всегда придут вовремя, что синхронизация или коннектор всегда будут работать, что ИИ-ассистент сделает именно то, что вы имели в виду, что любой импорт пройдёт безупречно и что данные не потеряются. Не полагайтесь только на Mono там, где пропущенное напоминание может обернуться серьёзным вредом: приём лекарств, юридические и финансовые сроки, вопросы безопасности. Кроме того, действуют разделы 15 и 16 GPL.</p>
 <h2 id="ru-s13">13. Ограничение ответственности</h2>
 <p>В пределах, допустимых законом, Pr1ludius и другие участники разработки Mono не несут ответственности за косвенные, случайные, особые или последующие убытки, возникшие из-за использования Mono или сайта либо невозможности ими воспользоваться, включая потерю данных, пропущенные встречи и упущенную выгоду. Если ответственность нельзя исключить, но можно ограничить, наша совокупная ответственность ограничивается суммой 50 евро.</p>
 <p>Ничто в этих Условиях не ограничивает ответственность, которую закон ограничивать не позволяет, — например, за умышленные действия, грубую неосторожность или вред жизни и здоровью, причинённый по неосторожности. Если вы потребитель, за вами сохраняются все права, которые даёт законодательство о защите прав потребителей и от которых нельзя отказаться.</p>
 <h2 id="ru-s14">14. Прекращение использования</h2>
-<p>Вы можете перестать пользоваться Mono в любой момент. Чтобы удалить свои данные, выберите «Настройки → Данные → Стереть все данные» — так удалятся календари, события и задачи. Чтобы удалить всё, включая настройки, удалите данные сайта в браузере или папку <code>Mono</code> на компьютере (см. раздел 10 Политики конфиденциальности); при удалении приложения эта папка остаётся. Если синхронизация включена, выключите её на каждом устройстве: тогда синхронизированная копия удалится автоматически через 180 дней, как описано в Политике конфиденциальности. Мы можем закрыть доступ к сайту или серверу синхронизации тем, кто злоупотребляет ими или нарушает эти Условия либо Правила допустимого использования. Ваши права по GPL прекращаются только в порядке, предусмотренном разделом 8 GPL. Разделы 6, 12, 13 и 15 продолжают действовать и после того, как вы перестали пользоваться Mono.</p>
+<p>Вы можете перестать пользоваться Mono в любой момент. Чтобы удалить свои данные, выберите «Настройки → Данные → Стереть все данные» — так удалятся календари, события и задачи. Чтобы удалить всё, включая настройки, удалите данные сайта в браузере или папку <code>Mono</code> на компьютере (см. раздел 10 Политики конфиденциальности); при удалении приложения эта папка остаётся. Если синхронизация включена, выключите её на каждом устройстве: тогда синхронизированная копия удалится автоматически через 180 дней, как описано в Политике конфиденциальности. Если вы подключали Claude, нажмите «Отключить» в Mono. Мы можем закрыть доступ к сайту, серверу синхронизации или коннектору тем, кто злоупотребляет ими или нарушает эти Условия либо Правила допустимого использования. Ваши права по GPL прекращаются только в порядке, предусмотренном разделом 8 GPL. Разделы 6, 12, 13 и 15 продолжают действовать и после того, как вы перестали пользоваться Mono.</p>
 <h2 id="ru-s15">15. Применимое право и споры</h2>
 <p>К этим Условиям применяется право Бельгии без учёта его коллизионных норм, а споры рассматривают суды Бельгии. Если вы потребитель, за вами сохраняется защита императивных норм страны, где вы живёте, и вы можете обратиться в местный суд, если это допускает закон. Но сначала, пожалуйста, напишите нам: большинство вопросов можно решить по почте.</p>
 <h2 id="ru-s16">16. Общие положения</h2>

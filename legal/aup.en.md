@@ -1,8 +1,8 @@
 # Mono Acceptable Use Policy
 
-**Effective date:** 17 November 2026
+**Effective date:** 4 December 2026
 
-Mono is a personal calendar that lives on your device, and what you keep in it privately is your own business. This policy covers the places where Mono reaches other people: links you share, files you pass on, builds you distribute, the website at https://monocalendar.app and our sync server. It is part of the [Terms of Use](terms.en.md).
+Mono is a personal calendar that lives on your device, and what you keep in it privately is your own business. This policy covers the places where Mono reaches other people: links you share, files you pass on, builds you distribute, the website at https://monocalendar.app, our sync server and our connector for Claude. It is part of the [Terms of Use](terms.en.md).
 
 ## 1. Sharing and content
 
@@ -25,9 +25,9 @@ The GPL lets you change and share Mono. When you do:
 - Do not claim to be the author of Mono, and do not suggest that your app, website or service is official, endorsed by or affiliated with Mono. Do not imitate the Mono website or its contact address.
 - Follow the GPL, including making the source code of your version available.
 
-## 3. The website and the sync server
+## 3. The website, the sync server and the connector
 
-Do not attack or overload the website, the sync server or their hosting, try to gain unauthorised access, or scrape the website in a way that disrupts it. Use the sync server only to sync Mono between your own devices: do not store other data on it, flood it with requests or try to get around its limits. Good-faith security research that does no harm to the site, the sync server or their users is welcome; please report findings to us privately first.
+Do not attack or overload the website, the sync server or their hosting, try to gain unauthorised access, or scrape the website in a way that disrupts it. Use the sync server only to sync Mono between your own devices: do not store other data on it, flood it with requests or try to get around its limits. Use the connector only to link your own Mono with your own AI assistant: do not try to guess pairing codes, get around its limits or reach anyone else's Mono, and do not use it to relay anything but Mono's own requests. Good-faith security research that does no harm to the site, the sync server, the connector or their users is welcome; please report findings to us privately first.
 
 ## 4. Reporting
 
@@ -37,7 +37,7 @@ Shared links carry their data inside them and are not stored by us, so we cannot
 
 ## 5. Consequences
 
-If this policy is broken, we may block access to the website or the sync server, ask platforms to remove builds that misuse the Mono name or icon, enforce our rights in the name and icon, and report illegal content to the authorities where the law requires or allows it. Violating the GPL ends your rights under it as described in its section 8.
+If this policy is broken, we may block access to the website, the sync server or the connector, ask platforms to remove builds that misuse the Mono name or icon, enforce our rights in the name and icon, and report illegal content to the authorities where the law requires or allows it. Violating the GPL ends your rights under it as described in its section 8.
 
 ## 6. Changes
 

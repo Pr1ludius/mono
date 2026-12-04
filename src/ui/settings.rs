@@ -110,6 +110,80 @@ pub fn open_row(mut tab: Signal<Tab>, to: Tab, sid: &'static str) {
     search::reveal(sid, near);
 }
 
+/// Round 44 — a test copy ("update-test" builds) opens Settings at a row by itself, for a look
+/// at a desktop change in a window that never takes the focus (so nothing can be clicked in it):
+/// MONO_TEST_OPEN=<a search entry's id>; then each step of MONO_TEST_STEPS (scripts for the page,
+/// one per line) runs in turn, and with MONO_TEST_SNAP=<prefix> the page is saved as a picture
+/// after each (`<prefix>-1.png` …, from the web view itself: macOS, no screen recording needed).
+#[cfg(feature = "update-test")]
+pub fn use_test_open(app: crate::state::App) {
+    use_hook(move || {
+        let Ok(sid) = std::env::var("MONO_TEST_OPEN") else { return };
+        let Some(e) = search::INDEX.iter().find(|e| e.id == sid) else { return };
+        spawn(async move {
+            crate::platform::sleep_ms(1500).await;
+            app.open_settings_tab(Tab::pos(e.tab));
+            search::reveal(e.id, e.near);
+            let steps = std::env::var("MONO_TEST_STEPS").unwrap_or_default();
+            let snap = std::env::var("MONO_TEST_SNAP").ok().filter(|s| !s.is_empty());
+            let mut steps: Vec<&str> = steps.lines().collect();
+            if steps.is_empty() {
+                steps.push("");
+            }
+            for (n, js) in steps.iter().enumerate() {
+                if !js.trim().is_empty() {
+                    document::eval(js);
+                }
+                crate::platform::sleep_ms(1800).await;
+                #[cfg(target_os = "macos")]
+                if let Some(prefix) = &snap {
+                    test_snapshot(std::path::PathBuf::from(format!("{prefix}-{}.png", n + 1)));
+                    crate::platform::sleep_ms(400).await;
+                }
+            }
+        });
+    });
+}
+
+/// The page as it is shown, saved as a PNG by the web view (WKWebView takeSnapshot).
+#[cfg(all(feature = "update-test", target_os = "macos"))]
+fn test_snapshot(path: std::path::PathBuf) {
+    use block2::RcBlock;
+    use dioxus::desktop::wry::WebViewExtMacOS;
+    use objc2::rc::Retained;
+    use objc2::runtime::AnyObject;
+    use objc2::{class, msg_send};
+
+    let wk = dioxus::desktop::window().webview.webview();
+    let done = RcBlock::new(move |img: *mut AnyObject, _err: *mut AnyObject| {
+        if img.is_null() {
+            crate::update::service::note(&format!("snapshot {}: no picture", path.display()));
+            return;
+        }
+        // SAFETY: the NSImage WebKit hands over, converted with documented AppKit calls on the
+        // main thread (where WebKit calls this back); the bytes are read while `png` lives.
+        unsafe {
+            let tiff: Option<Retained<AnyObject>> = msg_send![img, TIFFRepresentation];
+            let Some(tiff) = tiff else { return };
+            let rep: Option<Retained<AnyObject>> = msg_send![class!(NSBitmapImageRep), imageRepWithData: &*tiff];
+            let Some(rep) = rep else { return };
+            let props: Retained<AnyObject> = msg_send![class!(NSDictionary), dictionary];
+            // NSBitmapImageFileTypePNG
+            let png: Option<Retained<AnyObject>> = msg_send![&*rep, representationUsingType: 4usize, properties: &*props];
+            let Some(png) = png else { return };
+            let len: usize = msg_send![&*png, length];
+            let bytes: *const u8 = msg_send![&*png, bytes];
+            if !bytes.is_null() {
+                let _ = std::fs::write(&path, std::slice::from_raw_parts(bytes, len));
+            }
+        }
+    });
+    // SAFETY: wry's live WKWebView; a nil configuration means "what is shown".
+    unsafe {
+        let _: () = msg_send![&*wk, takeSnapshotWithConfiguration: std::ptr::null::<AnyObject>(), completionHandler: &*done];
+    }
+}
+
 /// Round 37 — the tab row (a phone's, sideways) or column (a short screen's) that does not fit
 /// says so: `.ovf` on its box while it scrolls, `.more-a` / `.more-b` while there are tabs before /
 /// after what shows (the edge fades and its chevron shows: style.css, Round 37), `.ovf-col` when it

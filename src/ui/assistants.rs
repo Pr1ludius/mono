@@ -2,6 +2,9 @@
 //! assistants use Mono through `Mono --mcp` (src/mcp/), the setup to copy for Claude Desktop
 //! and Claude Code (with this copy's real path), and who is connected. Nothing on the web,
 //! where there is no app for an assistant to start.
+//!
+//! Round 44 — and Claude in the browser and on the phone (src/mcp/connect.rs): link Claude to
+//! this Mono through Mono's connector with a code, see that it's linked, unlink it.
 
 use dioxus::prelude::*;
 
@@ -81,6 +84,7 @@ mod imp {
         let moved = path.contains("/AppTranslocation/");
         let status = STATUS.read().clone();
         let mut names: Vec<String> = status.clients.iter().map(|c| if c.1.is_empty() { "AI".to_string() } else { c.1.clone() }).collect();
+        names.extend(crate::mcp::connect::LINK.read().linked.iter().cloned());
         names.sort();
         names.dedup();
         let line = if names.is_empty() { t.mcp_none.to_string() } else { t.mcp_connected.replace("{n}", &names.join(", ")) };
@@ -167,6 +171,7 @@ mod imp {
                                 }
                             }
                         }
+                        Connector {}
                         div { class: "srow inset mcp-how",
                             span { "{t.mcp_how}" }
                             button {
@@ -176,6 +181,165 @@ mod imp {
                             }
                         }
                     }
+                }
+            }
+        }
+    }
+
+    /// Round 44 — Claude in the browser and on the phone. One row, like its neighbours: the
+    /// title, one line of state, the buttons. While linking, two short steps unfold under it
+    /// (the address to paste, the code to type) and one line on where the data goes.
+    #[component]
+    fn Connector() -> Element {
+        use crate::mcp::connect::{self, Net, LINK};
+        let app = use_app();
+        let t = app.t();
+        let h24 = app.h24();
+        let mcp_on = app.data.read().settings.mcp_enabled;
+        let link = LINK.read().clone();
+        let mut armed = use_signal(|| false);
+        // Draw again when the code runs out.
+        let mut tick = use_signal(|| 0u32);
+        let exp = link.code.as_ref().map(|c| c.1);
+        use_effect(use_reactive!(|exp| {
+            if let Some(exp) = exp {
+                let left = exp - chrono::Utc::now().timestamp_millis();
+                if left > 0 {
+                    spawn(async move {
+                        crate::platform::sleep_ms((left as u32).saturating_add(300)).await;
+                        tick += 1;
+                    });
+                }
+            }
+        }));
+        let _ = tick();
+        let online = link.net == Net::Online;
+        let pairing = link.on && link.pairing;
+        let trouble = match link.net {
+            Net::Offline => Some(t.conn_offline),
+            Net::Connecting | Net::Idle => Some(t.conn_connecting),
+            _ => None,
+        };
+        // The line under the title, and its dot (none beside the plain description).
+        let (dot, line): (Option<bool>, String) = if !link.on {
+            (None, t.conn_desc.to_string())
+        } else if pairing {
+            (Some(online), trouble.unwrap_or(t.conn_waiting).to_string())
+        } else if let Some(s) = trouble {
+            (Some(false), s.to_string())
+        } else if link.linked.is_empty() {
+            (None, t.conn_desc.to_string())
+        } else {
+            let mut l = t.conn_linked.replace("{n}", &link.linked.join(", "));
+            if let Some(at) = link.last {
+                l = format!("{l} · {}", t.mcp_last.replace("{t}", &crate::i18n::fmt_dt_time(at, h24)));
+            }
+            (Some(true), l)
+        };
+
+        rsx! {
+            div { class: "srow conn-row", "data-sid": "mcp_conn",
+                span { class: "srow-ic t-blue", Icon { i: I::Globe, size: 14.0 } }
+                div { class: "srow-text",
+                    div { class: "srow-title", "{t.conn_title}" }
+                    div { class: "srow-desc mcp-state",
+                        if let Some(on) = dot {
+                            span { class: if on { "mcp-dot on" } else { "mcp-dot" } }
+                        }
+                        span { class: "mcp-status-text", "{line}" }
+                    }
+                }
+                div { class: "srow-ctl conn-btns",
+                    if pairing {
+                        button { class: "ghost-btn small", onclick: move |_| connect::stop_pairing(), "{t.conn_cancel}" }
+                    } else {
+                        if link.linked.is_empty() {
+                            button { class: "ghost-btn small", onclick: move |_| connect::link_claude(app), "{t.conn_link}" }
+                        }
+                        if link.on {
+                            button {
+                                class: if armed() { "ghost-btn small danger armed" } else { "ghost-btn small danger" },
+                                onmouseleave: move |_| armed.set(false),
+                                onclick: move |_| {
+                                    if *armed.peek() {
+                                        armed.set(false);
+                                        connect::turn_off();
+                                    } else {
+                                        armed.set(true);
+                                    }
+                                },
+                                if armed() { "{t.conn_unlink_confirm}" } else { "{t.conn_unlink}" }
+                            }
+                        }
+                    }
+                }
+            }
+            if pairing {
+                Steps {}
+            }
+            if !link.on && link.net == Net::Reset {
+                div { class: "srow inset mcp-note", Icon { i: I::Info, size: 13.0 } span { "{t.conn_reset}" } }
+            }
+            if link.on && !link.linked.is_empty() && !mcp_on {
+                div { class: "srow inset mcp-note", Icon { i: I::Info, size: 13.0 } span { "{t.conn_mcp_off}" } }
+            }
+        }
+    }
+
+    /// While linking: where to paste the address (a click copies it), the code to type.
+    #[component]
+    fn Steps() -> Element {
+        use crate::mcp::connect::{self, LINK};
+        let app = use_app();
+        let t = app.t();
+        let h24 = app.h24();
+        let link = LINK.read().clone();
+        let url = connect::mcp_url();
+        let u2 = url.clone();
+        let now_ms = chrono::Utc::now().timestamp_millis();
+        let code = link.code.clone().filter(|c| c.1 > now_ms);
+        let expired = link.code.is_some() && code.is_none();
+        let until = code.as_ref().map(|c| t.conn_valid.replace("{t}", &crate::i18n::fmt_dt_time(crate::platform::now() + chrono::Duration::milliseconds(c.1 - now_ms), h24)));
+        let shown = code.as_ref().map(|c| if c.0.len() == 8 { format!("{}-{}", &c.0[..4], &c.0[4..]) } else { c.0.clone() });
+        rsx! {
+            div { class: "conn-steps",
+                ol { class: "conn-list",
+                    li {
+                        "{t.conn_step1}"
+                        button {
+                            class: "conn-url",
+                            title: "{t.mcp_copy}",
+                            onclick: move |_| {
+                                copy_text(&u2);
+                                app.notify(app.t().phone_copied, false);
+                            },
+                            code { "{url}" }
+                            Icon { i: I::Copy, size: 13.0 }
+                        }
+                    }
+                    li {
+                        "{t.conn_step2}"
+                        div { class: "conn-code-row",
+                            if let Some(c) = shown {
+                                div { class: "conn-code", aria_live: "polite", "{c}" }
+                            } else if expired {
+                                div { class: "conn-code gone", "{t.conn_expired}" }
+                            } else {
+                                div { class: "conn-code wait", "····-····" }
+                            }
+                            if let Some(u) = until {
+                                span { class: "conn-valid", "{u}" }
+                            }
+                            if expired || code.is_some() {
+                                button { class: "link-btn", onclick: move |_| connect::new_code(), "{t.conn_new_code}" }
+                            }
+                        }
+                    }
+                }
+                // Where the data goes, before Claude links (the code page links the same).
+                div { class: "conn-privacy",
+                    "{t.conn_privacy} "
+                    button { class: "link-btn", onclick: move |_| crate::links::open(&crate::links::site_page("privacy")), "{t.privacy}" }
                 }
             }
         }

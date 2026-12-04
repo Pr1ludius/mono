@@ -135,6 +135,19 @@ pub fn test_window() -> bool {
     autotest() || (cfg!(feature = "update-test") && std::env::var("MONO_TEST_WINDOW").is_ok_and(|v| v == "1"))
 }
 
+/// The test window's size: 400×280, or MONO_TEST_SIZE=<w>x<h> (at most 960×720) for a look at
+/// a wider layout (Round 44).
+pub fn test_size() -> (f64, f64) {
+    let given = std::env::var("MONO_TEST_SIZE").ok().and_then(|s| {
+        let (w, h) = s.split_once('x')?;
+        Some((w.trim().parse::<f64>().ok()?, h.trim().parse::<f64>().ok()?))
+    });
+    match given {
+        Some((w, h)) if cfg!(feature = "update-test") => (w.clamp(300.0, 960.0), h.clamp(200.0, 720.0)),
+        _ => (400.0, 280.0),
+    }
+}
+
 // ---------- where updates come from ----------
 
 #[derive(Clone, Debug)]

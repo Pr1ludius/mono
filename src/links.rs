@@ -9,6 +9,9 @@ pub const REPO: &str = "https://github.com/pr1ludius/mono";
 /// The sync relay (relay/README.md): keeps only encrypted calendars. Placeholder until
 /// deployed — until then sync needs a server address typed in Settings → Data.
 pub const SYNC_RELAY: &str = "https://sync.monocalendar.app";
+/// Round 44 — Mono's connector for Claude (connect/): people add `{CONNECT}/mcp` to Claude.
+#[cfg_attr(target_arch = "wasm32", allow(dead_code))]
+pub const CONNECT: &str = "https://connect.monocalendar.app";
 /// Where updates for the desktop apps are published (an unlisted address on Cloudflare R2,
 /// see docs/RELEASING.md): `<UPDATES>/stable/latest.json`, `<UPDATES>/files/<sha256>.gz`.
 /// https only. Placeholder until the bucket is set up — until then Settings → About says

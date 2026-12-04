@@ -1,6 +1,6 @@
 # Mono Terms of Use
 
-**Effective date:** 18 November 2026
+**Effective date:** 4 December 2026
 
 These Terms of Use ("Terms") set out the rules for using Mono, a calendar and to-do app, and its website at https://monocalendar.app. If anything is unclear, write to hello@monocalendar.app.
 
@@ -8,11 +8,11 @@ These Terms of Use ("Terms") set out the rules for using Mono, a calendar and to
 
 Mono is made and maintained by Pr1ludius, an individual developer ("we", "us"). It is a personal open-source project, not a company product.
 
-"Mono" means the app in every form we publish: the web version that runs in your browser, the installable web app, the macOS app and its "Today" widget, and the Windows app. The "website" means https://monocalendar.app and the files served from it. The "sync server" means the server we run for the optional sync between your devices.
+"Mono" means the app in every form we publish: the web version that runs in your browser, the installable web app, the macOS app and its "Today" widget, and the Windows app. The "website" means https://monocalendar.app and the files served from it. The "sync server" means the server we run for the optional sync between your devices. The "connector" means the server at https://connect.monocalendar.app that we run so Claude on the web and on the phone can use Mono.
 
 ## 2. Accepting these Terms
 
-By using Mono, the website or the sync server, you agree to these Terms and to the [Acceptable Use Policy](aup.en.md). The [Privacy Policy](privacy.en.md) explains how information is handled. If you do not agree, please do not use Mono.
+By using Mono, the website, the sync server or the connector, you agree to these Terms and to the [Acceptable Use Policy](aup.en.md). The [Privacy Policy](privacy.en.md) explains how information is handled. If you do not agree, please do not use Mono.
 
 If you are below the age at which you can enter into an agreement where you live, use Mono only with the permission of a parent or guardian.
 
@@ -58,6 +58,16 @@ Sync is optional and stays off until you turn it on in Settings → Data → Syn
 - **Pair only your own devices.** Whoever has the pairing code, link or QR code can read and change your synced calendar.
 - **Do not abuse it.** Use it only to sync Mono between your own devices. Do not store other data on it, flood it or try to get around its limits.
 
+### AI assistants and the connector for Claude
+
+AI assistants are optional and stay off until you set them up in Settings → Data → AI assistants. The [Privacy Policy](privacy.en.md) explains what they receive. If you connect one:
+
+- **You stay in charge.** An assistant acts on your instructions and can add, change and delete events and to-dos. AI makes mistakes: it may misunderstand you or change the wrong thing. Check what it did. Every change shows in Mono at once and can be undone there. We are not responsible for what an assistant does or says.
+- **The assistant is someone else's service.** Claude is made by Anthropic, and other assistants by their own companies. Their terms and privacy policies govern your use of them and what Mono gives them. Claude is a trademark of Anthropic, PBC. Mono is an independent app, not affiliated with, endorsed or sponsored by Anthropic.
+- **The connector is provided as is.** It is free. We may limit, change or discontinue it at any time. It works only while Mono runs on your computer, and it does not store your calendar.
+- **Link only your own Claude.** Whoever types the code Mono shows can use your calendar through their Claude. Keep the code to yourself. You can unlink at any time in Mono.
+- **Do not abuse it.** Use the connector only to link your own Mono with your own assistant. Do not try to guess codes, get around its limits, overload it or reach anyone else's Mono.
+
 ## 7. Shared links
 
 Mono lets you share a calendar as a link. The link carries a read-only snapshot of the calendar after the "#" sign: its events with their titles, places and notes or, if you choose "Only show when I’m busy", only the times when you are busy. Browsers do not send that part to the website's server, so the calendar is never uploaded to us. Keep in mind:
@@ -70,7 +80,7 @@ Mono lets you share a calendar as a link. The link carries a read-only snapshot 
 
 ## 8. Acceptable use
 
-You must follow the [Acceptable Use Policy](aup.en.md). In short, do not use Mono or Mono links to break the law or harm others, do not misuse the sync server, and do not pass off modified builds as the official app.
+You must follow the [Acceptable Use Policy](aup.en.md). In short, do not use Mono or Mono links to break the law or harm others, do not misuse the sync server or the connector, and do not pass off modified builds as the official app.
 
 ## 9. Third-party services
 
@@ -78,6 +88,8 @@ Mono depends on services we do not control:
 
 - The website is hosted by Cloudflare, Inc. (https://www.cloudflare.com/privacypolicy/) under its own terms and privacy policy.
 - Our sync server, which Mono uses only if you turn on sync, is hosted by Cloudflare, Inc. (https://www.cloudflare.com/privacypolicy/) under its own terms and privacy policy. A sync server run by someone else, whose address you enter in the app, is not ours.
+- The connector, which Mono uses only if you link Claude, and the server the desktop apps get updates from are hosted by Cloudflare, Inc. (https://www.cloudflare.com/privacypolicy/) under its own terms and privacy policy.
+- AI assistants you connect are services of their providers under their own terms, for Claude those of Anthropic (https://www.anthropic.com/legal/consumer-terms). Mono only answers what they ask.
 - Your browser and operating system store data, show notifications and install the web app under their own terms.
 - Calendar files and task lists you import may come from other services. Mono reads them on your device and is not affiliated with those services.
 - Mono is built with open-source components, each under its own licence.
@@ -86,7 +98,7 @@ Except where the law says otherwise, we are not responsible for these services.
 
 ## 10. Updates and changes to Mono
 
-We may change or remove features, or stop working on Mono, at any time. The web version updates when you open it while online; you choose when to install a new desktop version. Older versions keep running, but we may stop fixing them. Your data and installed app keep working even if the website or the sync server goes away.
+We may change or remove features, or stop working on Mono, at any time. The web version updates when you open it while online. The desktop apps look for a new version once a day unless you turn that off, and you choose when to install it. Older versions keep running, but we may stop fixing them. Your data and installed app keep working even if the website or the sync server goes away.
 
 ## 11. Changes to these Terms
 
@@ -94,7 +106,7 @@ We may update these Terms. The new version will be posted on the website and in 
 
 ## 12. No warranty
 
-Mono is free and is provided **"as is" and "as available"**, without warranties of any kind, express or implied (including merchantability, fitness for a particular purpose and non-infringement), to the fullest extent permitted by law. We do not promise that Mono will be free of errors, that reminders will always arrive on time, that sync will always work, that every import will be perfect or that no data will be lost. Do not rely on Mono alone where a missed reminder could cause serious harm, such as medication, legal or financial deadlines, or safety matters. Sections 15 and 16 of the GPL also apply.
+Mono is free and is provided **"as is" and "as available"**, without warranties of any kind, express or implied (including merchantability, fitness for a particular purpose and non-infringement), to the fullest extent permitted by law. We do not promise that Mono will be free of errors, that reminders will always arrive on time, that sync or the connector will always work, that an AI assistant will do what you meant, that every import will be perfect or that no data will be lost. Do not rely on Mono alone where a missed reminder could cause serious harm, such as medication, legal or financial deadlines, or safety matters. Sections 15 and 16 of the GPL also apply.
 
 ## 13. Limitation of liability
 
@@ -104,7 +116,7 @@ Nothing in these Terms limits liability that the law does not allow to be limite
 
 ## 14. Ending use
 
-You can stop using Mono at any time. To remove your content, use Settings → Data → Erase all data, which deletes your calendars, events and tasks. To remove everything, settings included, delete the website's data in your browser or the `Mono` folder on your computer (see section 10 of the Privacy Policy); uninstalling the app leaves that folder in place. If sync is on, turn it off on every device: the synced copy is then deleted automatically after 180 days, as the Privacy Policy explains. We may block access to the website or the sync server for anyone who abuses them or breaks these Terms or the Acceptable Use Policy. Your rights under the GPL end only as section 8 of the GPL provides. Sections 6, 12, 13 and 15 continue to apply after you stop using Mono.
+You can stop using Mono at any time. To remove your content, use Settings → Data → Erase all data, which deletes your calendars, events and tasks. To remove everything, settings included, delete the website's data in your browser or the `Mono` folder on your computer (see section 10 of the Privacy Policy); uninstalling the app leaves that folder in place. If sync is on, turn it off on every device: the synced copy is then deleted automatically after 180 days, as the Privacy Policy explains. If you linked Claude, press Unlink in Mono. We may block access to the website, the sync server or the connector for anyone who abuses them or breaks these Terms or the Acceptable Use Policy. Your rights under the GPL end only as section 8 of the GPL provides. Sections 6, 12, 13 and 15 continue to apply after you stop using Mono.
 
 ## 15. Governing law and disputes
 

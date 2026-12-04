@@ -174,6 +174,9 @@ pub fn Root() -> Element {
     // Round 17 — AI assistants (`Mono --mcp`) reach the calendar through this window.
     #[cfg(feature = "desktop")]
     crate::mcp::bridge::use_bridge(app);
+    // Round 44 — and Claude in the browser and on the phone, through Mono's connector.
+    #[cfg(feature = "desktop")]
+    crate::mcp::connect::use_connector(app);
 
     // Persist changes: 0.6 s after the last one (typing a title doesn't rewrite the whole
     // calendar per key), at least every 3 s while changes keep coming, and at once when the
@@ -410,6 +413,8 @@ pub fn Root() -> Element {
     haptics::use_haptics(app);
     #[cfg(feature = "update-test")]
     login_row::use_autotest(app);
+    #[cfg(feature = "update-test")]
+    settings::use_test_open(app);
     // Is there a rounded system font to offer (Settings → Customization → Font)?
     use_hook(customize::detect_rounded_font);
 

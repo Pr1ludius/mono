@@ -35,6 +35,19 @@ Calendars that follow a subscription, the public holidays and calendars shared r
 create_events adds many events in one call. An all-day event's reminder on its own day is remind_at [\"09:00\"]. \
 Every change shows in Mono at once and the user can undo it there.";
 
+/// The same, for Claude in the browser or on a phone (through Mono's connector), which reaches
+/// Mono on the user's computer only while it is open there.
+const REMOTE: &str = "Mono runs on the user's computer and answers while it is open there (in the background is enough); when it isn't, a call says so — then ask the user to open Mono.";
+
+/// The instructions; `remote`: as Claude hears them through the connector.
+pub fn instructions(remote: bool) -> String {
+    if remote {
+        format!("{} {REMOTE}", INSTRUCTIONS.replacen(" on this computer", "", 1))
+    } else {
+        INSTRUCTIONS.to_string()
+    }
+}
+
 fn versions() -> Vec<&'static str> {
     MODERN.iter().chain(LEGACY).copied().collect()
 }

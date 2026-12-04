@@ -5964,6 +5964,33 @@ html.drift-js[data-backdrop="colour"][data-drift="on"] .backdrop::before { anima
 html.low-power .mcp-dot, html.idle .mcp-dot { transition: none; }
 @media (prefers-reduced-motion: reduce) { .mcp-dot { transition: none; } }
 
+/* Round 44 — Claude in the browser and on the phone: a row like its neighbours; while linking,
+   two short steps under its title (the address, the code) and one quiet line on the data. */
+.mcp-card .conn-btns { display: flex; gap: 6px; }
+.mcp-card .conn-steps { padding: 0 14px 14px 54px; margin-top: -3px; }
+.mcp-card .conn-list { margin: 0; padding: 0 0 0 17px; display: grid; gap: 12px; font-size: calc(12.5px * var(--ts, 1)); line-height: 1.45; color: var(--fg-2); }
+.mcp-card .conn-list li { padding-left: 2px; }
+.mcp-card .conn-list li::marker { color: var(--fg-3); font-variant-numeric: tabular-nums; }
+/* The address: one pill, a click copies it. */
+.mcp-card .conn-url {
+  display: flex; align-items: center; gap: 8px; width: 100%; max-width: 380px; margin-top: 6px; padding: 7px 10px;
+  border-radius: 9px; background: rgba(var(--ink), .05); color: var(--fg-3); text-align: left; cursor: pointer;
+  transition: background-color .2s ease, color .2s ease;
+}
+.mcp-card .conn-url:hover, .mcp-card .conn-url:focus-visible { background: rgba(var(--ink), .085); color: var(--fg); }
+.mcp-card .conn-url code { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--fg); font: 500 calc(12px * var(--ts, 1)) / 1.2 ui-monospace, "SF Mono", Menlo, Consolas, monospace; }
+.mcp-card .conn-url .icon { flex: none; }
+.mcp-card .conn-code-row { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 12px; margin-top: 4px; }
+.mcp-card .conn-code { font: 600 calc(22px * var(--ts, 1)) / 1.2 ui-monospace, "SF Mono", Menlo, Consolas, monospace; letter-spacing: .12em; color: var(--fg); user-select: all; -webkit-user-select: all; }
+.mcp-card .conn-code.wait { color: rgba(var(--ink), .3); }
+.mcp-card .conn-code.gone { font: 500 calc(12.5px * var(--ts, 1)) / 1.4 inherit; font-family: inherit; letter-spacing: 0; color: var(--fg-2); }
+.mcp-card .conn-valid { font-size: calc(11.5px * var(--ts, 1)); color: var(--fg-3); }
+.mcp-card .conn-code-row .link-btn { font-size: calc(11.5px * var(--ts, 1)); }
+.mcp-card .conn-privacy { margin-top: 12px; font-size: calc(11.5px * var(--ts, 1)); line-height: 1.4; color: var(--fg-3); }
+.mcp-card .conn-privacy .link-btn { display: inline; font-size: inherit; color: var(--fg-2); text-decoration: underline; text-decoration-color: rgba(var(--ink), .25); text-underline-offset: 2px; }
+.mcp-card .conn-privacy .link-btn:hover { color: var(--fg); }
+html.low-power .conn-url, html.idle .conn-url { transition: none; }
+
 /* Round 18 — magnetic sliders
    The number settles once now: when the slider is let go on a round value (magnet.js), not each
    time a drag passes one. So it rises a touch and lights up, then eases back, instead of popping
@@ -5981,7 +6008,9 @@ html.low-power .mcp-dot, html.idle .mcp-dot { transition: none; }
    short fade, then it leaves the paint and the tab order (visibility; inert in the markup). */
 .mcp-card .mcp-head { cursor: pointer; transition: background-color .2s ease; }
 .mcp-card .mcp-head:hover { background: rgba(var(--ink), .025); }
-.mcp-card .mcp-state { display: flex; align-items: center; gap: 7px; }
+.mcp-card .mcp-state { display: flex; align-items: flex-start; gap: 7px; }
+/* The dot sits on the first line when the text wraps. */
+.mcp-card .mcp-state > .mcp-dot { margin-top: calc(.5lh - 3.5px); }
 .mcp-card .mcp-switch { display: inline-flex; }
 .mcp-chev {
   display: inline-grid; place-items: center; flex: none;

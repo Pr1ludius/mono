@@ -14,6 +14,9 @@
 //! - [`bridge`] — the app's end: listens on 127.0.0.1, answers only with the token from the
 //!   data folder, runs each call on the UI thread.
 //! - [`tools`] — what the tools do (pure logic over `Data`, tested).
+//! - [`connect`] — Round 44: Claude in the browser and on the phone, through Mono's connector
+//!   (connect.monocalendar.app, see connect/): an outgoing WebSocket whose calls run here
+//!   like the local ones.
 //!
 //! Why localhost TCP with a token, not a Unix socket: one code path on macOS and Windows (so
 //! the Mac tests exercise the Windows path too), and no 104-byte limit on the socket's path (a
@@ -27,6 +30,7 @@
 //! started for an assistant. Docs: docs/MCP.md.
 
 pub mod bridge;
+pub mod connect;
 pub mod link;
 pub mod server;
 pub mod tools;

@@ -111,12 +111,38 @@ comes to the front. Click its Dock icon (or the menu bar item) to see it.
 Settings → Data → AI assistants also shows which assistants are connected and when the last
 request came.
 
+## Claude in the browser and on your phone (the connector)
+
+Claude on claude.ai and in the Claude apps (on any device) can't start a program on your
+computer, so for them Mono has a connector: a small server at `https://connect.monocalendar.app`
+that passes Claude's requests to your running Mono and its answers back.
+
+1. Mono → Settings → **Data** → **AI assistants** → **Claude in the browser and on your
+   phone** → **Link Claude**. Mono shows two short steps, the address and an 8-letter code
+   (it works once, for 10 minutes).
+2. In Claude: Settings → Connectors → **Add custom connector**. Name it Mono, paste
+   `https://connect.monocalendar.app/mcp`, press Add, then Connect.
+3. On the Mono page that opens, type the code. Mono says "Claude is linked to Mono".
+
+From then on, ask Claude anywhere and it works with this Mono — while Mono is open on the
+computer (in the background is enough; when it isn't, Claude is told so). **Unlink** in the
+same place deletes everything the connector keeps for your Mono. It is in the desktop apps.
+
+How it works (code: `connect/worker.js`, `src/mcp/connect.rs`): Mono keeps one WebSocket to
+the connector, quiet apart from a ping every 40 s; a call from Claude goes down it to the same
+`bridge.rs` the local server uses, and the answer comes back. The connector stores no calendar
+data — only hashes of Mono's key and Claude's tokens, Mono's tool list and a few times; the
+details are in the Privacy Policy, §3. See `connect/README.md` for tests and deployment.
+
 ## Privacy
 
-- Everything stays on this computer. Mono answers only programs on this computer: the
-  connection is to `127.0.0.1`, and only with a random key that Mono writes into its own data
-  folder (`mcp.json`, readable by you alone). Mono itself sends nothing over the internet for
-  this.
+- Without the connector, everything stays on this computer. Mono answers only programs on
+  this computer: the connection is to `127.0.0.1`, and only with a random key that Mono writes
+  into its own data folder (`mcp.json`, readable by you alone). Mono itself sends nothing over
+  the internet for this.
+- With the connector (Link Claude), Claude's requests and Mono's answers pass through
+  `connect.monocalendar.app` (HTTPS, in memory, not stored or logged). Its key is in
+  `connector.json`, readable by you alone and never synced.
 - The assistant you connect sees what it asks for — events, notes, locations — and what it does
   with that is up to the assistant (for Claude: Anthropic's terms). Turn the switch off any
   time; requests are refused from that moment on.
@@ -135,4 +161,5 @@ request came.
 - A test copy with its own data folder: set `MONO_DATA_DIR` for both, e.g. in the client's
   `"env"`. The copy buttons include it when the running Mono has it.
 - Code: `src/mcp/` (`server.rs` the protocol, `tools.rs` the tools and their tests, `link.rs`
-  and `bridge.rs` the two ends of the local connection), `src/ui/assistants.rs` the settings.
+  and `bridge.rs` the two ends of the local connection), `src/ui/assistants.rs` the settings,
+  `connect.rs` the connector's end in Mono, and `connect/` the connector itself.

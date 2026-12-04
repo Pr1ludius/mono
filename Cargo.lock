@@ -3336,6 +3336,7 @@ dependencies = [
  "serde_json",
  "sha2",
  "tokio",
+ "tungstenite 0.28.0",
  "wasm-bindgen",
  "web-sys",
  "windows",

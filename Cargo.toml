@@ -40,6 +40,10 @@ ed25519-dalek = { version = "2.2", default-features = false }
 # its `HotKey` type, which dioxus doesn't re-export. Carbon's RegisterEventHotKey on a Mac (no
 # Accessibility permission), RegisterHotKey on Windows.
 global-hotkey = { version = "0.7", optional = true }
+# Round 44 — Claude in the browser and on the phone (src/mcp/connect.rs): the WebSocket to Mono's
+# connector. The version dioxus-desktop already builds; TLS from the system (Security.framework
+# on a Mac, SChannel on Windows), so nothing new to compile or trust.
+tungstenite = { version = "0.28", default-features = false, features = ["handshake", "native-tls"], optional = true }
 
 # Windows: the same `windows` crate tao and wry use (toasts, region, single running copy),
 # and the system time zone's IANA name.
@@ -60,7 +64,7 @@ objc2-user-notifications = { version = "0.3", default-features = false, features
 [features]
 default = ["web"]
 web = ["dioxus/web"]
-desktop = ["dioxus/desktop", "dep:global-hotkey"]
+desktop = ["dioxus/desktop", "dep:global-hotkey", "dep:tungstenite"]
 # Round 16 — for testing the updater only, never in a release: MONO_UPDATE_URL /
 # MONO_UPDATE_PUBKEY / MONO_UPDATE_AUTOTEST (src/update/service.rs).
 update-test = ["desktop"]
