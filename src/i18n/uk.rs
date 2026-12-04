@@ -1018,9 +1018,9 @@ pub static LOCALE: Locale = Locale {
         mcp_deleted: "Асистент видалив: {t}",
         mcp_task_added: "Асистент додав завдання: {t}",
         mcp_task_done: "Асистент позначив завдання виконаним: {t}",
-        // Round 44 — Claude in the browser and on the phone (Mono's connector).
-        conn_title: "Claude у браузері й на телефоні",
-        conn_desc: "claude.ai і застосунок Claude на будь-якому пристрої, поки Mono відкритий.",
+        // Round 44 — the connector for Claude (Claude on the web and the phone uses this Mono).
+        conn_title: "Конектор для Claude",
+        conn_desc: "Пишіть Claude з телефона чи claude.ai — він усе зробить у Mono.",
         conn_link: "Підключити Claude",
         conn_step1: "У Claude: Settings → Connectors → Add custom connector. Назва — Mono, адреса:",
         conn_step2: "Натисніть Add, потім Connect, і введіть код:",

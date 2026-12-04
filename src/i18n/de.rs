@@ -1022,9 +1022,9 @@ pub static LOCALE: Locale = Locale {
         mcp_deleted: "Vom Assistenten gelöscht: {t}",
         mcp_task_added: "Aufgabe vom Assistenten hinzugefügt: {t}",
         mcp_task_done: "Vom Assistenten erledigt: {t}",
-        // Round 44 — Claude in the browser and on the phone (Mono's connector).
-        conn_title: "Claude im Browser und auf dem Handy",
-        conn_desc: "claude.ai und die Claude-App auf jedem Gerät, solange Mono geöffnet ist.",
+        // Round 44 — the connector for Claude (Claude on the web and the phone uses this Mono).
+        conn_title: "Connector für Claude",
+        conn_desc: "Schreib Claude vom Handy oder auf claude.ai – es erledigt alles in Mono.",
         conn_link: "Claude verbinden",
         conn_step1: "In Claude: Settings → Connectors → Add custom connector. Name: Mono, Adresse:",
         conn_step2: "Klicke auf Add, dann auf Connect, und gib diesen Code ein:",

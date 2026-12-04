@@ -111,14 +111,14 @@ comes to the front. Click its Dock icon (or the menu bar item) to see it.
 Settings → Data → AI assistants also shows which assistants are connected and when the last
 request came.
 
-## Claude in the browser and on your phone (the connector)
+## Claude on the web and on your phone (Connector for Claude)
 
 Claude on claude.ai and in the Claude apps (on any device) can't start a program on your
 computer, so for them Mono has a connector: a small server at `https://connect.monocalendar.app`
 that passes Claude's requests to your running Mono and its answers back.
 
-1. Mono → Settings → **Data** → **AI assistants** → **Claude in the browser and on your
-   phone** → **Link Claude**. Mono shows two short steps, the address and an 8-letter code
+1. Mono → Settings → **Data** → **AI assistants** → **Connector for Claude** →
+   **Link Claude**. Mono shows two short steps, the address and an 8-letter code
    (it works once, for 10 minutes).
 2. In Claude: Settings → Connectors → **Add custom connector**. Name it Mono, paste
    `https://connect.monocalendar.app/mcp`, press Add, then Connect.

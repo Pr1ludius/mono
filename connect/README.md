@@ -15,8 +15,8 @@ local server. How the user links it: [docs/MCP.md](../docs/MCP.md).
 | `e2e.mjs` | Against a running connector, with a stand-in Mono and a stand-in Claude. |
 | `e2e-app.mjs` | Against a running connector and a real test copy of Mono (its own data folder). |
 
-The app's side is `src/mcp/connect.rs` (the link thread) and the "Claude in the browser and on
-your phone" row in `src/ui/assistants.rs`.
+The app's side is `src/mcp/connect.rs` (the link thread) and the "Connector for Claude" row in
+`src/ui/assistants.rs`.
 
 ## How it works
 

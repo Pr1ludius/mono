@@ -3,8 +3,8 @@
 //! and Claude Code (with this copy's real path), and who is connected. Nothing on the web,
 //! where there is no app for an assistant to start.
 //!
-//! Round 44 — and Claude in the browser and on the phone (src/mcp/connect.rs): link Claude to
-//! this Mono through Mono's connector with a code, see that it's linked, unlink it.
+//! Round 44 — and the connector for Claude (src/mcp/connect.rs): Claude on the web and the phone
+//! links to this Mono with a code; see that it's linked, unlink it.
 
 use dioxus::prelude::*;
 
@@ -186,7 +186,7 @@ mod imp {
         }
     }
 
-    /// Round 44 — Claude in the browser and on the phone. One row, like its neighbours: the
+    /// Round 44 — the connector for Claude. One row, like its neighbours: the
     /// title, one line of state, the buttons. While linking, two short steps unfold under it
     /// (the address to paste, the code to type) and one line on where the data goes.
     #[component]
