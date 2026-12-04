@@ -44,6 +44,24 @@ const VERSIONS = [...MODERN, ...LEGACY];
 const META_VERSION = "io.modelcontextprotocol/protocolVersion";
 const META_CAPS = "io.modelcontextprotocol/clientCapabilities";
 const META_SERVER = "io.modelcontextprotocol/serverInfo";
+// Mono's icon, the site's own files (assets/icon/make_icon.py). Claude shows a connector with an
+// icon: MCP's serverInfo.icons where it reads them, else the address's favicon, so both point
+// at the current icon (a favicon service once kept the old one for the site's domain).
+const SITE = "https://monocalendar.app";
+const ICONS = [
+  { src: SITE + "/assets/favicon.svg", mimeType: "image/svg+xml", sizes: ["any"] },
+  { src: SITE + "/assets/favicon-192.png", mimeType: "image/png", sizes: ["192x192"] },
+];
+const ICON_FILES = {
+  "/favicon.ico": "/assets/favicon-192.png",
+  "/favicon.svg": "/assets/favicon.svg",
+  "/apple-touch-icon.png": "/assets/apple-touch-icon.png",
+};
+// The connector's own address in a browser: the website, with the icon for whoever looks.
+const HOME = `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Mono · Connector for Claude</title>
+<link rel="icon" href="/favicon.svg" type="image/svg+xml"><link rel="icon" href="/favicon.ico" sizes="192x192" type="image/png">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png"><meta http-equiv="refresh" content="0; url=${SITE}/"></head>
+<body><a href="${SITE}/">monocalendar.app</a></body></html>`;
 const SCOPE = "calendar";
 // Mono asks for this subprotocol and sends its key as a second one ("key.<key>"): a browser's
 // WebSocket can't set headers, so this is how the web app can prove itself too.
@@ -371,8 +389,20 @@ export default {
     if (path === "/token" && request.method === "POST") return token(request, env);
     if (path === "/revoke" && request.method === "POST") return revoke(request, env);
     if (path === "/register" && request.method === "POST") return register(request, env, ip);
-    if (path === "/" && request.method === "GET") {
-      return new Response(null, { status: 302, headers: { Location: "https://monocalendar.app/" } });
+    if ((request.method === "GET" || request.method === "HEAD") && ICON_FILES[path]) {
+      return new Response(null, { status: 301, headers: { Location: SITE + ICON_FILES[path], "Cache-Control": "public, max-age=86400" } });
+    }
+    if (path === "/" && (request.method === "GET" || request.method === "HEAD")) {
+      return new Response(request.method === "HEAD" ? null : HOME, {
+        status: 200,
+        headers: {
+          "Content-Type": "text/html; charset=utf-8",
+          "Cache-Control": "public, max-age=3600",
+          "Content-Security-Policy": "default-src 'none'; img-src 'self' " + SITE,
+          "X-Content-Type-Options": "nosniff",
+          "Referrer-Policy": "no-referrer",
+        },
+      });
     }
     return new Response("Not found", { status: 404, headers: { "Content-Type": "text/plain" } });
   },
@@ -608,7 +638,7 @@ async function rpc(m, room) {
       return rpcError(id, -32602, "Invalid params: _meta must carry io.modelcontextprotocol/clientCapabilities");
     }
   }
-  const info = { name: "mono", title: "Mono", version: room.app() || "connector" };
+  const info = { name: "mono", title: "Mono", version: room.app() || "connector", icons: ICONS, websiteUrl: SITE + "/" };
   let result;
   switch (m.method) {
     case "initialize": {
@@ -1292,6 +1322,7 @@ ${error ? `<p class="err" id="err" role="alert">${esc(t[error])}</p>` : ""}
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="referrer" content="no-referrer">
 <meta name="color-scheme" content="light dark">
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
 <title>${esc(broken ? t.broken : t.title)} · Mono</title>
 <style>
 :root{--bg:#f6f5f2;--card:#fff;--ink:#1c1c1e;--soft:#6e6e73;--line:#e4e2dc;--accent:#1570d1;--err:#c0392b;--field:#fbfaf8}
@@ -1328,7 +1359,7 @@ ${body}
       "Cache-Control": "no-store",
       "Referrer-Policy": "no-referrer",
       "X-Content-Type-Options": "nosniff",
-      "Content-Security-Policy": `default-src 'none'; style-src 'unsafe-inline'; form-action ${form}; frame-ancestors 'none'; base-uri 'none'`,
+      "Content-Security-Policy": `default-src 'none'; style-src 'unsafe-inline'; img-src 'self' ${SITE}; form-action ${form}; frame-ancestors 'none'; base-uri 'none'`,
     },
   });
 }

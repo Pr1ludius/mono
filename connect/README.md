@@ -98,6 +98,6 @@ cd connect && npx wrangler deploy
 
 Cloudflare creates `connect.monocalendar.app` with its certificate (`custom_domain` in
 `wrangler.toml`); there is no `workers.dev` address. Check it: `https://connect.monocalendar.app/`
-redirects to the website, and `/.well-known/oauth-protected-resource/mcp` answers JSON. Then
+sends a browser on to the website (with Mono's icon for favicon services), and `/.well-known/oauth-protected-resource/mcp` answers JSON. Then
 link a real Claude with a real Mono once. To update it later, change `worker.js`, run the tests
 and deploy again; the Durable Objects keep their data.

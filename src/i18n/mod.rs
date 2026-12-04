@@ -1343,6 +1343,8 @@ pub struct Tr {
     pub conn_title: &'static str,
     pub conn_desc: &'static str,
     pub conn_link: &'static str,
+    /// Opens claude.ai's connectors page (links::CLAUDE_CONNECTORS); conn_step1 follows it.
+    pub conn_open: &'static str,
     pub conn_step1: &'static str,
     pub conn_step2: &'static str,
     pub conn_valid: &'static str,

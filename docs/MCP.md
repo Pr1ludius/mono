@@ -120,9 +120,12 @@ that passes Claude's requests to your running Mono and its answers back.
 1. Mono → Settings → **Data** → **AI assistants** → **Connector for Claude** →
    **Link Claude**. Mono shows two short steps, the address and an 8-letter code
    (it works once, for 10 minutes).
-2. In Claude: Settings → Connectors → **Add custom connector**. Name it Mono, paste
-   `https://connect.monocalendar.app/mcp`, press Add, then Connect.
-3. On the Mono page that opens, type the code. Mono says "Claude is linked to Mono".
+2. In Claude: **Customize → Connectors** ([claude.ai/customize/connectors](https://claude.ai/customize/connectors);
+   the desktop app may show it under Plugins; Mono's "Open Claude's connectors" opens it) →
+   **Add** → **Add custom connector**. Name it Mono, paste `https://connect.monocalendar.app/mcp`,
+   press Continue, keep the detected settings, press Add, then Connect.
+3. On the Mono page that opens, type the code (a click on it in Mono copies it). Mono says
+   "Claude is linked to Mono".
 
 From then on, ask Claude anywhere and it works with this Mono — while Mono is open on the
 computer (in the background is enough; when it isn't, Claude is told so). **Unlink** in the

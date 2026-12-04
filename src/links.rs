@@ -12,6 +12,10 @@ pub const SYNC_RELAY: &str = "https://sync.monocalendar.app";
 /// Round 44 — Mono's connector for Claude (connect/): people add `{CONNECT}/mcp` to Claude.
 #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
 pub const CONNECT: &str = "https://connect.monocalendar.app";
+/// Claude's own page of connectors (Customize → Connectors; the desktop app may show it under
+/// Plugins), where "Add custom connector" is: the connector's first step opens it.
+#[cfg_attr(target_arch = "wasm32", allow(dead_code))]
+pub const CLAUDE_CONNECTORS: &str = "https://claude.ai/customize/connectors";
 /// Where updates for the desktop apps are published (an unlisted address on Cloudflare R2,
 /// see docs/RELEASING.md): `<UPDATES>/stable/latest.json`, `<UPDATES>/files/<sha256>.gz`.
 /// https only. Placeholder until the bucket is set up — until then Settings → About says

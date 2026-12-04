@@ -22,7 +22,7 @@ page) and holds the same picture.
   assets/icon/MonoDark.icns, icon-1024.png
                                   the system's drawing of it (macOS 11-25, the disk image,
                                   Windows icons)
-  assets/icon/MonoDark.ico        Windows (make_ico.py)
+  assets/icon/MonoDark.ico        Windows (make_ico.py), and the site's /favicon.ico
   assets/icon/mark.svg            the flat artwork for Mono's own pages (About, the welcome,
                                   What's new; src/ui/brand.rs) and the Windows installer's
                                   pictures (packaging/windows/art)
@@ -241,6 +241,8 @@ def main():
 
         run(renderer, 'preview', os.path.join(DOCS, 'icon-preview.png'), out)
         run(sys.executable, os.path.join(HERE, 'make_ico.py'))
+        # The site's /favicon.ico (crawlers and favicon services ask for it): the app's own icon.
+        shutil.copy(os.path.join(HERE, 'MonoDark.ico'), os.path.join(ROOT, 'site', 'favicon.ico'))
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
     print('icons ok')

@@ -197,6 +197,20 @@ await test("discovery: protected resource and authorization server", async () =>
   assert.equal((await call(env, "GET", "/nope")).status, 404);
 });
 
+await test("the address itself: the website, with Mono's icon for favicon services", async () => {
+  const env = fresh();
+  let r = await call(env, "GET", "/");
+  assert.equal(r.status, 200);
+  const html = await r.text();
+  assert.match(html, /<link rel="icon" href="\/favicon\.svg"/);
+  assert.match(html, /http-equiv="refresh" content="0; url=https:\/\/monocalendar\.app\/"/);
+  r = await call(env, "GET", "/favicon.ico");
+  assert.equal(r.status, 301);
+  assert.equal(r.headers.get("Location"), "https://monocalendar.app/assets/favicon-192.png");
+  r = await call(env, "GET", "/nothing-here");
+  assert.equal(r.status, 404);
+});
+
 await test("the code page: shown for Claude, refused for anyone else", async () => {
   const env = fresh();
   const { challenge } = await pkce();
@@ -314,6 +328,9 @@ await test("MCP: both protocol eras, tools from Mono, calls answered by Mono", a
   assert.equal(r.status, 200);
   assert.equal(j.result.protocolVersion, "2025-06-18");
   assert.equal(j.result.serverInfo.version, "0.1.5");
+  // Mono's current icon for Claude's list of connectors.
+  assert.match(j.result.serverInfo.icons[0].src, /^https:\/\/monocalendar\.app\/assets\/favicon\.svg$/);
+  assert.equal(j.result.serverInfo.websiteUrl, "https://monocalendar.app/");
   assert.equal(j.result.instructions, "Mono is the user's calendar.");
   assert.equal(r.headers.get("Mcp-Session-Id"), null);
   r = await mcp(env, at, { jsonrpc: "2.0", method: "notifications/initialized" }, { "MCP-Protocol-Version": "2025-06-18" });

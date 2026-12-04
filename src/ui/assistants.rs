@@ -301,11 +301,14 @@ mod imp {
         let expired = link.code.is_some() && code.is_none();
         let until = code.as_ref().map(|c| t.conn_valid.replace("{t}", &crate::i18n::fmt_dt_time(crate::platform::now() + chrono::Duration::milliseconds(c.1 - now_ms), h24)));
         let shown = code.as_ref().map(|c| if c.0.len() == 8 { format!("{}-{}", &c.0[..4], &c.0[4..]) } else { c.0.clone() });
+        let raw = shown.clone().unwrap_or_default();
         rsx! {
             div { class: "conn-steps",
                 ol { class: "conn-list",
                     li {
-                        "{t.conn_step1}"
+                        // Claude's page of connectors, in the browser (no path to hunt for).
+                        button { class: "link-btn conn-open", onclick: move |_| crate::links::open(crate::links::CLAUDE_CONNECTORS), "{t.conn_open}" }
+                        " {t.conn_step1}"
                         button {
                             class: "conn-url",
                             title: "{t.mcp_copy}",
@@ -321,7 +324,18 @@ mod imp {
                         "{t.conn_step2}"
                         div { class: "conn-code-row",
                             if let Some(c) = shown {
-                                div { class: "conn-code", aria_live: "polite", "{c}" }
+                                // A click copies it (the code page takes it with the dash too).
+                                button {
+                                    class: "conn-code",
+                                    title: "{t.mcp_copy}",
+                                    aria_live: "polite",
+                                    onclick: move |_| {
+                                        copy_text(&raw);
+                                        app.notify(app.t().phone_copied, false);
+                                    },
+                                    "{c}"
+                                    Icon { i: I::Copy, size: 14.0 }
+                                }
                             } else if expired {
                                 div { class: "conn-code gone", "{t.conn_expired}" }
                             } else {
