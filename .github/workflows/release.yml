@@ -3,6 +3,8 @@
 #   git tag v0.2.0 && git push --tags      → builds, then a release "Mono 0.2.0" with the files
 #   Actions → Release → Run workflow       → builds only (the files are kept as run artifacts)
 #   git push origin HEAD:try/0.2.0         → the same, from a push: try a release before its tag
+#   git push origin HEAD:release/v0.2.0    → the release of tag v0.2.0 again, when its run failed
+#                                            for want of a runner (a pushed tag can't be moved)
 #
 # Release files (stable names, so the website can link to …/releases/latest/download/<name>):
 #   Mono-macOS.dmg  Mono-macOS.zip  Mono-Windows-Setup.exe  Mono-Windows.zip  SHA256SUMS.txt
@@ -14,7 +16,7 @@ name: Release
 on:
   push:
     tags: ["v*"]
-    branches: ["try/**"]
+    branches: ["try/**", "release/**"]
   workflow_dispatch:
 
 permissions:
@@ -47,6 +49,13 @@ jobs:
             echo "::error::Tag $GITHUB_REF_NAME doesn't match version $version in Cargo.toml (expected v$version)."
             exit 1
           fi
+          # So must a release/ branch (its release goes to the tag v<version>, which must exist).
+          case "$GITHUB_REF_NAME" in release/*)
+            if [ "$GITHUB_REF_NAME" != "release/v$version" ]; then
+              echo "::error::Branch $GITHUB_REF_NAME doesn't match version $version in Cargo.toml (expected release/v$version)."
+              exit 1
+            fi ;;
+          esac
           echo "version=$version" >> "$GITHUB_OUTPUT"
           echo "number=${version%%-*}" >> "$GITHUB_OUTPUT"
 
@@ -229,7 +238,7 @@ jobs:
   # run's summary and look at the pictures in its "window-check" artifact.
   window-check:
     name: Try the window (Windows)
-    if: github.ref_type != 'tag'
+    if: github.event_name == 'workflow_dispatch' || startsWith(github.ref_name, 'try/')
     needs: windows
     runs-on: windows-2022
     timeout-minutes: 15
@@ -409,7 +418,7 @@ jobs:
 
   release:
     name: Publish the release
-    if: github.ref_type == 'tag'
+    if: github.ref_type == 'tag' || startsWith(github.ref_name, 'release/')
     needs: [version, macos, windows, update]
     runs-on: ubuntu-latest
     permissions:
@@ -434,10 +443,12 @@ jobs:
           # "0.3.0-beta.1" is a pre-release: …/releases/latest keeps pointing at the last stable one.
           extra=()
           case "$VERSION" in *-*) extra=(--prerelease) ;; esac
-          if gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            gh release upload "$GITHUB_REF_NAME" "${files[@]}" --repo "$GITHUB_REPOSITORY" --clobber
+          # The tag: this run's, or v<version> for a release/ branch (--verify-tag: it must exist).
+          tag="v$VERSION"
+          if gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release upload "$tag" "${files[@]}" --repo "$GITHUB_REPOSITORY" --clobber
           else
-            gh release create "$GITHUB_REF_NAME" "${files[@]}" --repo "$GITHUB_REPOSITORY" \
+            gh release create "$tag" "${files[@]}" --repo "$GITHUB_REPOSITORY" \
               --title "Mono $VERSION" --generate-notes --verify-tag "${extra[@]}"
           fi
 

@@ -102,7 +102,12 @@ that doesn't match the version in `Cargo.toml` stops the workflow.
    never goes to the update folder either (only stable versions are uploaded, see below), and a
    stable Mono ignores a pre-release even if one ends up there by mistake: testers download a
    beta by hand.
-3. Wait for the **Release** workflow (about 15–20 minutes). It creates the release "Mono 0.2.0" with
+3. Wait for the **Release** workflow (about 15–20 minutes). If its run fails for a reason outside
+   the code — GitHub had no macOS runner free ("The job was not acquired by Runner"), a runner lost
+   its connection — don't make a new version: re-run the failed jobs on the run's page, or push
+   the tagged commit (or a later one with the same app) to `release/v<version>`
+   (`git push origin HEAD:release/v0.2.0`). That run builds again and publishes the release of
+   the tag that already exists; push again to try again. It creates the release "Mono 0.2.0" with
    notes generated from the commits; edit them on GitHub if you like. Running the workflow again
    for the same tag replaces the files.
 
