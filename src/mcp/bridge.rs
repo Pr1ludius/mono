@@ -216,7 +216,10 @@ pub(crate) fn handle(app: App, tool: &str, args: &Value) -> Value {
         zone: zone_name(app),
         from_utc: crate::platform::utc_to_clock,
     };
-    let planned = tools::plan(&app.data.peek(), &ctx, tool, args);
+    // Round 45 — planning only reads; a request it can't cope with (a number out of every
+    // range) is refused, and never takes Mono down with it.
+    let planned = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| tools::plan(&app.data.peek(), &ctx, tool, args)))
+        .unwrap_or_else(|_| Err("Mono couldn't read that request: check its dates and numbers, then try again.".into()));
     let result = match planned {
         Err(e) => return fail(&e),
         Ok(Plan::Answer(v)) => v,
@@ -236,9 +239,11 @@ pub(crate) fn handle(app: App, tool: &str, args: &Value) -> Value {
 fn after_change(app: App, done: &Done) {
     let t = crate::i18n::tr(app.data.peek().settings.lang);
     let mut title = if done.title.trim().is_empty() { t.new_event.to_string() } else { done.title.clone() };
-    // Several at once (create_events): "Physics +19".
-    if !done.more.is_empty() {
-        title = format!("{title} +{}", done.more.len());
+    // Several at once (create_events, and Round 45's update_events, delete_events and bulk
+    // task tools): the first one's title and how many more, "Physics +19".
+    let more = done.more.len() + done.parts.len().saturating_sub(1);
+    if more > 0 {
+        title = format!("{title} +{more}");
     }
     let msg = match done.change {
         Change::Added | Change::AddedSeveral => t.mcp_added,
@@ -246,16 +251,23 @@ fn after_change(app: App, done: &Done) {
         Change::Deleted => t.mcp_deleted,
         Change::TaskAdded => t.mcp_task_added,
         Change::TaskDone => t.mcp_task_done,
+        Change::TaskChanged => t.mcp_task_changed,
+        Change::TaskDeleted => t.mcp_task_deleted,
     };
-    if matches!(done.change, Change::Added | Change::Changed | Change::AddedSeveral) {
-        app.reveal_calendar(done.calendar);
-    }
-    // Every calendar the new events went into shows.
-    let others: Vec<crate::model::Id> = {
+    // Every calendar the new or changed events are in shows.
+    let shown: Vec<crate::model::Id> = {
         let d = app.data.peek();
-        done.more.iter().filter_map(|id| d.event(*id).map(|e| e.calendar)).filter(|c| *c != done.calendar).collect()
+        let mut v: Vec<crate::model::Id> = vec![];
+        if matches!(done.change, Change::Added | Change::Changed | Change::AddedSeveral) {
+            v.push(done.calendar);
+        }
+        v.extend(done.more.iter().filter_map(|id| d.event(*id).map(|e| e.calendar)));
+        v.extend(done.parts.iter().filter(|p| p.change == Change::Changed).map(|p| p.calendar));
+        v.sort_unstable();
+        v.dedup();
+        v
     };
-    for c in others {
+    for c in shown {
         app.reveal_calendar(c);
     }
     if matches!(done.change, Change::Added | Change::AddedSeveral) {

@@ -51,6 +51,14 @@ pub enum Plan {
     DeleteOccurrence(Id, NaiveDate),
     AddTask(Task),
     CompleteTask(Id),
+    /// Round 45 — replace the task that has this task's id (update_tasks).
+    PutTask(Task),
+    /// Round 45 — remove a task (delete_tasks); its calendar blocks stay, unlinked.
+    DeleteTask(Id),
+    /// Round 45 — several of the above from one call (delete_events, update_events and the
+    /// bulk task tools), applied in the order given as one undo step, all or nothing.
+    /// `skipped`: what the call asked for that needed no change (for the answer).
+    Several { parts: Vec<Plan>, skipped: Vec<Value> },
 }
 
 /// What an applied plan did (for the toast and the answer).
@@ -65,6 +73,16 @@ pub struct Done {
     pub date: Option<NaiveDate>,
     /// Round 44 — the other events the same call added (create_events), in order.
     pub more: Vec<Id>,
+    /// Round 45 — a `Plan::Several`: what each part did, in order (the fields above are the
+    /// first part's), and what needed no change.
+    pub parts: Vec<Done>,
+    pub skipped: Vec<Value>,
+}
+
+impl Done {
+    fn new(change: Change, id: Id, title: &str, calendar: Id, date: Option<NaiveDate>) -> Done {
+        Done { change, id, title: title.to_string(), calendar, date, more: vec![], parts: vec![], skipped: vec![] }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -76,6 +94,9 @@ pub enum Change {
     TaskDone,
     /// Round 44 — create_events: `Done::id` and `Done::more` are the new events.
     AddedSeveral,
+    /// Round 45 — update_tasks, delete_tasks.
+    TaskChanged,
+    TaskDeleted,
 }
 
 /// The longest timed event (31 days) and the longest all-day one (a year), and the widest
@@ -87,8 +108,11 @@ const MAX_RANGE_DAYS: i64 = 470;
 const MAX_REMINDER_MIN: i64 = 4 * 7 * 24 * 60;
 /// The latest reminder after the start: on an all-day event's own day, up to 23:59.
 const MAX_ON_THE_DAY_MIN: i64 = 24 * 60 - 1;
-/// At most this many events in one create_events call.
+/// At most this many events (or tasks) in one call of a bulk tool (create_events,
+/// update_events, delete_events, create_tasks, update_tasks, delete_tasks).
 const MAX_BATCH: usize = 100;
+/// Round 45 — shift_days / shift_minutes move an event at most about ten years.
+const MAX_SHIFT_DAYS: i64 = 3660;
 /// Text is cut at these lengths (a pasted page isn't a title).
 const MAX_TITLE: usize = 300;
 const MAX_PLACE: usize = 500;
@@ -104,11 +128,14 @@ const DATE: &str = "A date: 2026-11-21.";
 const CAL: &str = "Calendar name or id (from list_calendars).";
 
 /// The task tools, offered only while the to-do list is on.
-const TASK_TOOLS: [&str; 3] = ["list_tasks", "create_task", "complete_task"];
+const TASK_TOOLS: [&str; 6] = ["list_tasks", "create_task", "create_tasks", "complete_task", "update_tasks", "delete_tasks"];
 
 /// Tools that change the calendar.
 pub fn writes(name: &str) -> bool {
-    matches!(name, "create_event" | "create_events" | "update_event" | "delete_event" | "create_from_template" | "create_task" | "complete_task")
+    matches!(
+        name,
+        "create_event" | "create_events" | "update_event" | "update_events" | "delete_event" | "delete_events" | "create_from_template" | "create_task" | "create_tasks" | "complete_task" | "update_tasks" | "delete_tasks"
+    )
 }
 
 /// Is `name` one of the tools (the task tools only while `tasks` is on)?
@@ -181,7 +208,50 @@ fn event_props(update: bool) -> Map<String, Value> {
     p.insert("repeat".into(), repeat_schema());
     p.insert("repeat_until".into(), json!({ "type": "string", "description": if update { "Last date a repeating event may happen on; an empty string repeats forever." } else { "Last date a repeating event may happen on." } }));
     p.insert("priority".into(), priority_schema());
+    if update {
+        // Round 45 — moved as it is: a week of events an hour later, a series to another
+        // weekday (start alone keeps a series on its days).
+        p.insert("shift_days".into(), json!({ "type": "integer", "minimum": -MAX_SHIFT_DAYS, "maximum": MAX_SHIFT_DAYS, "description": "Move it by this many days (negative: earlier), keeping its times; a whole series moves every occurrence, e.g. from Mondays to Tuesdays. Not with start or end." }));
+        p.insert("shift_minutes".into(), json!({ "type": "integer", "minimum": -MAX_SHIFT_DAYS * 1440, "maximum": MAX_SHIFT_DAYS * 1440, "description": "Move it by this many minutes (negative: earlier), keeping its length; adds to shift_days. Not with start or end." }));
+    }
     p
+}
+
+/// Round 45 — the fields update_event and every item of update_events take.
+fn update_props() -> Map<String, Value> {
+    let mut upd = event_props(true);
+    upd.insert("id".into(), json!({ "type": "integer", "description": "The event's id." }));
+    upd.insert("date".into(), json!({ "type": "string", "description": "For a repeating event: the date of the one occurrence to change (it becomes an event of its own). Leave out to change the whole series; start and end then set the time of day and length, and the series keeps its days (shift_days moves them)." }));
+    upd
+}
+
+/// Round 45 — what delete_event and every item of delete_events take.
+fn delete_props() -> Value {
+    json!({
+        "id": { "type": "integer" },
+        "date": { "type": "string", "description": "For a repeating event: only this occurrence." },
+    })
+}
+
+/// Round 45 — the fields of a new task (create_task, every item of create_tasks).
+fn task_props() -> Value {
+    json!({
+        "title": { "type": "string" },
+        "due": { "type": "string", "description": DATE },
+        "notes": { "type": "string" },
+        "minutes": { "type": "integer", "minimum": 5, "maximum": 1440, "description": "Estimated length (default 60)." },
+        "priority": priority_schema(),
+    })
+}
+
+/// Round 45 — `key`: a list of 1 to MAX_BATCH objects with `props` (a bulk tool's argument).
+fn batch_schema(props: Value, required: &[&str]) -> Value {
+    json!({
+        "type": "array",
+        "minItems": 1,
+        "maxItems": MAX_BATCH,
+        "items": { "type": "object", "properties": props, "required": required, "additionalProperties": false },
+    })
 }
 
 /// Every tool, as `tools/list` shows it (the task tools only while `tasks` is on). Always in
@@ -189,9 +259,6 @@ fn event_props(update: bool) -> Map<String, Value> {
 pub fn list(tasks: bool) -> Vec<Value> {
     let range_from = json!({ "type": "string", "description": "Start of the range: a date or a local time. Default: today." });
     let range_to = json!({ "type": "string", "description": "End of the range; a date counts as the whole day. Default: a week after from." });
-    let mut upd = event_props(true);
-    upd.insert("id".into(), json!({ "type": "integer", "description": "The event's id." }));
-    upd.insert("date".into(), json!({ "type": "string", "description": "For a repeating event: the date of the one occurrence to change (it becomes an event of its own). Leave out to change the whole series; start and end then set the time of day and length, and the series keeps its days." }));
     let mut v = vec![
         tool(
             "list_calendars",
@@ -256,14 +323,7 @@ pub fn list(tasks: bool) -> Vec<Value> {
             "create_events",
             "Create events",
             "Add several events in one go (up to 100), e.g. a term's classes or a trip's bookings; each takes the same fields as create_event. All or nothing: if one of them can't be made, none is, and the error says which. In Mono it is one change the user can undo at once. For an event that simply repeats (every Monday), one create_event with repeat is better.",
-            json!({
-                "events": {
-                    "type": "array",
-                    "minItems": 1,
-                    "maxItems": MAX_BATCH,
-                    "items": { "type": "object", "properties": Value::Object(event_props(false)), "required": ["title", "start"], "additionalProperties": false },
-                },
-            }),
+            json!({ "events": batch_schema(Value::Object(event_props(false)), &["title", "start"]) }),
             &["events"],
             false,
             false,
@@ -271,9 +331,18 @@ pub fn list(tasks: bool) -> Vec<Value> {
         tool(
             "update_event",
             "Update event",
-            "Change an event: only the fields given change. For one occurrence of a repeating event pass its date.",
-            Value::Object(upd),
+            "Change an event: only the fields given change. For one occurrence of a repeating event pass its date. shift_days / shift_minutes move it as it is (a whole series too, e.g. to another weekday).",
+            Value::Object(update_props()),
             &["id"],
+            false,
+            false,
+        ),
+        tool(
+            "update_events",
+            "Update events",
+            "Change several events in one go (up to 100), e.g. move next week's meetings an hour later or put a set of events into another calendar; each item takes update_event's fields (id, date for one occurrence of a repeating event, and only the fields to change). Each event or occurrence once per call. All or nothing: if one change can't be made, none is, and the error says which. In Mono it is one change the user can undo at once.",
+            json!({ "events": batch_schema(Value::Object(update_props()), &["id"]) }),
+            &["events"],
             false,
             false,
         ),
@@ -281,11 +350,17 @@ pub fn list(tasks: bool) -> Vec<Value> {
             "delete_event",
             "Delete event",
             "Delete an event (it stays in Mono's Recently deleted for 30 days, and the user can undo it). For a repeating event pass date to delete only that occurrence; without it the whole series goes.",
-            json!({
-                "id": { "type": "integer" },
-                "date": { "type": "string", "description": "For a repeating event: only this occurrence." },
-            }),
+            delete_props(),
             &["id"],
+            false,
+            true,
+        ),
+        tool(
+            "delete_events",
+            "Delete events",
+            "Delete several events in one go (up to 100); each item is what delete_event takes: id, and date to delete only that occurrence of a repeating event. All or nothing: if one can't be deleted, none is, and the error says which. They stay in Mono's Recently deleted for 30 days, and the user can undo the whole call at once.",
+            json!({ "events": batch_schema(delete_props(), &["id"]) }),
+            &["events"],
             false,
             true,
         ),
@@ -345,7 +420,7 @@ pub fn list(tasks: bool) -> Vec<Value> {
         v.push(tool(
             "list_tasks",
             "List tasks",
-            "The user's to-do list: open tasks with their due date, priority and estimated length.",
+            "The user's to-do list: open tasks with their due date, priority and estimated length (and, with include_done, the completed ones and when).",
             json!({
                 "include_done": { "type": "boolean", "description": "Also the completed ones (default false)." },
                 "limit": { "type": "integer", "minimum": 1, "maximum": 500, "description": "Default 100." },
@@ -354,29 +429,55 @@ pub fn list(tasks: bool) -> Vec<Value> {
             true,
             false,
         ));
+        v.push(tool("create_task", "Create task", "Add a task to the user's to-do list.", task_props(), &["title"], false, false));
         v.push(tool(
-            "create_task",
-            "Create task",
-            "Add a task to the user's to-do list.",
-            json!({
-                "title": { "type": "string" },
-                "due": { "type": "string", "description": DATE },
-                "notes": { "type": "string" },
-                "minutes": { "type": "integer", "minimum": 5, "maximum": 1440, "description": "Estimated length (default 60)." },
-                "priority": priority_schema(),
-            }),
-            &["title"],
+            "create_tasks",
+            "Create tasks",
+            "Add several tasks to the to-do list in one go (up to 100); each takes create_task's fields. All or nothing: if one can't be made, none is, and the error says which. In Mono it is one change the user can undo at once.",
+            json!({ "tasks": batch_schema(task_props(), &["title"]) }),
+            &["tasks"],
             false,
             false,
         ));
         v.push(tool(
             "complete_task",
             "Complete task",
-            "Mark a task as done.",
+            "Mark a task as done (several at once: update_tasks with done: true).",
             json!({ "id": { "type": "integer" } }),
             &["id"],
             false,
             false,
+        ));
+        v.push(tool(
+            "update_tasks",
+            "Update tasks",
+            "Change one or more tasks (up to 100): each item is a task's id and only the fields to change. done: true ticks it off, false opens it again; due \"\" takes the due date away. All or nothing: if one change can't be made, none is, and the error says which. In Mono it is one change the user can undo at once.",
+            json!({
+                "tasks": batch_schema(
+                    json!({
+                        "id": { "type": "integer", "description": "The task's id (list_tasks)." },
+                        "title": { "type": "string" },
+                        "due": { "type": "string", "description": "A date: 2026-11-21; \"\" for none." },
+                        "notes": { "type": "string" },
+                        "minutes": { "type": "integer", "minimum": 5, "maximum": 1440, "description": "Estimated length." },
+                        "priority": priority_schema(),
+                        "done": { "type": "boolean" },
+                    }),
+                    &["id"],
+                ),
+            }),
+            &["tasks"],
+            false,
+            false,
+        ));
+        v.push(tool(
+            "delete_tasks",
+            "Delete tasks",
+            "Delete one or more tasks from the to-do list (up to 100). To tick a task off use complete_task instead. All or nothing: if one id is wrong, nothing is deleted, and the error says which. The user can undo it in Mono (tasks have no Recently deleted). A task's blocks in the calendar stay.",
+            json!({ "ids": { "type": "array", "minItems": 1, "maxItems": MAX_BATCH, "items": { "type": "integer" }, "description": "The tasks' ids (list_tasks)." } }),
+            &["ids"],
+            false,
+            true,
         ));
     }
     v
@@ -803,6 +904,10 @@ fn no_event(id: Id) -> String {
     format!("There is no event with id {id} (it may have been deleted). Find events with list_events or search_events.")
 }
 
+fn no_task(id: Id) -> String {
+    format!("There is no task with id {id} (it may have been deleted). See list_tasks.")
+}
+
 /// Does `e` happen on `date`? Else say when it does.
 fn check_occurrence(e: &Event, date: NaiveDate) -> Result<(), String> {
     if cal::occurrences_of(e, date, date + Duration::days(1)).iter().any(|o| o.date == date) {
@@ -834,16 +939,21 @@ pub fn plan(d: &Data, ctx: &Ctx, name: &str, args: &Value) -> Result<Plan, Strin
         "create_event" => plan_create(d, ctx, a),
         "create_events" => plan_batch(d, ctx, a),
         "update_event" => plan_update(d, ctx, a),
+        "update_events" => plan_update_many(d, ctx, a),
         "delete_event" => plan_delete(d, ctx, a),
+        "delete_events" => plan_delete_many(d, ctx, a),
         "find_free_time" => find_free_time(d, ctx, a).map(Plan::Answer),
         "today_summary" => Ok(Plan::Answer(today_summary(d, ctx))),
         "list_templates" => Ok(Plan::Answer(list_templates(d, ctx))),
         "create_from_template" => plan_from_template(d, ctx, a),
         "list_tasks" => list_tasks(d, ctx, a).map(Plan::Answer),
         "create_task" => plan_task(ctx, a),
+        "create_tasks" => plan_tasks(ctx, a),
+        "update_tasks" => plan_task_updates(d, ctx, a),
+        "delete_tasks" => plan_task_deletes(d, a),
         "complete_task" => {
             let id = need_id(a, "id")?;
-            let t = d.task(id).ok_or_else(|| format!("There is no task with id {id}. See list_tasks."))?;
+            let t = d.task(id).ok_or_else(|| no_task(id))?;
             if t.done {
                 Ok(Plan::Answer(json!({ "id": id, "title": t.title, "done": true, "note": "It was already done." })))
             } else {
@@ -1028,7 +1138,8 @@ fn times(start: When, end: Option<When>, minutes: Option<i64>, all_day: bool, de
             // A midnight end after the first day is the exclusive end ("…-24T00:00" = up to the 23rd).
             (Some(When::At(t)), _) if t.time() == NaiveTime::MIN && t.date() > first => t.date() - Duration::days(1),
             (Some(e), _) => e.date(),
-            (None, Some(m)) => first + Duration::days((m.max(1) + 1439) / 1440 - 1),
+            // (Round 45 — bounded first: a huge number is refused below, not an overflow.)
+            (None, Some(m)) => first + Duration::days((m.clamp(1, (MAX_ALL_DAY + 1) * 1440) + 1439) / 1440 - 1),
             (None, None) => first,
         };
         if last < first {
@@ -1107,25 +1218,37 @@ fn plan_create(d: &Data, ctx: &Ctx, a: &Value) -> Result<Plan, String> {
     Ok(Plan::AddEvent(ev))
 }
 
-/// create_events: every event planned as create_event plans one; all or nothing.
-fn plan_batch(d: &Data, ctx: &Ctx, a: &Value) -> Result<Plan, String> {
-    let list = match arg(a, "events") {
+/// Round 45 — the list a bulk tool works through: `key` holds 1 to MAX_BATCH items. `bad`:
+/// what to say when it isn't a list.
+fn batch<'a>(a: &'a Value, key: &str, bad: &str) -> Result<&'a Vec<Value>, String> {
+    let list = match arg(a, key) {
         Some(Value::Array(l)) => l,
-        Some(_) => return Err("events must be a list of events, each with create_event's fields.".into()),
-        None => return Err("events is required.".into()),
+        Some(_) => return Err(bad.into()),
+        None => return Err(format!("{key} is required.")),
     };
     if list.is_empty() {
-        return Err("events is empty.".into());
+        return Err(format!("{key} is empty."));
     }
     if list.len() > MAX_BATCH {
-        return Err(format!("At most {MAX_BATCH} events in one call: split the list."));
+        return Err(format!("At most {MAX_BATCH} {key} in one call: split the list."));
     }
+    Ok(list)
+}
+
+/// How an error names item `i` of a bulk call: events[3] (“Physics”).
+fn item_name(key: &str, i: usize, title: Option<&str>) -> String {
+    match title {
+        Some(t) => format!("{key}[{i}] (“{}”)", cut(t, 60)),
+        None => format!("{key}[{i}]"),
+    }
+}
+
+/// create_events: every event planned as create_event plans one; all or nothing.
+fn plan_batch(d: &Data, ctx: &Ctx, a: &Value) -> Result<Plan, String> {
+    let list = batch(a, "events", "events must be a list of events, each with create_event's fields.")?;
     let mut out = Vec::with_capacity(list.len());
     for (i, one) in list.iter().enumerate() {
-        let which = match one.get("title").and_then(Value::as_str) {
-            Some(t) => format!("events[{i}] (“{}”)", cut(t, 60)),
-            None => format!("events[{i}]"),
-        };
+        let which = item_name("events", i, one.get("title").and_then(Value::as_str));
         if !one.is_object() {
             return Err(format!("{which} isn't an event (an object with title, start, …). Nothing was created."));
         }
@@ -1136,6 +1259,100 @@ fn plan_batch(d: &Data, ctx: &Ctx, a: &Value) -> Result<Plan, String> {
         }
     }
     Ok(Plan::AddEvents(out))
+}
+
+/// Round 45 — an item of a bulk call that names an event by id: an object, or the id alone
+/// (delete_events: [12, 15]).
+fn item_obj(one: &Value) -> Option<Value> {
+    match one {
+        Value::Object(_) => Some(one.clone()),
+        Value::Number(_) | Value::String(_) => Some(json!({ "id": one })),
+        _ => None,
+    }
+}
+
+/// Round 45 — the title of the event an item names, for its errors.
+fn event_title<'a>(d: &'a Data, one: &Value) -> Option<&'a str> {
+    need_id(one, "id").ok().and_then(|id| d.event(id)).map(|e| e.title.as_str())
+}
+
+/// Round 45 — update_events: every item planned as update_event plans one; all or nothing.
+/// An event (or one occurrence) is changed once per call: two changes planned against the
+/// same event would overwrite each other, and a series changed whole would undo its
+/// occurrence's detaching.
+fn plan_update_many(d: &Data, ctx: &Ctx, a: &Value) -> Result<Plan, String> {
+    let list = batch(a, "events", "events must be a list of changes, each with update_event's fields (id, and date for one occurrence).")?;
+    let mut parts = Vec::with_capacity(list.len());
+    let mut skipped = vec![];
+    // (item, event, occurrence) of the items so far.
+    let mut seen: Vec<(usize, Id, Option<NaiveDate>)> = vec![];
+    for (i, one) in list.iter().enumerate() {
+        let which = item_name("events", i, event_title(d, one));
+        if !one.is_object() {
+            return Err(format!("{which} isn't a change (an object with id and the fields to change). Nothing was changed."));
+        }
+        let planned = plan_update(d, ctx, one).map_err(|e| format!("{which}: {e} Nothing was changed."))?;
+        // Planned, so the id is an event's and a date a day it happens on.
+        let id = need_id(one, "id")?;
+        let day = if d.event(id).is_some_and(|e| e.is_recurring()) { opt_str(one, "date")?.and_then(|s| parse_date(&s)) } else { None };
+        if let Some(&(j, _, other)) = seen.iter().find(|(_, x, xd)| *x == id && (*xd == day || xd.is_none() || day.is_none())) {
+            let why = match (other, day) {
+                (Some(_), Some(_)) => format!("change the same occurrence of event {id}: put both changes in one item"),
+                (None, None) => format!("both change event {id}: put both changes in one item"),
+                _ => format!("change event {id} as a whole series and one of its occurrences: change the series and its single occurrences in two calls"),
+            };
+            return Err(format!("{which} and events[{j}] {why}. Nothing was changed."));
+        }
+        seen.push((i, id, day));
+        match planned {
+            Plan::Answer(_) => {
+                let mut x = json!({ "index": i, "id": id, "note": "Nothing to change: it is like that already." });
+                if let Some(day) = day {
+                    x["date"] = json!(ymd(day));
+                }
+                skipped.push(x);
+            }
+            p => parts.push(p),
+        }
+    }
+    if parts.is_empty() {
+        let mut m = head(ctx);
+        m.insert("unchanged".into(), json!(true));
+        m.insert("note".into(), json!("Nothing to change: every event is like that already."));
+        return Ok(Plan::Answer(Value::Object(m)));
+    }
+    Ok(Plan::Several { parts, skipped })
+}
+
+/// Round 45 — delete_events: every item planned as delete_event plans one; all or nothing.
+/// The same event twice, or an occurrence of a series that goes whole in the same call, is
+/// deleted once (and said so).
+fn plan_delete_many(d: &Data, ctx: &Ctx, a: &Value) -> Result<Plan, String> {
+    let list = batch(a, "events", "events must be a list of events to delete, each { \"id\": 12 } or { \"id\": 12, \"date\": \"2026-11-30\" } as delete_event takes.")?;
+    let mut planned = Vec::with_capacity(list.len());
+    for (i, one) in list.iter().enumerate() {
+        let Some(one) = item_obj(one) else {
+            return Err(format!("{} isn't an event to delete: give {{ \"id\": 12 }}, or {{ \"id\": 12, \"date\": \"2026-11-30\" }} for one occurrence. Nothing was deleted.", item_name("events", i, None)));
+        };
+        let which = item_name("events", i, event_title(d, &one));
+        planned.push((i, plan_delete(d, ctx, &one).map_err(|e| format!("{which}: {e} Nothing was deleted."))?));
+    }
+    let whole: Vec<Id> = planned.iter().filter_map(|(_, p)| if let Plan::DeleteEvent(id) = p { Some(*id) } else { None }).collect();
+    let mut parts: Vec<Plan> = Vec::with_capacity(planned.len());
+    let mut skipped = vec![];
+    for (i, p) in planned {
+        let note = match &p {
+            _ if parts.contains(&p) => Some("Listed twice: deleted once."),
+            Plan::DeleteOccurrence(id, _) if whole.contains(id) => Some("Its whole series is deleted in this call."),
+            _ => None,
+        };
+        match (note, &p) {
+            (Some(note), Plan::DeleteEvent(id)) => skipped.push(json!({ "index": i, "id": id, "note": note })),
+            (Some(note), Plan::DeleteOccurrence(id, day)) => skipped.push(json!({ "index": i, "id": id, "date": ymd(*day), "note": note })),
+            _ => parts.push(p),
+        }
+    }
+    Ok(Plan::Several { parts, skipped })
 }
 
 fn plan_update(d: &Data, ctx: &Ctx, a: &Value) -> Result<Plan, String> {
@@ -1182,6 +1399,23 @@ fn plan_update(d: &Data, ctx: &Ctx, a: &Value) -> Result<Plan, String> {
     let end = opt_str(a, "end")?.map(|s| parse_when(&s, ctx)).transpose()?;
     let minutes = opt_int(a, "duration_minutes")?;
     let all_day = opt_bool(a, "all_day")?;
+    // Round 45 — or moved as it is, by an offset: a series keeps its skipped days and its end
+    // on the same occurrences (`Event::shift`, as a drag in Mono does).
+    if let Some(by) = shift_of(a)? {
+        if start.is_some() || end.is_some() || minutes.is_some() || all_day.is_some_and(|x| x != new.all_day) {
+            return Err("shift_days / shift_minutes move the event as it is: leave out start, end, duration_minutes and all_day (or give the new start instead).".into());
+        }
+        if new.all_day && by % 1440 != 0 {
+            return Err("An all-day event moves by whole days: use shift_days.".into());
+        }
+        let by = Duration::minutes(by);
+        if detach.is_some() {
+            new.start += by;
+            new.end += by;
+        } else {
+            new.shift(by);
+        }
+    }
     if start.is_some() || end.is_some() || minutes.is_some() || all_day.is_some_and(|x| x != new.all_day) {
         let all = all_day.unwrap_or_else(|| match start {
             // A date alone for a timed event makes it all-day; a time for an all-day one, timed.
@@ -1250,6 +1484,20 @@ fn plan_update(d: &Data, ctx: &Ctx, a: &Value) -> Result<Plan, String> {
         Some(day) => Plan::Detach { series: id, date: day, event: new },
         None => Plan::PutEvent(new),
     })
+}
+
+/// Round 45 — shift_days and shift_minutes together, in minutes (None if neither is given).
+fn shift_of(a: &Value) -> Result<Option<i64>, String> {
+    let days = opt_int(a, "shift_days")?;
+    let mins = opt_int(a, "shift_minutes")?;
+    if days.is_none() && mins.is_none() {
+        return Ok(None);
+    }
+    let (days, mins) = (days.unwrap_or(0), mins.unwrap_or(0));
+    if days.unsigned_abs() > MAX_SHIFT_DAYS as u64 || mins.unsigned_abs() > (MAX_SHIFT_DAYS * 1440) as u64 {
+        return Err(format!("An event can be moved by at most {MAX_SHIFT_DAYS} days."));
+    }
+    Ok(Some(days * 1440 + mins))
 }
 
 fn time_of(w: When) -> NaiveTime {
@@ -1462,34 +1710,39 @@ fn list_tasks(d: &Data, ctx: &Ctx, a: &Value) -> Result<Value, String> {
     let mut v: Vec<&Task> = d.tasks.iter().filter(|t| done || !t.done).collect();
     // Open first, by due date (none last), then the done ones, latest first.
     v.sort_by_key(|t| (t.done, t.due.is_none(), t.due, std::cmp::Reverse(t.completed_at)));
-    let list: Vec<Value> = v
-        .iter()
-        .take(limit)
-        .map(|t| {
-            let mut m = Map::new();
-            m.insert("id".into(), json!(t.id));
-            m.insert("title".into(), json!(t.title));
-            m.insert("done".into(), json!(t.done));
-            if let Some(due) = t.due {
-                m.insert("due".into(), json!(ymd(due)));
-            }
-            if t.priority != Priority::None {
-                m.insert("priority".into(), json!(priority_key(t.priority)));
-            }
-            m.insert("minutes".into(), json!(t.minutes));
-            if !t.notes.trim().is_empty() {
-                m.insert("notes".into(), json!(t.notes));
-            }
-            if let Some(e) = d.event_for_task(t.id) {
-                m.insert("scheduled".into(), json!(if e.all_day { ymd(e.start.date()) } else { hm(e.start) }));
-            }
-            Value::Object(m)
-        })
-        .collect();
+    let list: Vec<Value> = v.iter().take(limit).map(|t| task_json(d, t)).collect();
     let mut m = head(ctx);
     m.insert("count".into(), json!(v.len()));
     m.insert("tasks".into(), json!(list));
     Ok(Value::Object(m))
+}
+
+/// One task for an answer.
+fn task_json(d: &Data, t: &Task) -> Value {
+    let mut m = Map::new();
+    m.insert("id".into(), json!(t.id));
+    m.insert("title".into(), json!(t.title));
+    m.insert("done".into(), json!(t.done));
+    if let Some(due) = t.due {
+        m.insert("due".into(), json!(ymd(due)));
+    }
+    if t.priority != Priority::None {
+        m.insert("priority".into(), json!(priority_key(t.priority)));
+    }
+    m.insert("minutes".into(), json!(t.minutes));
+    if !t.notes.trim().is_empty() {
+        m.insert("notes".into(), json!(t.notes));
+    }
+    if let Some(e) = d.event_for_task(t.id) {
+        m.insert("scheduled".into(), json!(if e.all_day { ymd(e.start.date()) } else { hm(e.start) }));
+        // Round 45 — the block's id: a scheduled task's due date follows it.
+        m.insert("event_id".into(), json!(e.id));
+    }
+    // Round 45 — when it was ticked off ("what did I finish this week?").
+    if let Some(c) = t.completed_at.filter(|_| t.done) {
+        m.insert("completed".into(), json!(hm(c)));
+    }
+    Value::Object(m)
 }
 
 fn plan_task(ctx: &Ctx, a: &Value) -> Result<Plan, String> {
@@ -1512,6 +1765,127 @@ fn plan_task(ctx: &Ctx, a: &Value) -> Result<Plan, String> {
     }))
 }
 
+/// Round 45 — create_tasks: every task planned as create_task plans one; all or nothing.
+fn plan_tasks(ctx: &Ctx, a: &Value) -> Result<Plan, String> {
+    let list = batch(a, "tasks", "tasks must be a list of tasks, each with create_task's fields.")?;
+    let mut parts = Vec::with_capacity(list.len());
+    for (i, one) in list.iter().enumerate() {
+        let which = item_name("tasks", i, one.get("title").and_then(Value::as_str));
+        if !one.is_object() {
+            return Err(format!("{which} isn't a task (an object with title, due, …). Nothing was created."));
+        }
+        parts.push(plan_task(ctx, one).map_err(|e| format!("{which}: {e} Nothing was created."))?);
+    }
+    Ok(Plan::Several { parts, skipped: vec![] })
+}
+
+/// Round 45 — one item of update_tasks: the task with only the fields given changed (an
+/// answer when nothing changes; CompleteTask when it is only ticked off).
+fn plan_task_update(d: &Data, ctx: &Ctx, a: &Value) -> Result<Plan, String> {
+    let id = need_id(a, "id")?;
+    let old = d.task(id).ok_or_else(|| no_task(id))?;
+    let mut new = old.clone();
+    if let Some(t) = opt_str(a, "title")? {
+        new.title = cut(&t, MAX_TITLE);
+        if new.title.is_empty() {
+            return Err("title can't be empty.".into());
+        }
+    }
+    if let Some(n) = opt_str(a, "notes")? {
+        new.notes = cut(&n, MAX_NOTES);
+    }
+    if let Some(due) = opt_str(a, "due")? {
+        new.due = match due.trim() {
+            "" | "none" => None,
+            s => Some(parse_when(s, ctx)?.date()),
+        };
+        // Mono keeps a scheduled task's due date on its block's day (`Data::sync_task_dates`):
+        // a new one would quietly come undone.
+        if let Some(e) = d.event_for_task(id).filter(|_| new.due != old.due) {
+            return Err(format!(
+                "“{}” is scheduled in the calendar on {} (event {}), and its due date follows that event: move the event with update_event instead.",
+                old.title,
+                ymd(e.start.date()),
+                e.id
+            ));
+        }
+    }
+    if let Some(m) = opt_int(a, "minutes")? {
+        new.minutes = m.clamp(5, 24 * 60) as u32;
+    }
+    if let Some(p) = opt_str(a, "priority")? {
+        new.priority = parse_priority(&p)?;
+    }
+    if let Some(done) = opt_bool(a, "done")?.filter(|x| *x != old.done) {
+        new.done = done;
+        new.completed_at = done.then_some(ctx.now);
+    }
+    if new == *old {
+        return Ok(Plan::Answer(json!({ "id": id, "unchanged": true })));
+    }
+    // Only ticked off: as complete_task (Mono's toast says "Done").
+    let only_done = Task { done: old.done, completed_at: old.completed_at, ..new.clone() } == *old;
+    if new.done && !old.done && only_done {
+        return Ok(Plan::CompleteTask(id));
+    }
+    Ok(Plan::PutTask(new))
+}
+
+/// Round 45 — update_tasks: every item planned on its own; all or nothing, each task once.
+fn plan_task_updates(d: &Data, ctx: &Ctx, a: &Value) -> Result<Plan, String> {
+    let list = batch(a, "tasks", "tasks must be a list of changes, each a task's id and the fields to change.")?;
+    let mut parts = Vec::with_capacity(list.len());
+    let mut skipped = vec![];
+    let mut seen: Vec<(usize, Id)> = vec![];
+    for (i, one) in list.iter().enumerate() {
+        let title = need_id(one, "id").ok().and_then(|id| d.task(id)).map(|t| t.title.as_str());
+        let which = item_name("tasks", i, title);
+        if !one.is_object() {
+            return Err(format!("{which} isn't a change (an object with id and the fields to change). Nothing was changed."));
+        }
+        let planned = plan_task_update(d, ctx, one).map_err(|e| format!("{which}: {e} Nothing was changed."))?;
+        let id = need_id(one, "id")?;
+        if let Some((j, _)) = seen.iter().find(|(_, x)| *x == id) {
+            return Err(format!("{which} and tasks[{j}] both change task {id}: put both changes in one item. Nothing was changed."));
+        }
+        seen.push((i, id));
+        match planned {
+            Plan::Answer(_) => skipped.push(json!({ "index": i, "id": id, "note": "Nothing to change: it is like that already." })),
+            p => parts.push(p),
+        }
+    }
+    if parts.is_empty() {
+        let mut m = head(ctx);
+        m.insert("unchanged".into(), json!(true));
+        m.insert("note".into(), json!("Nothing to change: every task is like that already."));
+        return Ok(Plan::Answer(Value::Object(m)));
+    }
+    Ok(Plan::Several { parts, skipped })
+}
+
+/// Round 45 — delete_tasks: all or nothing; an id listed twice is deleted once.
+fn plan_task_deletes(d: &Data, a: &Value) -> Result<Plan, String> {
+    let list = batch(a, "ids", "ids must be a list of task ids, e.g. [12, 15].")?;
+    let mut parts = Vec::with_capacity(list.len());
+    let mut skipped = vec![];
+    for (i, one) in list.iter().enumerate() {
+        let Some(one) = item_obj(one) else {
+            return Err(format!("ids[{i}] isn't a task id (a whole number from list_tasks). Nothing was deleted."));
+        };
+        let id = need_id(&one, "id").map_err(|e| format!("ids[{i}]: {e} Nothing was deleted."))?;
+        if d.task(id).is_none() {
+            return Err(format!("ids[{i}]: {} Nothing was deleted.", no_task(id)));
+        }
+        let p = Plan::DeleteTask(id);
+        if parts.contains(&p) {
+            skipped.push(json!({ "index": i, "id": id, "note": "Listed twice: deleted once." }));
+        } else {
+            parts.push(p);
+        }
+    }
+    Ok(Plan::Several { parts, skipped })
+}
+
 // ---------------------------------------------------------------------------------------------
 // Applying a plan, and the answer after it
 
@@ -1522,7 +1896,7 @@ pub fn apply(d: &mut Data, plan: Plan, now: NaiveDateTime) -> Option<Done> {
         Plan::Answer(_) => None,
         Plan::AddEvent(mut e) => {
             e.id = d.new_id();
-            let done = Done { change: Change::Added, id: e.id, title: e.title.clone(), calendar: e.calendar, date: Some(e.start.date()), more: vec![] };
+            let done = Done::new(Change::Added, e.id, &e.title, e.calendar, Some(e.start.date()));
             d.events.push(e);
             Some(done)
         }
@@ -1535,11 +1909,11 @@ pub fn apply(d: &mut Data, plan: Plan, now: NaiveDateTime) -> Option<Done> {
                 ids.push(e.id);
                 d.events.push(e);
             }
-            Some(Done { change: Change::AddedSeveral, id: ids[0], title, calendar, date: Some(date), more: ids.split_off(1) })
+            Some(Done { more: ids.split_off(1), ..Done::new(Change::AddedSeveral, ids[0], &title, calendar, Some(date)) })
         }
         Plan::PutEvent(e) => {
             let slot = d.event_mut(e.id)?;
-            let done = Done { change: Change::Changed, id: e.id, title: e.title.clone(), calendar: e.calendar, date: (!e.is_recurring()).then(|| e.start.date()), more: vec![] };
+            let done = Done::new(Change::Changed, e.id, &e.title, e.calendar, (!e.is_recurring()).then(|| e.start.date()));
             *slot = e;
             Some(done)
         }
@@ -1549,13 +1923,13 @@ pub fn apply(d: &mut Data, plan: Plan, now: NaiveDateTime) -> Option<Done> {
                 s.exdates.push(date);
             }
             event.id = d.new_id();
-            let done = Done { change: Change::Changed, id: event.id, title: event.title.clone(), calendar: event.calendar, date: Some(event.start.date()), more: vec![] };
+            let done = Done::new(Change::Changed, event.id, &event.title, event.calendar, Some(event.start.date()));
             d.events.push(event);
             Some(done)
         }
         Plan::DeleteEvent(id) => {
             let e = d.event(id)?;
-            let done = Done { change: Change::Deleted, id, title: e.title.clone(), calendar: e.calendar, date: None, more: vec![] };
+            let done = Done::new(Change::Deleted, id, &e.title, e.calendar, None);
             d.trash_event(id, now);
             Some(done)
         }
@@ -1564,18 +1938,45 @@ pub fn apply(d: &mut Data, plan: Plan, now: NaiveDateTime) -> Option<Done> {
             if !e.exdates.contains(&date) {
                 e.exdates.push(date);
             }
-            Some(Done { change: Change::Deleted, id, title: e.title.clone(), calendar: e.calendar, date: Some(date), more: vec![] })
+            Some(Done::new(Change::Deleted, id, &e.title, e.calendar, Some(date)))
         }
         Plan::AddTask(mut t) => {
             t.id = d.new_id();
-            let done = Done { change: Change::TaskAdded, id: t.id, title: t.title.clone(), calendar: 0, date: t.due, more: vec![] };
+            let done = Done::new(Change::TaskAdded, t.id, &t.title, 0, t.due);
             d.tasks.push(t);
             Some(done)
         }
         Plan::CompleteTask(id) => {
             let title = d.task(id)?.title.clone();
             d.set_task_done(id, true, now);
-            Some(Done { change: Change::TaskDone, id, title, calendar: 0, date: None, more: vec![] })
+            Some(Done::new(Change::TaskDone, id, &title, 0, None))
+        }
+        Plan::PutTask(t) => {
+            let slot = d.task_mut(t.id)?;
+            let done = Done::new(Change::TaskChanged, t.id, &t.title, 0, t.due);
+            *slot = t;
+            Some(done)
+        }
+        Plan::DeleteTask(id) => {
+            let title = d.task(id)?.title.clone();
+            d.remove_task(id);
+            Some(Done::new(Change::TaskDeleted, id, &title, 0, None))
+        }
+        Plan::Several { parts, skipped } => {
+            // All or nothing: the parts go into a copy, which becomes the data only once every
+            // one of them went in. (Planning against this same data makes that certain; the
+            // copy keeps it so even if not.)
+            let mut work = d.clone();
+            let mut done = Vec::with_capacity(parts.len());
+            for p in parts {
+                done.push(apply(&mut work, p, now)?);
+            }
+            *d = work;
+            let first = done.first()?;
+            // Only update_tasks mixes kinds (some ticked off, some changed).
+            let change = if done.iter().all(|x| x.change == first.change) { first.change } else { Change::TaskChanged };
+            let lead = Done::new(change, first.id, &first.title, first.calendar, first.date);
+            Some(Done { parts: done, skipped, ..lead })
         }
     }
 }
@@ -1583,6 +1984,10 @@ pub fn apply(d: &mut Data, plan: Plan, now: NaiveDateTime) -> Option<Done> {
 /// What the assistant hears after a change.
 pub fn answer(d: &Data, ctx: &Ctx, done: &Done) -> Value {
     let mut m = head(ctx);
+    if !done.parts.is_empty() {
+        several(d, ctx, done, &mut m);
+        return Value::Object(m);
+    }
     match done.change {
         Change::AddedSeveral => {
             let events: Vec<Value> = std::iter::once(done.id).chain(done.more.iter().copied()).filter_map(|id| d.event(id)).map(|e| event_json(d, ctx.lang, e, &occ_of(e, None), false)).collect();
@@ -1617,8 +2022,72 @@ pub fn answer(d: &Data, ctx: &Ctx, done: &Done) -> Value {
         Change::TaskDone => {
             m.insert("task".into(), json!({ "id": done.id, "title": done.title, "done": true }));
         }
+        Change::TaskChanged => {
+            m.insert("updated".into(), json!(true));
+            if let Some(t) = d.task(done.id) {
+                m.insert("task".into(), task_json(d, t));
+            }
+        }
+        Change::TaskDeleted => {
+            m.insert("deleted".into(), json!({ "id": done.id, "title": done.title }));
+        }
     }
     Value::Object(m)
+}
+
+/// Round 45 — the answer to a bulk call: how many, each one as it is now (or what was
+/// deleted), in the order given, and what needed no change.
+fn several(d: &Data, ctx: &Ctx, done: &Done, m: &mut Map<String, Value>) {
+    let n = done.parts.len();
+    let gone = |p: &Done| {
+        let mut x = json!({ "id": p.id, "title": p.title });
+        if let Some(day) = p.date {
+            x["date"] = json!(ymd(day));
+        }
+        x
+    };
+    let tasks = || json!(done.parts.iter().filter_map(|p| d.task(p.id)).map(|t| task_json(d, t)).collect::<Vec<_>>());
+    match done.change {
+        Change::Deleted => {
+            m.insert("deleted".into(), json!(n));
+            m.insert("events".into(), json!(done.parts.iter().map(gone).collect::<Vec<_>>()));
+            let whole = done.parts.iter().any(|p| p.date.is_none());
+            let days = done.parts.iter().any(|p| p.date.is_some());
+            let mut note = String::new();
+            if whole {
+                note.push_str("Deleted events are in Mono's Recently deleted for 30 days. ");
+            }
+            if days {
+                note.push_str("Deleted occurrences are skipped; their series go on. ");
+            }
+            note.push_str("The user can undo the whole call in Mono at once.");
+            m.insert("note".into(), json!(note));
+        }
+        Change::TaskAdded => {
+            m.insert("created".into(), json!(n));
+            m.insert("tasks".into(), tasks());
+            m.insert("note".into(), json!("They show in Mono now; the user can undo them there, all in one step."));
+        }
+        Change::TaskChanged | Change::TaskDone => {
+            m.insert("updated".into(), json!(n));
+            m.insert("tasks".into(), tasks());
+            m.insert("note".into(), json!("The user can undo it in Mono, all in one step."));
+        }
+        Change::TaskDeleted => {
+            m.insert("deleted".into(), json!(n));
+            m.insert("tasks".into(), json!(done.parts.iter().map(gone).collect::<Vec<_>>()));
+            m.insert("note".into(), json!("The user can undo it in Mono, all in one step."));
+        }
+        Change::Added | Change::AddedSeveral | Change::Changed => {
+            let events: Vec<Value> = done.parts.iter().filter_map(|p| d.event(p.id).map(|e| event_json(d, ctx.lang, e, &occ_of(e, p.date), false))).collect();
+            m.insert(if done.change == Change::Changed { "updated" } else { "created" }.into(), json!(n));
+            m.insert("events".into(), json!(events));
+            m.insert("note".into(), json!("They show in Mono now; the user can undo them there, all in one step."));
+        }
+    }
+    if !done.skipped.is_empty() {
+        m.insert("skipped".into(), json!(done.skipped));
+    }
 }
 
 #[cfg(test)]
@@ -1659,8 +2128,8 @@ mod tests {
     #[test]
     fn the_list_is_stable_and_knows_the_task_tools() {
         let names = |t: bool| list(t).iter().map(|x| x["name"].as_str().unwrap().to_string()).collect::<Vec<_>>();
-        assert_eq!(names(false).len(), 12);
-        assert_eq!(names(true).len(), 15);
+        assert_eq!(names(false).len(), 14);
+        assert_eq!(names(true).len(), 20);
         assert_eq!(names(false), names(false));
         assert!(!known("create_task", false) && known("create_task", true) && known("list_events", false));
         for t in list(true) {
@@ -1669,7 +2138,20 @@ mod tests {
             assert_eq!(t["inputSchema"]["type"], "object");
             // Read-only hints match what really writes.
             assert_eq!(t["annotations"]["readOnlyHint"].as_bool().unwrap(), !writes(n), "{n}");
+            // Only deleting is marked destructive.
+            assert_eq!(t["annotations"]["destructiveHint"].as_bool().unwrap(), n.starts_with("delete_"), "{n}");
+            // Round 45 — the task tools exactly while the to-do list is on.
+            assert_eq!(names(false).contains(&n.to_string()), !is_task_tool(n), "{n}");
         }
+        for n in TASK_TOOLS {
+            assert!(names(true).contains(&n.to_string()), "{n}");
+        }
+        // Round 45 — the connector (connect/worker.js) keeps a tool list of up to 256 KiB, 100
+        // names and 4000 characters of instructions; well within all three, so new tools reach
+        // Claude on the web as Mono describes them.
+        assert!(serde_json::to_string(&list(true)).unwrap().len() < 64 * 1024);
+        assert!(names(true).len() <= 100);
+        assert!(crate::mcp::server::instructions(true).len() < 4000);
     }
 
     #[test]
@@ -1919,6 +2401,221 @@ mod tests {
         let many: Vec<Value> = (0..101).map(|_| json!({ "title": "x", "start": "2026-12-10T10:00" })).collect();
         assert!(plan(&d, &ctx, "create_events", &json!({ "events": many })).unwrap_err().contains("At most 100"));
         assert!(writes("create_events"));
+    }
+
+    /// Round 45 — update_events: many changes at once, all or nothing, each event once.
+    #[test]
+    fn many_events_change_in_one_call() {
+        let (mut d, ctx) = setup();
+        let made = run(&mut d, &ctx, "create_events", json!({ "events": [
+            { "title": "Standup", "start": "2026-11-23T09:00", "duration_minutes": 15 },
+            { "title": "Review", "start": "2026-11-24T14:00" },
+            { "title": "1:1", "start": "2026-11-25T11:00", "duration_minutes": 30 },
+        ] }))
+        .unwrap();
+        let ids: Vec<u64> = made["events"].as_array().unwrap().iter().map(|e| e["id"].as_u64().unwrap()).collect();
+        let series = run(&mut d, &ctx, "create_event", json!({ "title": "Lecture", "start": "2026-11-23T10:15", "duration_minutes": 90, "repeat": "weekly" })).unwrap()["event"]["id"].as_u64().unwrap();
+        let personal = find_cal(&d, Lang::En, &json!("Personal")).unwrap();
+
+        // An hour later, another calendar, and two Mondays of the series on their own.
+        let p = plan(&d, &ctx, "update_events", &json!({ "events": [
+            { "id": ids[0], "shift_minutes": 60 },
+            { "id": ids[1], "start": "2026-11-24T15:00", "title": "Design review" },
+            { "id": ids[2], "calendar": "Personal" },
+            { "id": series, "date": "2026-11-30", "start": "2026-11-30T14:00" },
+            { "id": series, "date": "2026-12-07", "location": "Room 2" },
+        ] }))
+        .unwrap();
+        assert!(matches!(&p, Plan::Several { parts, .. } if parts.len() == 5), "one plan: one undo step");
+        let done = apply(&mut d, p, ctx.now).unwrap();
+        assert_eq!(done.parts.len(), 5);
+        let out = answer(&d, &ctx, &done);
+        assert_eq!(out["updated"], 5);
+        let ev = out["events"].as_array().unwrap();
+        assert_eq!((ev[0]["start"].as_str(), ev[0]["end"].as_str()), (Some("2026-11-23T10:00"), Some("2026-11-23T10:15")));
+        assert_eq!((ev[1]["title"].as_str(), ev[1]["end"].as_str()), (Some("Design review"), Some("2026-11-24T16:00")));
+        assert_eq!(ev[2]["calendar_id"], personal);
+        // The occurrences became events of their own; the series skips their days.
+        assert_eq!(ev[3]["start"], "2026-11-30T14:00");
+        assert_eq!(ev[4]["location"], "Room 2");
+        assert_ne!(ev[3]["id"], series);
+        let s = d.event(series).unwrap();
+        assert!(s.exdates.contains(&NaiveDate::from_ymd_opt(2026, 11, 30).unwrap()) && s.exdates.contains(&NaiveDate::from_ymd_opt(2026, 12, 7).unwrap()));
+
+        // One bad item: nothing changes, and the error names it.
+        let before = d.clone();
+        let err = plan(&d, &ctx, "update_events", &json!({ "events": [ { "id": ids[0], "title": "X" }, { "id": 999_999, "title": "Y" } ] })).unwrap_err();
+        assert!(err.contains("events[1]") && err.contains("no event with id 999999") && err.contains("Nothing was changed"), "{err}");
+        let err = plan(&d, &ctx, "update_events", &json!({ "events": [ { "id": ids[0], "title": "X" }, { "id": ids[1], "start": "soon" } ] })).unwrap_err();
+        assert!(err.contains("events[1] (“Design review”)"), "{err}");
+        assert_eq!(d, before);
+        // Each event (or occurrence) once.
+        let twice = plan(&d, &ctx, "update_events", &json!({ "events": [ { "id": ids[0], "title": "X" }, { "id": ids[0], "notes": "Y" } ] })).unwrap_err();
+        assert!(twice.contains("events[1] (“Standup”) and events[0] both change event") && twice.contains("one item"), "{twice}");
+        let mixed = plan(&d, &ctx, "update_events", &json!({ "events": [ { "id": series, "title": "Talk" }, { "id": series, "date": "2026-12-14", "title": "Guest talk" } ] })).unwrap_err();
+        assert!(mixed.contains("whole series and one of its occurrences"), "{mixed}");
+        let same_day = plan(&d, &ctx, "update_events", &json!({ "events": [ { "id": series, "date": "2026-12-14", "title": "A" }, { "id": series, "date": "2026-12-14", "notes": "B" } ] })).unwrap_err();
+        assert!(same_day.contains("same occurrence"), "{same_day}");
+        // Already so: skipped (and when all are, nothing to apply).
+        let half = run(&mut d, &ctx, "update_events", json!({ "events": [ { "id": ids[1], "title": "Design review" }, { "id": ids[2], "title": "One-on-one" } ] })).unwrap();
+        assert_eq!(half["updated"], 1);
+        assert_eq!(half["skipped"][0]["index"], 0);
+        assert!(matches!(plan(&d, &ctx, "update_events", &json!({ "events": [ { "id": ids[2], "title": "One-on-one" } ] })), Ok(Plan::Answer(_))));
+        // The cap.
+        let many: Vec<Value> = (0..101).map(|_| json!({ "id": ids[0], "title": "x" })).collect();
+        assert!(plan(&d, &ctx, "update_events", &json!({ "events": many })).unwrap_err().contains("At most 100"));
+        assert!(plan(&d, &ctx, "update_events", &json!({ "events": [] })).unwrap_err().contains("empty"));
+    }
+
+    /// Round 45 — delete_events: many at once, all or nothing; occurrences as delete_event.
+    #[test]
+    fn many_events_go_in_one_call() {
+        let (mut d, ctx) = setup();
+        let made = run(&mut d, &ctx, "create_events", json!({ "events": (0..4).map(|i| json!({ "title": format!("Slot {i}"), "start": format!("2026-11-2{}T10:00", 3 + i) })).collect::<Vec<_>>() })).unwrap();
+        let ids: Vec<u64> = made["events"].as_array().unwrap().iter().map(|e| e["id"].as_u64().unwrap()).collect();
+        let series = run(&mut d, &ctx, "create_event", json!({ "title": "Lecture", "start": "2026-11-23T10:15", "duration_minutes": 90, "repeat": "weekly" })).unwrap()["event"]["id"].as_u64().unwrap();
+        let feed = d.new_id();
+        d.calendars.push(Calendar { id: feed, name: "Uni".into(), other: true, read_only: true, subscription: Some(Default::default()), ..Default::default() });
+        let exam = d.new_id();
+        d.events.push(Event { id: exam, title: "Exam".into(), start: dt("2026-11-25T09:00"), end: dt("2026-11-25T11:00"), calendar: feed, ..d.event(ids[0]).unwrap().clone() });
+
+        // One wrong id, an occurrence that doesn't happen, a read-only calendar: nothing goes,
+        // and the error says which.
+        let before = d.clone();
+        let err = plan(&d, &ctx, "delete_events", &json!({ "events": [ { "id": ids[0] }, { "id": 424_242 } ] })).unwrap_err();
+        assert!(err.contains("events[1]") && err.contains("no event with id 424242") && err.contains("Nothing was deleted"), "{err}");
+        let err = plan(&d, &ctx, "delete_events", &json!({ "events": [ { "id": ids[0] }, { "id": series, "date": "2026-11-24" } ] })).unwrap_err();
+        assert!(err.contains("events[1] (“Lecture”)") && err.contains("doesn't happen"), "{err}");
+        assert!(plan(&d, &ctx, "delete_events", &json!({ "events": [ { "id": exam } ] })).unwrap_err().contains("read-only"));
+        assert_eq!(d, before);
+
+        // Two events, two Mondays of the series, an id twice: one step.
+        let gone = run(&mut d, &ctx, "delete_events", json!({ "events": [ { "id": ids[0] }, { "id": series, "date": "2026-11-30" }, { "id": ids[1] }, { "id": series, "date": "2026-12-07" }, { "id": ids[0] } ] })).unwrap();
+        assert_eq!(gone["deleted"], 4);
+        assert_eq!(gone["events"][1]["date"], "2026-11-30");
+        assert_eq!(gone["events"][2]["title"], "Slot 1");
+        assert_eq!(gone["skipped"][0]["index"], 4);
+        assert!(gone["note"].as_str().unwrap().contains("Recently deleted") && gone["note"].as_str().unwrap().contains("series go on"));
+        assert!(d.event(ids[0]).is_none() && d.event(ids[1]).is_none() && d.event(ids[2]).is_some());
+        assert_eq!(d.trash.len(), 2, "into Recently deleted");
+        assert_eq!(d.event(series).unwrap().exdates.len(), 2);
+        // Ids alone work too; an occurrence of a series that goes whole goes with it.
+        let rest = run(&mut d, &ctx, "delete_events", json!({ "events": [ { "id": series, "date": "2026-12-14" }, ids[2], ids[3].to_string(), { "id": series } ] })).unwrap();
+        assert_eq!(rest["deleted"], 3);
+        assert_eq!(rest["skipped"][0]["date"], "2026-12-14");
+        assert!(d.event(series).is_none() && d.event(ids[3]).is_none());
+        // The cap.
+        let many: Vec<Value> = (0..101).map(|_| json!({ "id": exam })).collect();
+        assert!(plan(&d, &ctx, "delete_events", &json!({ "events": many })).unwrap_err().contains("At most 100"));
+        assert!(plan(&d, &ctx, "delete_events", &json!({ "events": "all" })).unwrap_err().contains("must be a list"));
+        assert!(writes("delete_events") && writes("update_events"));
+    }
+
+    /// Round 45 — shift_days / shift_minutes: moved as it is, a series to another weekday.
+    #[test]
+    fn events_move_by_an_offset() {
+        let (mut d, ctx) = setup();
+        let call = run(&mut d, &ctx, "create_event", json!({ "title": "Call", "start": "2026-11-24T14:00", "duration_minutes": 45 })).unwrap()["event"]["id"].as_u64().unwrap();
+        let moved = run(&mut d, &ctx, "update_event", json!({ "id": call, "shift_days": 1, "shift_minutes": -30 })).unwrap();
+        assert_eq!((moved["event"]["start"].as_str(), moved["event"]["end"].as_str()), (Some("2026-11-25T13:30"), Some("2026-11-25T14:15")));
+        // All-day: whole days only.
+        let trip = run(&mut d, &ctx, "create_event", json!({ "title": "Trip", "start": "2026-11-27", "end": "2026-11-29" })).unwrap()["event"]["id"].as_u64().unwrap();
+        let later = run(&mut d, &ctx, "update_event", json!({ "id": trip, "shift_days": 2, "all_day": true })).unwrap();
+        assert_eq!((later["event"]["start"].as_str(), later["event"]["end"].as_str()), (Some("2026-11-29"), Some("2026-12-01")));
+        assert!(plan(&d, &ctx, "update_event", &json!({ "id": trip, "shift_minutes": 30 })).unwrap_err().contains("whole days"));
+        // A series from Mondays to Tuesdays: its skipped day and its end move along.
+        let lecture = run(&mut d, &ctx, "create_event", json!({ "title": "Lecture", "start": "2026-11-23T10:15", "duration_minutes": 90, "repeat": "weekly", "repeat_until": "2026-12-21" })).unwrap()["event"]["id"].as_u64().unwrap();
+        run(&mut d, &ctx, "delete_event", json!({ "id": lecture, "date": "2026-11-30" })).unwrap();
+        run(&mut d, &ctx, "update_event", json!({ "id": lecture, "shift_days": 1 })).unwrap();
+        let e = d.event(lecture).unwrap();
+        assert_eq!((e.start, e.repeat_until), (dt("2026-11-24T10:15"), NaiveDate::from_ymd_opt(2026, 12, 22)));
+        assert_eq!(e.exdates, vec![NaiveDate::from_ymd_opt(2026, 12, 1).unwrap()]);
+        // One occurrence alone: it becomes an event of its own.
+        let one = run(&mut d, &ctx, "update_event", json!({ "id": lecture, "date": "2026-12-08", "shift_minutes": 120 })).unwrap();
+        assert_eq!(one["event"]["start"], "2026-12-08T12:15");
+        assert_ne!(one["event"]["id"], lecture);
+        // Not with a start, and not too far.
+        assert!(plan(&d, &ctx, "update_event", &json!({ "id": call, "shift_days": 1, "start": "2026-11-26T10:00" })).unwrap_err().contains("leave out start"));
+        assert!(plan(&d, &ctx, "update_event", &json!({ "id": call, "shift_days": i64::MAX })).unwrap_err().contains("at most"));
+        assert!(plan(&d, &ctx, "update_event", &json!({ "id": call, "shift_minutes": i64::MIN })).unwrap_err().contains("at most"));
+        // Huge lengths are refused, not an overflow.
+        assert!(plan(&d, &ctx, "create_event", &json!({ "title": "X", "start": "2026-11-24", "duration_minutes": i64::MAX })).unwrap_err().contains("a year"));
+    }
+
+    /// Round 45 — the to-do list in bulk: create_tasks, update_tasks, delete_tasks.
+    #[test]
+    fn tasks_in_bulk() {
+        let (mut d, ctx) = setup();
+        // The to-do list is off: the tools aren't offered, and a call says where to turn it on.
+        for n in ["create_tasks", "update_tasks", "delete_tasks"] {
+            assert!(is_task_tool(n) && writes(n) && !known(n, false) && known(n, true), "{n}");
+            assert!(plan(&d, &ctx, n, &json!({})).unwrap_err().contains("To-do list"), "{n}");
+        }
+        d.settings.tasks_enabled = true;
+
+        let made = run(&mut d, &ctx, "create_tasks", json!({ "tasks": [ { "title": "Buy milk", "due": "2026-11-22" }, { "title": "Call mum", "priority": "high" }, { "title": "Read", "minutes": 30 } ] })).unwrap();
+        assert_eq!(made["created"], 3);
+        let ids: Vec<u64> = made["tasks"].as_array().unwrap().iter().map(|t| t["id"].as_u64().unwrap()).collect();
+        assert_eq!(made["tasks"][1]["priority"], "high");
+        let err = plan(&d, &ctx, "create_tasks", &json!({ "tasks": [ { "title": "A" }, { "title": "  " } ] })).unwrap_err();
+        assert!(err.contains("tasks[1]") && err.contains("Nothing was created"), "{err}");
+        assert_eq!(d.tasks.len(), 3);
+
+        // Renamed, moved, ticked off, in one step.
+        let p = plan(&d, &ctx, "update_tasks", &json!({ "tasks": [ { "id": ids[0], "title": "Buy oat milk", "due": "" }, { "id": ids[1], "due": "2026-11-23", "priority": "low" }, { "id": ids[2], "done": true } ] })).unwrap();
+        assert!(matches!(&p, Plan::Several { parts, .. } if matches!(parts[2], Plan::CompleteTask(_))), "only ticked off: as complete_task");
+        let done = apply(&mut d, p, ctx.now).unwrap();
+        assert_eq!(done.change, Change::TaskChanged);
+        let out = answer(&d, &ctx, &done);
+        assert_eq!(out["updated"], 3);
+        assert_eq!(out["tasks"][0]["title"], "Buy oat milk");
+        assert!(out["tasks"][0].get("due").is_none());
+        assert_eq!(out["tasks"][1]["due"], "2026-11-23");
+        assert_eq!(out["tasks"][2]["completed"], "2026-11-21T10:00");
+        assert!(d.task(ids[2]).unwrap().done);
+        // Opened again.
+        run(&mut d, &ctx, "update_tasks", json!({ "tasks": [ { "id": ids[2], "done": false } ] })).unwrap();
+        assert!(!d.task(ids[2]).unwrap().done && d.task(ids[2]).unwrap().completed_at.is_none());
+        // Each task once; nothing to change is said so.
+        assert!(plan(&d, &ctx, "update_tasks", &json!({ "tasks": [ { "id": ids[0], "title": "A" }, { "id": ids[0], "notes": "B" } ] })).unwrap_err().contains("both change task"));
+        assert!(matches!(plan(&d, &ctx, "update_tasks", &json!({ "tasks": [ { "id": ids[0], "title": "Buy oat milk" } ] })), Ok(Plan::Answer(_))));
+        let err = plan(&d, &ctx, "update_tasks", &json!({ "tasks": [ { "id": ids[0], "title": "X" }, { "id": 777_777, "title": "Y" } ] })).unwrap_err();
+        assert!(err.contains("tasks[1]") && err.contains("no task with id 777777") && err.contains("Nothing was changed"), "{err}");
+        // A scheduled task's due date follows its block: say so, don't let it quietly come undone.
+        let block = run(&mut d, &ctx, "create_event", json!({ "title": "Read", "start": "2026-11-26T18:00" })).unwrap()["event"]["id"].as_u64().unwrap();
+        d.event_mut(block).unwrap().task = Some(ids[2]);
+        let err = plan(&d, &ctx, "update_tasks", &json!({ "tasks": [ { "id": ids[2], "due": "2026-11-28" } ] })).unwrap_err();
+        assert!(err.contains("update_event") && err.contains(&format!("event {block}")), "{err}");
+        assert_eq!(run(&mut d, &ctx, "list_tasks", json!({})).unwrap()["tasks"][2]["event_id"], block);
+
+        // Deleted: all or nothing, an id twice once; the calendar block stays.
+        let before = d.clone();
+        let err = plan(&d, &ctx, "delete_tasks", &json!({ "ids": [ids[0], 31_337] })).unwrap_err();
+        assert!(err.contains("ids[1]") && err.contains("Nothing was deleted"), "{err}");
+        assert_eq!(d, before);
+        let gone = run(&mut d, &ctx, "delete_tasks", json!({ "ids": [ids[0], ids[2], ids[0]] })).unwrap();
+        assert_eq!(gone["deleted"], 2);
+        assert_eq!(gone["tasks"][1]["title"], "Read");
+        assert_eq!(gone["skipped"][0]["index"], 2);
+        assert_eq!(d.tasks.len(), 1);
+        assert_eq!(d.event(block).unwrap().task, None, "the block stays, unlinked");
+        let many: Vec<u64> = vec![ids[1]; 101];
+        assert!(plan(&d, &ctx, "delete_tasks", &json!({ "ids": many })).unwrap_err().contains("At most 100"));
+        assert!(plan(&d, &ctx, "create_tasks", &json!({ "tasks": [] })).unwrap_err().contains("empty"));
+    }
+
+    /// Round 45 — a bulk change goes in whole or not at all, even if the data changed after
+    /// it was planned.
+    #[test]
+    fn a_bulk_change_is_all_or_nothing_when_applied() {
+        let (mut d, ctx) = setup();
+        let a = run(&mut d, &ctx, "create_event", json!({ "title": "A", "start": "2026-11-24T10:00" })).unwrap()["event"]["id"].as_u64().unwrap();
+        let b = run(&mut d, &ctx, "create_event", json!({ "title": "B", "start": "2026-11-24T12:00" })).unwrap()["event"]["id"].as_u64().unwrap();
+        let p = plan(&d, &ctx, "delete_events", &json!({ "events": [a, b] })).unwrap();
+        d.remove_event(b);
+        let before = d.clone();
+        assert!(apply(&mut d, p, ctx.now).is_none());
+        assert_eq!(d, before, "A is still there");
     }
 
     #[test]

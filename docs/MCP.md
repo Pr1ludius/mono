@@ -80,12 +80,14 @@ the same way: the command is Mono's binary, the argument `--mcp`.
 | `get_event` | Everything about one event. |
 | `create_event` | Add an event: title, start, end or length, all-day, calendar, location, notes, reminders, repeat. |
 | `create_events` | Add up to 100 events in one go (a term's classes, a trip): all or nothing, one undo step. |
-| `update_event` | Change an event — or just one occurrence of a repeating one. |
+| `update_event` | Change an event — or just one occurrence of a repeating one. `shift_days` / `shift_minutes` move it as it is (a whole series too, e.g. from Mondays to Tuesdays). |
+| `update_events` | Change up to 100 events (or single occurrences) in one go: all or nothing, one undo step. |
 | `delete_event` | Delete an event (it stays in *Recently deleted* for 30 days) or one occurrence. |
+| `delete_events` | Delete up to 100 events (or single occurrences) in one go: all or nothing, one undo step. |
 | `find_free_time` | Open stretches in your working hours, like Mono's *Find free time*. |
 | `today_summary` | What is still ahead today, like the morning summary. |
 | `list_templates`, `create_from_template` | Your event templates, and an event made from one. |
-| `list_tasks`, `create_task`, `complete_task` | The to-do list — only while it is on (Settings → General → To-do list). |
+| `list_tasks`, `create_task`, `create_tasks`, `complete_task`, `update_tasks`, `delete_tasks` | The to-do list — only while it is on (Settings → General → To-do list). The plural ones take up to 100 tasks, all or nothing, one undo step. |
 
 Times are your local time in Mono's time zone (Settings → General → Time zone), written like
 `2026-11-21T14:30`; all-day events use dates. Calendars you subscribed to by link, the public

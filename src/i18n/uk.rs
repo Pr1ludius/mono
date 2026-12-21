@@ -1018,6 +1018,8 @@ pub static LOCALE: Locale = Locale {
         mcp_deleted: "Асистент видалив: {t}",
         mcp_task_added: "Асистент додав завдання: {t}",
         mcp_task_done: "Асистент позначив завдання виконаним: {t}",
+        mcp_task_changed: "Асистент змінив завдання: {t}",
+        mcp_task_deleted: "Асистент видалив завдання: {t}",
         // Round 44 — the connector for Claude (Claude on the web and the phone uses this Mono).
         conn_title: "Конектор для Claude",
         conn_desc: "Пишіть Claude з телефона чи claude.ai — він усе зробить у Mono.",

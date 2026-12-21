@@ -1339,6 +1339,9 @@ pub struct Tr {
     pub mcp_deleted: &'static str,
     pub mcp_task_added: &'static str,
     pub mcp_task_done: &'static str,
+    /// Round 45 — update_tasks, delete_tasks.
+    pub mcp_task_changed: &'static str,
+    pub mcp_task_deleted: &'static str,
     // Round 44 — Claude in the browser and on the phone.
     pub conn_title: &'static str,
     pub conn_desc: &'static str,
