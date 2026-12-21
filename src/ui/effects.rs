@@ -960,7 +960,7 @@ mod tests {
         assert!(FX_JS.contains("else if (kind === 'stars') starsFront(dt);") && FX_JS.contains("else if (kind === 'noir') noirFront(dt, now);"));
         assert!(FX_JS.contains("else if (kind === 'stars') starsEdge(p, s, dt, A);") && FX_JS.contains("else if (kind === 'noir') noirEdge(p, s, dt, A);"));
         assert!(FX_JS.contains("    noirTick();\n"), "the passing car and the flicker read once a frame");
-        assert!(FX_JS.contains("if (cfg.meteors !== false) meteors(st, dt, X0, Y0, w, h, A, share);"), "shooting stars can be turned off");
+        assert!(FX_JS.contains("if (cfg.meteors !== false) meteors(st, dt, X0, Y0, w, h, A, 1);"), "shooting stars can be turned off");
         assert!(FX_JS.contains("if (cfg.wet && K.rain > 0) rainfall(dt);"), "noir's rain only by choice");
         // (No shader text with a backtick: the shader is a template string.)
         let fs = &FX_JS[FX_JS.find("const FS = `").unwrap() + 12..];

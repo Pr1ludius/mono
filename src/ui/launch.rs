@@ -1,9 +1,9 @@
 //! Two moments when Mono moves as a whole, made so the liquid glass stays blurred throughout:
 //!
-//! * **Launch** (off unless chosen in Settings → Appearance): the app fades in from the
-//!   background (`#launch`, a veil set up before the first paint by index.html or the desktop
-//!   head) and settles from 98 % to full size. Round 18: no full-window blur any more, only
-//!   opacity and a transform, which the compositor animates on its own (style.css).
+//! * **Launch** (off unless chosen in Settings → Appearance): the app comes out of a blur
+//!   (`#launch`, a veil set up before the first paint by index.html or the desktop head).
+//!   Round 48: two layers of a fixed blur that fade one after the other; only opacity moves,
+//!   which the compositor animates on its own (style.css).
 //! * **Theme / palette switch** ([`THEME_JS`]): the panels' colours glide over while the new
 //!   background sweeps in as a circle from the click.
 //!
@@ -49,7 +49,8 @@ use crate::state::App;
 /// Round 26 — the living effects (effects.js) glide with it: `window.__monoThemeFade` tells them
 /// whether the circle sweeps the background in, the glide's timing and when it starts (`at`).
 pub(crate) const THEME_JS: &str = r#"if (!window.__monoTheme) {
-window.__monoTheme = function (set, animate, x, y) {
+// (slow: Day and night changing over by itself, at sunrise and sunset: Round 48.)
+window.__monoTheme = function (set, animate, x, y, slow) {
   const root = document.documentElement;
   const low = root.classList.contains('low-power');
   const reduce = !!(window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches);
@@ -71,6 +72,29 @@ window.__monoTheme = function (set, animate, x, y) {
   const veils = bd ? [...bd.querySelectorAll(':scope > .theme-veil')] : [];
   document.querySelectorAll('.theme-veil').forEach((v) => { v.__still = true; if (!reveal) v.remove(); });
   if (low || (wave && reduce)) { if (prev) prev.end(); root.classList.remove('theme-fading'); set(); return; }
+  // Round 46 — the first run (its look step): the app shows only in a small window there, and
+  // the glide below (every element's colours read, then animated) restyled the whole app in
+  // every frame: WebKit fell to ~30 fps for half a second, Chrome held the click ~50 ms. There
+  // the page crossfades as a picture instead (a View Transition: one copy of the page, then the
+  // compositor; style.css, Round 46: still usable meanwhile), or switches at once where there
+  // is none, or with reduced motion.
+  if (document.querySelector('.onboard.duet')) {
+    if (prev) prev.end();
+    root.classList.remove('theme-fading');
+    document.querySelectorAll('.theme-veil').forEach((v) => v.remove());
+    if (!reduce && document.startViewTransition) {
+      try {
+        root.classList.add('ob-vt');
+        const vt = document.startViewTransition(set);
+        const done = () => { if (window.__monoObVt === vt) root.classList.remove('ob-vt'); };
+        window.__monoObVt = vt;
+        vt.finished.then(done, done);
+        return;
+      } catch (e) { root.classList.remove('ob-vt'); }
+    }
+    set();
+    return;
+  }
   const COL = /color|shadow|^fill$|^stroke$/;
   const K = ['color', 'fill', 'stroke', 'backgroundColor', 'borderColor', 'boxShadow'];
   const CSSP = ['color', 'fill', 'stroke', 'background-color', 'border-color', 'box-shadow'];
@@ -173,7 +197,7 @@ window.__monoTheme = function (set, animate, x, y) {
   walk(root, reveal ? -1 : add(root, -1));
   if (prev) prev.end();
   // (id: sidebar / editor code tells these colour animations from its own glides by it.)
-  const opt = { id: 'mono-theme', duration: 650, easing: getComputedStyle(root).getPropertyValue('--ease').trim() || 'ease' };
+  const opt = { id: 'mono-theme', duration: slow ? 1600 : 650, easing: getComputedStyle(root).getPropertyValue('--ease').trim() || 'ease' };
   // Round 32 — the wave (touch): when each thing glides. The circle (see `reveal`, below: its
   // soft edge SOFT wide, DUR long; on a touch screen at an even pace) reaches a box's nearest
   // point at one moment and has passed its farthest at another; the box's colours glide between
@@ -556,8 +580,8 @@ if (window.matchMedia) {
 /// shown frame was already most of the way through: a blink. Now it waits while the page is
 /// hidden (`document.hidden`, which the Mac's web view keeps for a window that is hidden,
 /// minimised or covered, and the Windows app mirrors, `__monoShown`) and plays the first time the
-/// window shows; and it starts only once three frames in a row came within 50 ms of each other
-/// (at most 1.2 s after the window showed, then anyway). The veil holds still meanwhile: nothing
+/// window shows; and it starts only once a few frames in a row came smoothly (Round 48: six within
+/// 28 ms of each other; at most 1 s after the window showed, then anyway). The veil holds still meanwhile: nothing
 /// is drawn or animated under it beyond what the app draws anyway.
 const LAUNCH_JS: &str = r#"(() => {
   const r = document.documentElement, l = document.getElementById('launch');
@@ -571,15 +595,15 @@ const LAUNCH_JS: &str = r#"(() => {
     cancelAnimationFrame(raf); clearTimeout(timer);
     document.removeEventListener('visibilitychange', vis);
     r.classList.add('launch-out');
-    setTimeout(() => { r.classList.remove('launching', 'launch-out'); if (l) l.remove(); }, 1000);
+    setTimeout(() => { r.classList.remove('launching', 'launch-out'); if (l) l.remove(); }, 1150);
   };
   const tick = (now) => {
     raf = 0;
     if (done || document.hidden) return;
     if (!first) first = now;
-    calm = last && now - last < 50 ? calm + 1 : 0;
+    calm = last && now - last < 28 ? calm + 1 : 0;
     last = now;
-    if (calm >= 2 || now - first > 1200) { go(); return; }
+    if (calm >= 6 || now - first > 1000) { go(); return; }
     raf = requestAnimationFrame(tick);
   };
   const start = () => {
@@ -626,7 +650,7 @@ mod tests {
         assert!(LAUNCH_JS.contains("document.addEventListener('visibilitychange', vis)"));
         assert!(LAUNCH_JS.contains("if (done || document.hidden) return;"), "no frames counted while hidden");
         assert!(LAUNCH_JS.contains("timer = setTimeout(() => { if (!document.hidden) go(); }, 2500);"), "the fallback only while shown");
-        assert!(LAUNCH_JS.contains("calm >= 2"), "three frames in a row within 50 ms");
+        assert!(LAUNCH_JS.contains("now - last < 28") && LAUNCH_JS.contains("calm >= 6"), "a few smooth frames in a row");
         assert!(!LAUNCH_JS.contains("setTimeout(go,"), "no bare timer lets it go");
     }
 }

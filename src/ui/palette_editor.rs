@@ -23,6 +23,9 @@ const SEEDS: [(&str, &str, &str, &str); 3] = [
     ("#5A4363", "#E0628F", "#A855F7", "#EC4899"),
 ];
 
+/// The main palette, shown large.
+const MAIN: Palette = Palette::Night;
+
 /// "#rrggbb" from a colour input → "#RRGGBB".
 fn norm(v: &str) -> Option<String> {
     parse_colour(v).map(|(r, g, b)| format!("#{r:02X}{g:02X}{b:02X}"))
@@ -105,10 +108,10 @@ pub fn PaletteSection() -> Element {
         let d = app.data.read();
         (d.settings.palette, d.settings.custom_palettes.clone())
     };
-    // Glass is the main palette; the others sit behind "More palettes" (open by itself when
+    // Night is the main palette (Round 47); the others sit behind "More palettes" (open by itself when
     // one of them is in use or there are palettes of one's own).
     let has_own = !own.is_empty();
-    let mut more = use_signal(move || palette != Palette::Glass || has_own);
+    let mut more = use_signal(move || palette != MAIN || has_own);
     // The palette being edited (its id) and its draft.
     let mut editing = use_signal(|| None::<u8>);
     let mut draft = use_signal(CustomPalette::default);
@@ -126,7 +129,7 @@ pub fn PaletteSection() -> Element {
         document::eval(&palette_gen::live_js(None));
     });
 
-    let others: Vec<Palette> = Palette::ALL.into_iter().filter(|p| *p != Palette::Glass).collect();
+    let others: Vec<Palette> = Palette::ALL.into_iter().filter(|p| *p != MAIN).collect();
     let full = own.len() >= MAX_CUSTOM_PALETTES;
     let editing_id = editing();
     let d = draft();
@@ -142,16 +145,16 @@ pub fn PaletteSection() -> Element {
         div { class: "set-card pad", "data-sid": "palette",
             // The main palette, large.
             button {
-                class: if palette == Palette::Glass { "pal-hero on" } else { "pal-hero" },
+                class: if palette == MAIN { "pal-hero on" } else { "pal-hero" },
                 onclick: move |e: MouseEvent| {
                     let p = e.client_coordinates();
                     editing.set(None);
-                    app.set_palette(Palette::Glass, Some((p.x, p.y)));
+                    app.set_palette(MAIN, Some((p.x, p.y)));
                 },
-                PalPreview { pal: Palette::Glass }
+                PalPreview { pal: MAIN }
                 div { class: "pal-hero-text",
-                    div { class: "pal-name", "{Palette::Glass.name()}" span { class: "pal-tag", "{t.default_tag}" } }
-                    div { class: "pal-desc", "{t.palette_desc[Palette::Glass.index()]}" }
+                    div { class: "pal-name", "{MAIN.name()}" span { class: "pal-tag", "{t.default_tag}" } }
+                    div { class: "pal-desc", "{t.palette_desc[MAIN.index()]}" }
                 }
                 span { class: "pal-check", Icon { i: I::Check, size: 14.0 } }
             }

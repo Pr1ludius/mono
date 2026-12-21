@@ -125,11 +125,15 @@ pub struct Tr {
     pub theme_dark: &'static str,
     pub theme_light: &'static str,
     pub theme_system: &'static str,
+    pub theme_day_night: &'static str,
+    pub set_group_look: &'static str,
+    pub set_group_plan: &'static str,
+    pub theme_day_night_hint: &'static str,
     /// Section headers in Settings → Appearance.
     pub theme: &'static str,
     pub palette: &'static str,
     /// One-line descriptions: Graphite, Apple, Signal, Paper, Aurora.
-    pub palette_desc: [&'static str; 6],
+    pub palette_desc: [&'static str; 7],
     pub language: &'static str,
     pub sounds: &'static str,
     pub sounds_desc: &'static str,

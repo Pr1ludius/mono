@@ -166,7 +166,7 @@ mod imp {
 
     fn theme_attr() -> &'static str {
         crate::platform::load()
-            .map(|d| match d.settings.theme {
+            .map(|d| match d.settings.theme_now() {
                 Theme::Dark => "dark",
                 Theme::Light => "light",
                 Theme::System => "system",
@@ -235,7 +235,7 @@ window.__monoShown=(v)=>{if(off===!v)return;off=!v;document.dispatchEvent(new Ev
         // first frame (ui/launch.rs).
         let launch_on = crate::platform::load().map(|d| d.settings.launch_anim && !d.settings.battery_saver).unwrap_or(false);
         let launch = if extra_class.is_empty() && launch_on {
-            "<script>if(!(window.matchMedia&&matchMedia('(prefers-reduced-motion: reduce)').matches)){document.documentElement.classList.add('launching');document.addEventListener('DOMContentLoaded',()=>{if(document.getElementById('launch'))return;const l=document.createElement('div');l.id='launch';l.setAttribute('aria-hidden','true');document.body.appendChild(l);});}</script>"
+            "<script>if(!(window.matchMedia&&matchMedia('(prefers-reduced-motion: reduce)').matches)){document.documentElement.classList.add('launching');document.addEventListener('DOMContentLoaded',()=>{if(document.getElementById('launch'))return;const l=document.createElement('div');l.id='launch';l.setAttribute('aria-hidden','true');l.innerHTML='<i></i>';document.body.appendChild(l);});}</script>"
         } else {
             ""
         };
@@ -268,11 +268,11 @@ window.__monoShown=(v)=>{if(off===!v)return;off=!v;document.dispatchEvent(new Ev
         #[cfg(windows)]
         {
             use dioxus::desktop::tao::platform::windows::WindowBuilderExtWindows;
-            window.with_theme(title_bar_theme(saved_settings().theme)).with_decorations(false).with_undecorated_shadow(true)
+            window.with_theme(title_bar_theme(saved_settings().theme_now())).with_decorations(false).with_undecorated_shadow(true)
         }
         #[cfg(not(any(target_os = "macos", windows)))]
         {
-            window.with_theme(title_bar_theme(saved_settings().theme))
+            window.with_theme(title_bar_theme(saved_settings().theme_now()))
         }
     }
 
@@ -1686,7 +1686,7 @@ await new Promise(() => {});
         // starting Mono again brings this window back.
         #[cfg(not(target_os = "macos"))]
         {
-            let theme = use_memo(move || app.data.read().settings.theme);
+            let theme = use_memo(move || app.data.read().settings.theme_at(*app.now.read()));
             use_effect(move || window().window.set_theme(title_bar_theme(theme())));
             let tray = use_memo(move || app.data.read().settings.menu_bar);
             use_effect(move || window().set_close_behavior(main_close_behaviour(tray())));

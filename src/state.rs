@@ -528,7 +528,7 @@ impl App {
     }
 
     pub fn set_theme(self, theme: crate::model::Theme, origin: Option<(f64, f64)>) {
-        if self.data.peek().settings.theme == theme {
+        if self.data.peek().settings.theme == theme && !self.data.peek().settings.day_night {
             return;
         }
         let mut o = self.theme_origin;
@@ -536,7 +536,22 @@ impl App {
         self.sound(crate::sound::Sound::Theme);
         user_changed();
         let mut data = self.data;
-        data.write().settings.theme = theme;
+        let mut d = data.write();
+        d.settings.theme = theme;
+        d.settings.day_night = false;
+    }
+
+    /// Round 48 — "Day and night": light by day, dark after sunset, until a theme is chosen.
+    pub fn set_day_night(self, origin: Option<(f64, f64)>) {
+        if self.data.peek().settings.day_night {
+            return;
+        }
+        let mut o = self.theme_origin;
+        o.set(origin);
+        self.sound(crate::sound::Sound::Theme);
+        user_changed();
+        let mut data = self.data;
+        data.write().settings.day_night = true;
     }
 
     pub fn set_palette(self, palette: crate::model::Palette, origin: Option<(f64, f64)>) {
@@ -553,7 +568,7 @@ impl App {
 
     /// Whether the UI currently looks dark.
     pub fn is_dark(&self) -> bool {
-        match self.data.read().settings.theme {
+        match self.data.read().settings.theme_at(*self.now.read()) {
             crate::model::Theme::Dark => true,
             crate::model::Theme::Light => false,
             crate::model::Theme::System => *self.system_dark.read(),

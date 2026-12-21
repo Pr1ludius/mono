@@ -35,7 +35,11 @@ pub fn Toolbar() -> Element {
     let days_n = app.data.read().settings.days_count;
     let dark_now = app.is_dark();
     // Auto (with the system): no light / dark switch here; the search gets its room.
-    let auto_theme = app.data.read().settings.theme == crate::model::Theme::System;
+    // (Nor with Day and night, which the clock switches.)
+    let auto_theme = {
+        let d = app.data.read();
+        d.settings.day_night || d.settings.theme == crate::model::Theme::System
+    };
 
     // Title (bold) + light part (year) + small subtitle (week number / range).
     let range_title = |s: chrono::NaiveDate, e: chrono::NaiveDate| -> (String, String) {

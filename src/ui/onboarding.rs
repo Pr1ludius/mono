@@ -66,6 +66,12 @@ fn steps() -> Vec<Step> {
 #[component]
 pub fn Onboarding() -> Element {
     let app = use_app();
+    // Round 48 — the browser's own bars are black with it, and in the theme's colour after.
+    let done = use_memo(move || app.data.read().settings.onboarded);
+    use_effect(move || {
+        let _ = done();
+        document::eval("for (const ms of [30, 900, 1800]) setTimeout(() => window.__monoTint && window.__monoTint(), ms);");
+    });
     if app.data.read().settings.onboarded {
         return rsx! {};
     }
@@ -88,9 +94,15 @@ fn OnboardingBody() -> Element {
     let mut need = use_signal(|| false);
     // Round 45 — Start pressed: the last words, then the app (see `start`).
     let mut leaving = use_signal(|| false);
+    // Round 46 — a step has been left once: the buttons and (a phone) the sheet stay where they
+    // are from then on instead of coming in again with every step (OB_FLOW_JS moves them).
+    let mut moved = use_signal(|| false);
     let answered = answered(&app.data.read(), t, s);
     let mut go = move |to: usize| {
         need.set(false);
+        if !*moved.peek() {
+            moved.set(true);
+        }
         step.set(to);
     };
     // Looks at the data as it is now (Enter can come right after the last letter typed).
@@ -148,17 +160,23 @@ fn OnboardingBody() -> Element {
         });
     };
     let step_of = t.step_of.replace("{n}", &(cur + 1).to_string()).replace("{m}", &n.to_string());
+    // Round 46 — the app behind is drawn from the step before the window onto it first opens
+    // (`wake`; OB_DUET_JS, html.ob-rest).
+    let wake = s.peek() || all.get(cur + 1).is_some_and(|x| x.peek());
     let cls = format!(
-        "onboard duet step-{}{}{}",
+        "onboard duet step-{}{}{}{}{}",
         s.attr(),
         if s.peek() { " peek" } else { "" },
-        if leaving() { " leaving" } else { "" }
+        if wake { " wake" } else { "" },
+        if leaving() { " leaving" } else { "" },
+        if moved() { " moved" } else { "" }
     );
     rsx! {
         div { class: "{cls}", "data-step": "{cur}", "data-steps": "{n}",
             onmounted: move |_| {
                 document::eval(OB_GLIDE_JS);
                 document::eval(OB_DUET_JS);
+                document::eval(OB_FLOW_JS);
             },
             // The dark around a window onto the app (a computer; OB_DUET_JS places it).
             div { class: "ob-window", aria_hidden: "true" }
@@ -238,18 +256,19 @@ fn Words(text: String) -> Element {
     }
 }
 
-/// Round 45 — the welcome's picture: the line comes in, draws the page of the icon in one
-/// stroke and underlines it; the icon itself comes up inside it (OB_DUET_JS makes the stroke
-/// uneven, like a hand's).
+/// Round 45 — the welcome's picture: Mono's icon, large. Round 46 — it puts itself together
+/// (style.css, "the welcome"): the tile comes up, the blue top comes down onto it, the page
+/// rises into place, its corner turns over, and a light runs across it once. Whole and sharp
+/// all the way, never seen through. (Before, an uneven line drew the icon's outline first and
+/// faded away, and the icon came up inside it out of a blur: hard to read, and the straight
+/// icon stood past the line's wobbles.)
 #[component]
 fn MarkArt() -> Element {
     rsx! {
         div { class: "ob-mark",
             div { class: "ob-mark-glow" }
             crate::ui::brand::BrandMark { size: "ob-mark-fill" }
-            svg { class: "ob-draw", view_box: "0 0 1024 1024",
-                path { class: "pen", "pathLength": "1", d: PEN }
-            }
+            div { class: "ob-mark-sheen" }
         }
     }
 }
@@ -295,11 +314,6 @@ fn IconStep() -> Element {
         crate::ui::app_icon::AppIconPicker {}
     }
 }
-
-/// The page of the icon (assets/icon/mark.svg) as one stroke: in from the lower left, round
-/// the sheet, along its turned corner, and out under it to the right.
-const PEN: &str = "M -430 1080 C -230 1060 40 1000 112 794 V 230 A 118 118 0 0 1 230 112 H 794 A 118 118 0 0 1 912 230 V 456 \
-     Q 720.5 450 531 531 Q 450 720.5 456 912 H 230 A 118 118 0 0 1 112 794 C 150 960 440 1030 820 1010";
 
 /// Round 45 — beside the name: how Mono will greet you, as a notification (it follows what is
 /// typed).
@@ -497,7 +511,6 @@ const OB_GLIDE_JS: &str = r#"(() => {
 /// Round 45 — the first run's line and window (style.css, "Round 45 — first run").
 /// - The line along the foot: a loop for every step, at an uneven hand's pace, drawn on up to
 ///   the step's loop (its dash eases there); built again for a new size. To its end at Start.
-/// - The welcome's pen (`.ob-draw .pen`): the icon's outline made uneven, as drawn by hand.
 /// - On a computer the stage is the dark around `.ob-window`, and the app behind it is a small
 ///   live copy of itself where the picture goes (`--obs`, `--obx`, `--oby`; style.css). The
 ///   window is shut to a point on the steps that show a picture of their own (html.ob-cover: the
@@ -554,21 +567,7 @@ const OB_DUET_JS: &str = r#"(() => {
     if (now || still()) { ink.style.transition = 'none'; ink.style.strokeDashoffset = String(L - len); void ink.getBoundingClientRect(); ink.style.transition = ''; }
     else ink.style.strokeDashoffset = String(L - len);
   };
-  // The welcome's pen: the outline sampled every 9 units and moved off it by a slow wobble.
-  const shake = () => {
-    const pen = ob.querySelector('.ob-draw .pen');
-    if (!pen || pen.__shaken) return;
-    pen.__shaken = true;
-    const T = pen.getTotalLength(), N = Math.round(T / 9), pts = [];
-    for (let i = 0; i <= N; i++) {
-      const l = T * i / N, a = pen.getPointAtLength(l), b = pen.getPointAtLength(Math.min(T, l + 2)), c = pen.getPointAtLength(Math.max(0, l - 2));
-      let nx = -(b.y - c.y), ny = b.x - c.x; const m = Math.hypot(nx, ny) || 1; nx /= m; ny /= m;
-      const w = 7.5 * noise(i / 9, 4) + 2.5 * noise(i / 3.2, 5);
-      pts.push([a.x + nx * w, a.y + ny * w]);
-    }
-    pen.setAttribute('d', path(pts, segs(pts), pts.length));
-  };
-  let opened = false, gone = false;
+  let opened = false, gone = false, restT = 0;
   const place = (now) => {
     const wide = wideQ.matches;
     // (At Start the window shuts first, so the last words stand on the dark; then it opens.)
@@ -576,6 +575,16 @@ const OB_DUET_JS: &str = r#"(() => {
     root.classList.toggle('ob-wide', wide);
     root.classList.toggle('ob-peek', peek);
     root.classList.toggle('ob-cover', wide && !peek);
+    // Round 46 — on the steps before the window first opens the app is not drawn at all
+    // (html.ob-rest: content-visibility). Drawn unseen under the cover, it was all changed by
+    // each pick there (a language, a use, a name typed): ~100 ms a pick in WebKit. It is drawn
+    // again on the step before (`wake`), once that step has come in and nothing moves, so the
+    // window opens onto it at once.
+    const rest = wide && !peek && !opened && !ob.classList.contains('wake');
+    const resting = root.classList.contains('ob-rest');
+    if (rest) { clearTimeout(restT); restT = 0; root.classList.add('ob-rest'); }
+    else if (resting && (!wide || peek || now)) { clearTimeout(restT); restT = 0; root.classList.remove('ob-rest'); }
+    else if (resting && !restT) restT = setTimeout(() => { restT = 0; root.classList.remove('ob-rest'); }, still() ? 0 : 1500);
     if (!wide) { ['--obw', '--obs', '--obx', '--oby'].forEach((p) => root.style.removeProperty(p)); return; }
     // The app, a small live copy of itself fitted in the picture's place (style.css,
     // html.ob-wide .app); the window is its size there, or shut to its middle.
@@ -596,7 +605,6 @@ const OB_DUET_JS: &str = r#"(() => {
   let shown = -1, leaving = false;
   const sync = () => {
     if (gone) return;
-    shake();
     const st = +ob.dataset.step || 0;
     if (ob.classList.contains('leaving')) {
       if (!leaving) {
@@ -627,7 +635,8 @@ const OB_DUET_JS: &str = r#"(() => {
     gone = true;
     mo.disconnect(); bye.disconnect();
     removeEventListener('resize', onResize);
-    root.classList.remove('ob-wide', 'ob-peek', 'ob-cover', 'ob-now');
+    clearTimeout(restT);
+    root.classList.remove('ob-wide', 'ob-peek', 'ob-cover', 'ob-now', 'ob-rest');
     ['--obw', '--obs', '--obx', '--oby'].forEach((p) => root.style.removeProperty(p));
   });
   build();
@@ -636,6 +645,112 @@ const OB_DUET_JS: &str = r#"(() => {
   mo.observe(ob, { attributes: true, attributeFilter: ['class', 'data-step'], childList: true });
   if (ob.parentNode) bye.observe(ob.parentNode, { childList: true });
   addEventListener('resize', onResize);
+})();"#;
+
+/// Round 46 — one step flows into the next. Before, a new step took the old one's place in one
+/// frame: the question and the picture beside it were gone at once, the stage stood empty for a
+/// few frames, the buttons jumped to where the new card put them (its height is another) and
+/// then the new words came up. Now:
+/// - Where everything is drawn is read just before a press or a key can change the step (a
+///   capture listener on the window, ahead of the app's own).
+/// - When the step has changed, the old card's words and answers and the old picture are put
+///   back where they were, as still copies (`.ob-ghost`: inert, no animation of their own), and
+///   go out upwards (down, going back) out of focus, while the new step comes up under them.
+/// - The buttons don't come in again (`.moved`): each glides from where it was to its new place;
+///   one that is new (Back on the second step, Skip) fades in, one that is gone fades out.
+/// - A phone, where the card is a sheet: the sheet stays (no new entrance) and eases to its new
+///   height; only what is on it changes.
+/// Reduced motion and Battery saver: the new step at once, as before.
+const OB_FLOW_JS: &str = r#"(() => {
+  const ob = document.querySelector('.onboard.duet');
+  if (!ob || ob.__flow) return;
+  ob.__flow = true;
+  const root = document.documentElement;
+  const still = () => root.classList.contains('low-power') || matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const wideQ = matchMedia('(min-width: 900px) and (min-height: 560px)');
+  const EO = 'cubic-bezier(.23, 1, .32, 1)';
+  const kindOf = (b) => b.classList.contains('ob-back') ? 'back' : b.classList.contains('link-btn') ? 'skip' : 'next';
+  // (The card and the picture's box stay the same elements from step to step, only what is in
+  // them changes: so they are copied here, before the change, not after it.)
+  let seen = null;
+  const look = () => {
+    if (!ob.isConnected) return;
+    const card = ob.querySelector(':scope > .onboard-card');
+    if (!card) return;
+    const body = card.querySelector(':scope > .ob-body'), vis = ob.querySelector(':scope > .ob-visual');
+    const foot = new Map();
+    for (const b of card.querySelectorAll(':scope > .ob-foot > button')) foot.set(kindOf(b), [b.cloneNode(true), b.getBoundingClientRect()]);
+    const shown = vis && vis.childElementCount && getComputedStyle(vis).display !== 'none';
+    // (A copy has a field's text only as typed into its attribute.)
+    const copy = card.cloneNode(true), fs = card.querySelectorAll('input'), cs = copy.querySelectorAll('input');
+    fs.forEach((f, i) => { if (cs[i]) cs[i].setAttribute('value', f.value); });
+    seen = { step: ob.dataset.step, card: copy, cr: card.getBoundingClientRect(), bs: body ? body.scrollTop : 0, vis: shown ? vis.cloneNode(true) : null, vr: shown ? vis.getBoundingClientRect() : null, foot };
+  };
+  // A still copy (`g`, from `look`) where it was (`r`), going out; `wrap`: inside a box of that
+  // class (a button keeps the looks it has in the foot).
+  // (`soft`: a little blur as it goes, for words. Not for the large pictures: a blur over that
+  // much held WebKit's frames to ~30 ms while a step came in.)
+  const out = (g, r, up, scroll, ms, wrap, soft) => {
+    g.classList.remove('glass');
+    if (wrap) { const w = document.createElement('div'); w.className = wrap; w.appendChild(g); g = w; }
+    g.classList.add('ob-ghost');
+    g.setAttribute('aria-hidden', 'true');
+    g.inert = true;
+    Object.assign(g.style, { position: 'fixed', left: r.left + 'px', top: r.top + 'px', width: r.width + 'px', height: r.height + 'px', margin: '0', maxHeight: 'none', pointerEvents: 'none' });
+    ob.appendChild(g);
+    if (scroll) { const b = g.querySelector(':scope > .ob-body'); if (b) b.scrollTop = scroll; }
+    // (Most of it gone in the first third, so the new words never stand on the old.)
+    const to = { opacity: 0, transform: 'translateY(' + (up ? -18 : 18) + 'px)' };
+    if (soft) to.filter = 'blur(4px)';
+    const a = g.animate([soft ? { opacity: 1, transform: 'none', filter: 'blur(0px)' } : { opacity: 1, transform: 'none' }, to], { duration: ms, easing: 'cubic-bezier(.15, .6, .3, 1)', fill: 'forwards' });
+    const bye = () => g.remove();
+    a.finished.then(bye, bye);
+    return g;
+  };
+  const flow = () => {
+    const s = seen;
+    seen = null;
+    if (!s || s.step === ob.dataset.step || ob.classList.contains('leaving') || still()) return;
+    const card = ob.querySelector(':scope > .onboard-card');
+    if (!card) return;
+    const up = +ob.dataset.step > +s.step, wide = wideQ.matches;
+    for (const g of ob.querySelectorAll(':scope > .ob-ghost')) g.remove();
+    // The words and answers (on a phone without the sheet: the new one is in its place).
+    if (s.cr.width) out(s.card, s.cr, up, s.bs, 420, null, true);
+    if (s.vis && s.vr.width) out(s.vis, s.vr, up, 0, 520);
+    // The buttons stay where they were and the card glides on from there: a phone's sheet from
+    // its old height to its new one (its foot follows), a computer's card (no sheet, centred by
+    // its height) from where its Continue was. (Moved on its own, a button was cut off by the
+    // card's edge.)
+    const nb = card.querySelector(':scope > .ob-foot > .primary-btn'), ob0 = s.foot.get('next');
+    if (!wide && s.cr.height) {
+      const to = card.offsetHeight;
+      if (Math.abs(to - s.cr.height) >= 1) card.animate([{ height: s.cr.height + 'px' }, { height: to + 'px' }], { duration: 460, easing: EO });
+    } else if (nb && ob0) {
+      const dy = ob0[1].top - nb.getBoundingClientRect().top;
+      if (Math.abs(dy) >= 0.5) card.animate([{ transform: 'translateY(' + dy + 'px)' }, { transform: 'none' }], { duration: 620, easing: EO });
+    }
+    // A button that is new (Back on the second step, Skip) fades in; one that is gone, out.
+    for (const b of card.querySelectorAll(':scope > .ob-foot > button')) {
+      const k = kindOf(b);
+      if (s.foot.has(k)) { s.foot.delete(k); continue; }
+      b.animate([{ opacity: 0, transform: 'scale(.94)' }, { opacity: 1, transform: 'none' }], { duration: 420, delay: 140, easing: EO, fill: 'backwards' });
+    }
+    for (const [, [b, r]] of s.foot) out(b, r, up, 0, 220, 'ob-foot');
+  };
+  const take = (e) => {
+    if (e.type === 'keydown' && e.key !== 'Enter') return;
+    if (ob.contains(e.target) || e.target === document.body) look();
+  };
+  for (const t of ['click', 'keydown']) addEventListener(t, take, true);
+  const mo = new MutationObserver(flow);
+  mo.observe(ob, { attributes: true, attributeFilter: ['data-step'] });
+  const bye = new MutationObserver(() => {
+    if (ob.isConnected) return;
+    mo.disconnect(); bye.disconnect();
+    for (const t of ['click', 'keydown']) removeEventListener(t, take, true);
+  });
+  if (ob.parentNode) bye.observe(ob.parentNode, { childList: true });
 })();"#;
 
 /// Round 19 — a question asked without an answer shakes once (short, sideways; reduced

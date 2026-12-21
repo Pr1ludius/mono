@@ -435,7 +435,8 @@
     if (S.ctx || S.warmT) return;
     let last = performance.now();
     const poke = () => { last = performance.now(); };
-    const EV = ['pointerdown', 'keydown', 'wheel'];
+    // (Round 46: the pointer moving too — a hover that froze for a moment read as a lag.)
+    const EV = ['pointerdown', 'pointermove', 'keydown', 'wheel'];
     for (const e of EV) addEventListener(e, poke, { capture: true, passive: true });
     const moving = () => document.getAnimations && document.getAnimations().some((a) => a.playState === 'running' && a.effect && isFinite(a.effect.getComputedTiming().endTime));
     const tick = () => {

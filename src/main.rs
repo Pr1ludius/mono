@@ -10,6 +10,7 @@
 #![cfg_attr(all(windows, feature = "desktop", not(debug_assertions)), windows_subsystem = "windows")]
 
 mod cal;
+mod daylight;
 mod desktop;
 mod freetime;
 mod i18n;

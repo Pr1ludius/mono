@@ -1266,7 +1266,6 @@ pub enum Palette {
     /// Soft monochrome with one red accent.
     Graphite,
     /// Tinted glass fills with a crisp colour bar and a red "today".
-    #[default]
     #[serde(alias = "Apple")]
     Glass,
     /// Solid, vivid blocks with contrast-checked text.
@@ -1278,13 +1277,16 @@ pub enum Palette {
     Aurora,
     /// Walnut and honey-lit glass.
     Wood,
+    /// Round 47 — black, lit from two corners by the logo's blue and violet; dark glass over it.
+    #[default]
+    Night,
     /// One of the user's own palettes (`Settings::custom_palettes`, by `CustomPalette::id`).
     Custom(u8),
 }
 
 impl Palette {
     /// The built-in palettes (the user's own come after them).
-    pub const ALL: [Palette; 6] = [Palette::Graphite, Palette::Glass, Palette::Vivid, Palette::Paper, Palette::Aurora, Palette::Wood];
+    pub const ALL: [Palette; 7] = [Palette::Graphite, Palette::Glass, Palette::Vivid, Palette::Paper, Palette::Aurora, Palette::Wood, Palette::Night];
     /// Value of `data-palette` on <html>.
     pub fn attr(self) -> &'static str {
         match self {
@@ -1294,6 +1296,7 @@ impl Palette {
             Palette::Paper => "paper",
             Palette::Aurora => "aurora",
             Palette::Wood => "wood",
+            Palette::Night => "night",
             Palette::Custom(id) => CUSTOM_ATTRS[usize::from(id).min(CUSTOM_ATTRS.len() - 1)],
         }
     }
@@ -1305,6 +1308,7 @@ impl Palette {
             Palette::Paper => "Paper",
             Palette::Aurora => "Aurora",
             Palette::Wood => "Wood",
+            Palette::Night => "Night",
             Palette::Custom(_) => "",
         }
     }
@@ -1327,6 +1331,8 @@ impl Palette {
             (Palette::Aurora, false) => (0xE3, 0xE5, 0xF0),
             (Palette::Wood, true) => (0x1F, 0x15, 0x0E),
             (Palette::Wood, false) => (0xEB, 0xDE, 0xCA),
+            (Palette::Night, true) => (0x0B, 0x0B, 0x0D),
+            (Palette::Night, false) => (0xF4, 0xF5, 0xF8),
             // The user's own: see `palette_gen::frame_bg`.
             (Palette::Custom(_), d) => Palette::Glass.bg(d),
         }
@@ -1663,7 +1669,11 @@ pub struct Settings {
     /// Battery saver: no animations, no glass blur, a still background.
     #[serde(default)]
     pub battery_saver: bool,
-    /// Mono fades in and settles as it opens (index.html / the desktop head play it; off in
+    /// Round 48 — "Day and night": light by day, dark after sunset (daylight.rs). While on, it
+    /// stands over `theme`; choosing a theme turns it off.
+    #[serde(default)]
+    pub day_night: bool,
+    /// Mono comes out of a blur as it opens (index.html / the desktop head play it; off in
     /// Battery saver and with reduced motion). Off unless chosen (round 18).
     #[serde(default)]
     pub launch_anim: bool,
@@ -1983,12 +1993,26 @@ fn default_event_minutes() -> u32 {
     60
 }
 
+impl Settings {
+    /// The theme shown at `now`: the chosen one, or the time of day's (`day_night`).
+    pub fn theme_at(&self, now: NaiveDateTime) -> Theme {
+        match self.day_night {
+            true if crate::daylight::is_day(now) => Theme::Light,
+            true => Theme::Dark,
+            false => self.theme,
+        }
+    }
+    pub fn theme_now(&self) -> Theme {
+        self.theme_at(crate::platform::now())
+    }
+}
+
 impl Default for Settings {
     fn default() -> Self {
         Settings {
             theme: Theme::System,
             app_icon: AppIcon::Mono,
-            palette: Palette::Glass,
+            palette: Palette::Night,
             custom_palettes: Vec::new(),
             lang: Lang::En,
             week_starts_monday: true,
@@ -2038,6 +2062,7 @@ impl Default for Settings {
             haptics: true,
             last_wide: None,
             battery_saver: false,
+            day_night: false,
             launch_anim: false,
             launch_off_done: true,
             sync: None,
@@ -3218,7 +3243,7 @@ mod tests {
         assert_eq!(s.looks, default_looks());
         assert!(!s.use_24h && s.name == "Ann", "readable settings are kept");
         // Settings that aren't an object at all.
-        assert_eq!(with_settings("[1,2]").expect("loads").settings.palette, Palette::Glass);
+        assert_eq!(with_settings("[1,2]").expect("loads").settings.palette, Palette::default());
         // (An empty object reads as a file from before Auto, the new sidebar and the opt-in
         // launch animation: Data::migrate switches each once.)
         assert_eq!(

@@ -470,9 +470,9 @@ mod tests {
         assert!(p.matte && p.contrast == Contrast::High);
         assert_eq!(s.custom_palettes[1].contrast, Contrast::Standard);
         assert_eq!(active(&s).map(|p| p.name.as_str()), Some("Mine"));
-        // A palette this version doesn't know: Glass, the rest of the settings stay.
+        // A palette this version doesn't know: the default, the rest of the settings stay.
         let s = Settings::from_value(serde_json::json!({ "palette": { "Gradient": [1, 2] }, "use_24h": false }));
-        assert_eq!(s.palette, Palette::Glass);
+        assert_eq!(s.palette, Palette::default());
         assert!(!s.use_24h);
         // Round trip.
         let mut s = Settings::default();

@@ -330,12 +330,14 @@ void main(){
     vec2 c=vec2(.5)+h2*.24;
     c.x+=.12*sin(t*(.45+.25*h.y)+h.x*6.283);
     float r=.13+.05*h.y;
-    acc+=(.62-fi*.14)*smoothstep(r,r*(.2+fi*.25),length(f-c));
+    // (Round 47: they fade out softly, no edge: on black the discs looked like stains.)
+    float q=max(0.,1.-length(f-c)/(r*1.45));
+    acc+=(.7-fi*.14)*q*q*(1.6-.6*q);
    }
   }
   acc=min(acc,1.);
   float hz=(.05+.1*(1.-v.y))*(.7+.3*edge);
-  float af=clamp(acc*.8*uStr,0.,1.);
+  float af=clamp(acc*mix(.8,.62,uDark)*uStr,0.,1.);
   vec4 oD=vec4(0.),oL=vec4(0.);
   if(uDark>0.){
    float ah=clamp(hz*uStr,0.,1.);
@@ -351,26 +353,26 @@ void main(){
   }
   o=mix(oL,oD,uDark);
  } else if(uMode<4.5){
-  // Starry sky (Round 45): night on black, turning slowly about a pole above the window's top
-  // left. The Milky Way across it (a soft band, dark lanes of dust through its middle; uOpt.x),
-  // faint nebulae in the colour, by choice an aurora low in the sky (uOpt.y), and stars in three
-  // layers: the bright ones rare, with a soft halo that still shows through the glass's blur,
-  // more of them in the Milky Way; they twinkle as much as uOpt.z. Night by day too.
+  // Starry sky. Round 46 — a starlight ceiling, like the ones set by hand with fibre optics in
+  // the roof of a car: black, deep and even, and nothing on it but points of light. The points
+  // are drawn in front (starsFront): this field is small and shows through the glass's blur,
+  // which made flakes of them. Here is the dark they hang in; stars of its own only
+  // when the ones in front are off (uOpt.w); by choice the Milky Way, a
+  // faint silver band and nothing coloured (uOpt.x), and an aurora low in the sky (uOpt.y).
+  // Nothing turns. Night by day too.
   float t=uTime;
-  vec2 pole=vec2(-.2*asp.x,1.3);
-  float an=t*.0035;
-  float cs=cos(an),sn=sin(an);
-  vec2 sp=pole+mat2(cs,-sn,sn,cs)*(p-pole);
+  vec2 sp=p;
   vec2 bn=normalize(vec2(-.55,1.));
   float ac=dot(sp-vec2(.55*asp.x,.5),bn);
   float band=exp(-ac*ac*9.)*uOpt.x;
-  float lane=smoothstep(-.05,.3,fbm(sp*2.4/uSize+vec2(3.1,1.7)));
-  float mw=band*clamp(.35+.9*fbm(sp*1.6/uSize+vec2(9.,4.)),0.,1.3)*(1.-.8*lane*exp(-ac*ac*30.));
-  float nb=smoothstep(.05,.6,fbm3(sp*.7/uSize+vec2(7.,2.)));
-  float nb2=smoothstep(.1,.65,fbm3(sp*.9/uSize+vec2(-4.,5.)));
-  vec3 night=mix(vec3(.03,.04,.12),vec3(.004,.005,.012),uDark);
-  vec3 col=night+vec3(.012,.016,.04)*(1.-v.y);
-  col+=uTint*nb*.14+mix(uTint,vec3(.62,.36,.95),.5)*nb2*.08+mix(uTint,vec3(.86,.88,1.),.45)*mw*.85+vec3(.9,.86,.8)*band*band*.08;
+  vec3 night=mix(vec3(.03,.04,.12),vec3(.005,.006,.010),uDark);
+  float vg=smoothstep(1.3,.2,length((v-.5)*vec2(1.2,1.)));
+  vec3 col=night*(.55+.45*vg)+vec3(.004,.006,.013)*vg;
+  if(uOpt.x>0.){
+   float lane=smoothstep(-.05,.3,fbm(sp*2.4/uSize+vec2(3.1,1.7)));
+   float mw=band*clamp(.35+.9*fbm(sp*1.6/uSize+vec2(9.,4.)),0.,1.3)*(1.-.8*lane*exp(-ac*ac*30.));
+   col+=mix(uTint,vec3(.84,.87,1.),.8)*mw*.2;
+  }
   if(uOpt.y>0.){
    float x=p.x*1.6/uSize;
    float y0=.22+fbm3(vec2(x*.7+t*.015,t*.02))*.45;
@@ -382,7 +384,8 @@ void main(){
    col+=mix(lo,hi,clamp(h*2.6,0.,1.))*au*.7;
   }
   float tw=uOpt.z;
-  for(int i=0;i<3;i++){
+  float far=uOpt.w;
+  if(far>0.)for(int i=0;i<3;i++){
    float fi=float(i);
    float n=(18.+fi*16.)/uSize;
    vec2 g=sp*n+fi*17.3;
@@ -390,16 +393,14 @@ void main(){
    vec2 h=hsh(mod(id,256.)+fi*3.1);
    if(h.x*.5+.5<uDens*(.28+.1*fi)*(1.+2.*band)){
     vec2 h2=hsh(id.yx*1.37+fi*5.3);
-    // (Centred far enough from its cell's sides that its halo fades out inside the cell: no
-    // square edges.)
+    // (Centred far enough from its cell's sides that it fades out inside the cell.)
     vec2 c=.5+.24*h2;
-    float b=pow(fract(h.y*13.7+.31),5.);
-    float r=(.035+.05*b)*(1.-.2*fi);
+    float b=pow(fract(h.y*13.7+.31),7.);
+    float r=(.022+.04*b)*(1.-.2*fi);
     float dd=dot(f-c,f-c);
-    float ts=1.-tw*.35*(.5+.5*sin(t*(1.5+3.*fract(h2.x*9.1))+h2.y*30.));
-    float st=(exp(-dd/(r*r))*(.7+2.*b)+exp(-dd/(r*r*10.))*b*.6*(1.-smoothstep(.02,.064,dd)))*ts*(1.-fi*.22);
-    // (By day quieter: through white glass bright stars read as snow.)
-    col+=mix(vec3(.72,.8,1.),vec3(1.,.88,.72),fract(h2.x*5.3))*st*mix(.42,1.,uDark);
+    float ts=1.-tw*.25*(.5+.5*sin(t*(.6+1.2*fract(h2.x*9.1))+h2.y*30.));
+    float st=exp(-dd/(r*r))*(.7+2.*b)*ts*(1.-fi*.22)*far;
+    col+=mix(vec3(.86,.9,1.),vec3(1.,.95,.88),fract(h2.x*5.3))*st*mix(.42,1.,uDark);
    }
   }
   float a=clamp(uStr*1.15,0.,.97);
@@ -415,8 +416,14 @@ void main(){
   vec2 q=p-vec2(.62*asp.x,.56);
   q.x+=q.y*sk;
   float pat=smoothstep(.36*asp.x,.28*asp.x,abs(q.x))*smoothstep(.44,.34,abs(q.y));
-  float sl=fract((q.y+(p.x-.62*asp.x)*(.16+.22*uOpt.x))*9./uSize+.25);
-  float bars=smoothstep(.1,.2,sl)*smoothstep(.66,.56,sl);
+  // Round 46 — the blinds stir in a draught (the bars sway a little), and each bar's edge
+  // softens with distance from the window, as a shadow does: sharp at the patch's top right,
+  // wide and dimmer at its lower left (fd). noirLit (below) follows.
+  float sw=.018*sin(t*.21)+.008*sin(t*.57+1.3);
+  float sl=fract((q.y+(p.x-.62*asp.x)*(.16+.22*uOpt.x))*9./uSize+.25+sw);
+  float fd=clamp(.5-q.y*1.05-q.x*.5/asp.x,0.,1.);
+  float e=.035+.1*fd;
+  float bars=smoothstep(.15-e,.15+e,sl)*smoothstep(.61+e,.61-e,sl)*(1.-.4*fd);
   float car=0.;
   if(uOpt.y>=0.){
    vec2 cq=p-vec2(mix(-.35,1.35,uOpt.y)*asp.x,.5);
@@ -604,7 +611,7 @@ void main(){
       // (Round 45: the starry sky's Milky Way, aurora and twinkle; noir's tilt, passing car,
       // flicker and smoke.)
       if (U.uOpt) {
-        if (kind === 'stars') gl.uniform4f(U.uOpt, cfg.milky === false ? 0 : 1, cfg.aurora ? 1 : 0, K.tw, 0);
+        if (kind === 'stars') gl.uniform4f(U.uOpt, cfg.milky === false ? 0 : 1, cfg.aurora ? 1 : 0, K.tw, cfg.front === false ? 1 : 0);
         else if (kind === 'noir') gl.uniform4f(U.uOpt, K.wind, noir.car ? noir.car.k : -1, noir.flick, K.smoke);
         else gl.uniform4f(U.uOpt, 0, 0, 0, 0);
       }
@@ -905,6 +912,17 @@ void main(){
     }
     return c;
   }
+  // Round 46 — a star as the eye sees one: a point (the middle eighth), a short glow round it;
+  // drawn small. (Round 45 drew a soft dot three times the star's size: through the glass,
+  // the larger ones read as flakes of snow.)
+  function starPoint(col) {
+    const n = 32, c = mk(n), g = c.getContext('2d'), m = n / 2;
+    const gr = g.createRadialGradient(m, m, 0, m, m, m);
+    gr.addColorStop(0, rgba(mix(col, WHITE, 0.75), 1)); gr.addColorStop(0.12, rgba(mix(col, WHITE, 0.4), 0.95));
+    gr.addColorStop(0.24, rgba(col, 0.35)); gr.addColorStop(0.5, rgba(col, 0.08)); gr.addColorStop(1, rgba(col, 0));
+    g.fillStyle = gr; g.fillRect(0, 0, n, n);
+    return c;
+  }
   // Round 45 — noir's vignette: clear in the middle, `col` towards the edges and corners.
   function vigSprite(col, a) {
     const v = mk(160, 100), g = v.getContext('2d');
@@ -939,7 +957,7 @@ void main(){
   function buildPalette() {
     const t = tint;
     // (A new set: a theme switch's crossfade keeps drawing with the old one meanwhile.)
-    sprites = { glow: null, smoke: [], drop: null, spec: null, ink: [], fringe: null, violet: null, ember: null, vig: null, flake: null, crystal: null, frost: [], bulbs: [], warm: [], bokeh: null, icicle: null, twinkle: null, star: null, glint: null, dust: null, grain: [] };
+    sprites = { glow: null, smoke: [], drop: null, spec: null, ink: [], fringe: null, violet: null, ember: null, vig: null, flake: null, crystal: null, frost: [], bulbs: [], warm: [], bokeh: null, icicle: null, twinkle: null, star: null, glint: null, dust: null, grain: [], pts: [], halo: null };
     grainPat = [];
     if (kind === 'water') {
       C = dark ? {
@@ -977,7 +995,7 @@ void main(){
       // star's head and tail; rim, the glass's faint starlit rim. By day the same in deep
       // indigo, so they show on white glass.
       C = dark ? { star: mix(t, WHITE, 0.82), glow: mix(t, WHITE, 0.3), rim: mix(t, WHITE, 0.45), meteor: mix(t, WHITE, 0.88) }
-        : { star: mix(t, [26, 30, 78], 0.62), glow: mix(t, [44, 48, 120], 0.45), rim: mix(t, [30, 34, 80], 0.5), meteor: mix(t, [26, 30, 78], 0.55) };
+        : { star: mix(t, [26, 30, 78], 0.62), glow: mix(t, [44, 48, 120], 0.45), rim: mix(t, [30, 34, 80], 0.5), meteor: WHITE };
       C.core = C.star;
     } else if (kind === 'noir') {
       // Round 45 — noir: core, the light on the glass; dust, the motes in the light; scratch, the
@@ -1012,6 +1030,10 @@ void main(){
     if (kind === 'stars') {
       sprites.star = dot(C.star, dark ? WHITE : C.star, 16);
       sprites.glint = glintSprite(C.star, dark);
+      // Round 46 — a point of light (a crisp core, a short glow).
+      // (warm white, white, cool white: a ceiling's lights are near white, never coloured.)
+      sprites.halo = dot(mix([236, 241, 255], C.star, 0.25), WHITE, 64);
+      sprites.pts = dark ? [[255, 236, 210], [255, 255, 255], [208, 224, 255]].map((k) => starPoint(mix(k, C.star, 0.22))) : [starPoint(WHITE)];
     }
     if (kind === 'noir') {
       sprites.dust = dot(C.dust, dark ? mix(C.dust, WHITE, 0.6) : C.dust, 16);
@@ -2029,59 +2051,139 @@ void main(){
   }
 
   // The starry sky along a panel: its rim faintly starlit, a slow light running round it (in the
-  // dark), and stardust: glints that appear here and there on the rim, sparkle and go out.
+  // dark), and now and then a point of light that comes up on the rim, glows and goes out
+  // (Round 46: a point, slowly; the four-point glints that sparkled there were tinsel).
   function starsEdge(p, s, dt, A) {
     ctx.globalCompositeOperation = C.comp;
     ctx.lineWidth = 1;
-    ctx.strokeStyle = rgba(C.rim, (dark ? 0.07 : 0.1) * A);
+    ctx.strokeStyle = rgba(C.rim, (dark ? 0.08 : 0.1) * A);
     rrPath(p, 0.5);
     ctx.stroke();
-    if (dark) rimShimmer(p, C.rim, 0.01 * A, 0.12 * A, 0.012, 1);
-    if (!sprites.glint) return;
-    s.acc += dt * K.spd * (p.P / 700) * (0.3 + 0.7 * K.dens) * (0.6 + 0.4 * K.tw);
-    const cap = Math.round(16 * Math.min(1.6, p.P / 2400) * (0.3 + 0.7 * K.dens)) + 2;
+    if (dark) rimShimmer(p, C.rim, 0.01 * A, 0.1 * A, 0.01, 1);
+    const P = sprites.pts;
+    if (!P.length) return;
+    s.acc += dt * K.spd * (p.P / 1500) * (0.3 + 0.7 * K.dens) * (0.5 + 0.5 * K.tw);
+    const cap = Math.round(7 * Math.min(1.6, p.P / 2400) * (0.3 + 0.7 * K.dens)) + 1;
     while (s.acc > 1) {
       s.acc -= 1;
       if (s.parts.length >= cap) continue;
       at(p, Math.random() * p.P, PT);
-      const o = rnd(-1, 3);
-      s.parts.push({ x: PT.x + PT.nx * o, y: PT.y + PT.ny * o, t: 0, life: rnd(0.9, 2.2), r: rnd(6, 11) * Math.sqrt(K.size) * (Math.random() < 0.15 ? 1.6 : 1), rot: rnd(-0.3, 0.3) });
+      s.parts.push({ x: PT.x, y: PT.y, t: 0, life: rnd(1.8, 3.6), r: rnd(3, 5) * Math.sqrt(K.size), c: (Math.random() * 3) | 0 });
     }
     for (let i = s.parts.length - 1; i >= 0; i--) {
       const q = s.parts[i];
       q.t += dt * K.spd;
       if (q.t > q.life) { s.parts.splice(i, 1); continue; }
-      const k = q.t / q.life, e = Math.pow(Math.sin(Math.PI * k), 1.6);
-      const tw = 1 - 0.45 * K.tw * (0.5 + 0.5 * Math.sin(q.t * 17 + q.rot * 40));
-      ctx.globalAlpha = clamp(e * tw * A * (dark ? 0.9 : 0.8), 0, 1);
-      const r = q.r * (0.6 + 0.4 * e);
-      blit(sprites.glint, q.x, q.y, r, r, q.rot + k * 0.4);
+      const e = Math.sin(Math.PI * (q.t / q.life));
+      ctx.globalAlpha = clamp(e * e * A * (dark ? 0.95 : 0.7), 0, 1);
+      const r = q.r * (0.7 + 0.3 * e);
+      ctx.drawImage(P[q.c % P.length], q.x - r, q.y - r, r * 2, r * 2);
     }
     ctx.globalAlpha = 1;
   }
-  // Stars in front of the glass: a few tiny ones, twinkling, drifting very slowly; a shooting
-  // star now and then (with "Meteor shower", many, all out of one point above the window's top
-  // right).
+  // Round 46 — the ceiling's points of light, in front of everything: set once, evenly (one to a
+  // cell of a grid, each a little off its middle, so no clumps and no rows: placed by hand, not
+  // thrown), most of them faint and fine, a few bright with a small halo, never any rays. They do
+  // not move. Most hold steady and a fifth breathe slowly, each at its own pace; a soft wave of
+  // light crosses the ceiling now and then; the ones round the pointer wake while it is there,
+  // and a press sends a ring of light out through them (`pulse`). With the Milky Way, more and
+  // finer ones along its band. A shooting star now and then (`meteors`). By day fewer, and white all the
+  // same: they show over the night between the panels and melt into the paper (in ink they were specks).
+  const sh = (i, j, k) => { let n = (Math.imul(i, 374761393) + Math.imul(j, 668265263) + Math.imul(k, 1274126177)) | 0; n = Math.imul(n ^ (n >>> 13), 1274126177); return ((n ^ (n >>> 16)) >>> 0) / 4294967296; };
+  function starsSet(st, w, h) {
+    const milky = cfg.milky !== false;
+    let cell = clamp(36 / Math.sqrt(Math.max(0.15, K.dens)), 20, 110) * (dark ? 1 : 1.5);
+    cell = Math.max(cell, Math.sqrt((w * h * 0.6) / 950));
+    const key = (w | 0) + 'x' + (h | 0) + ':' + cell.toFixed(1) + ':' + (milky ? 1 : 0) + ':' + (dark ? 1 : 0);
+    if (st.starKey === key) return st.stars;
+    st.starKey = key;
+    const L = (st.stars = []), asp = w / Math.max(1, h);
+    const put = (i, j, k, fine) => {
+      const x = (i + 0.14 + 0.72 * sh(i, j, k + 1)) * cell, y = (j + 0.14 + 0.72 * sh(i, j, k + 2)) * cell;
+      const c = fine ? 0.3 * sh(i, j, k + 3) : sh(i, j, k + 3), u = sh(i, j, k + 4), v = sh(i, j, k + 5);
+      // faint, small, bright, brilliant
+      const cls = c < 0.6 ? 0 : c < 0.9 ? 1 : c < 0.98 ? 2 : 3;
+      L.push({
+        x, y, cls,
+        r: cls === 0 ? 0.5 + 0.3 * u : cls === 1 ? 0.85 + 0.35 * u : cls === 2 ? 1.4 + 0.4 * u : 2 + 0.5 * u,
+        a: cls === 0 ? 0.3 + 0.3 * u : cls === 1 ? 0.55 + 0.3 * u : 0.92 + 0.08 * u,
+        c: v < 0.24 ? 0 : v < 0.86 ? 1 : 2,
+        ph: sh(i, j, k + 6) * TAU, f: 0.35 + 0.9 * sh(i, j, k + 7), deep: sh(i, j, k + 8) < 0.2,
+      });
+    };
+    for (let j = 0, rows = Math.ceil(h / cell); j < rows; j++) for (let i = 0, cols = Math.ceil(w / cell); i < cols; i++) {
+      let band = 0;
+      if (milky) { const ac = (((i + 0.5) * cell / h - 0.55 * asp) * -0.55 + (0.5 - (j + 0.5) * cell / h)) / 1.1413; band = Math.exp(-ac * ac * 9); }
+      if (sh(i, j, 0) < 0.56 + 0.3 * band) put(i, j, 10, false);
+      if (band > 0.3 && sh(i, j, 20) < band * 0.75) put(i, j, 30, true);
+    }
+    return L;
+  }
+  // Round 46 — the lights keep off the words: one that hangs over a button, an event or a line of
+  // text goes down to a glimmer (on letters a point of light reads as a speck of dirt). Looked up
+  // a few at a time, all of them within a few seconds.
+  const WORDS = 'button, a, input, textarea, select, [role="button"], .ev, .event, .chip, .glass .icon';
+  function overWords(x, y) {
+    const e = document.elementFromPoint(x, y);
+    if (!e || e === document.body || e === root) return false;
+    const c = e.closest(WORDS);
+    let own = false;
+    for (let n = e.firstChild; n; n = n.nextSibling) if (n.nodeType === 3 && n.data.trim()) { own = true; break; }
+    const t = c || (own ? e : null);
+    if (!t) return false;
+    const b = t.getBoundingClientRect();
+    return b.width < 420 && b.height < 420;
+  }
   function starsFront(dt) {
-    inFront((st, X0, Y0, w, h, A, share) => {
-      if (cfg.front !== false && sprites.star) {
-        const want = Math.min(140, Math.round(((w * h) / 16000) * K.dens * share));
-        const L = st.stars || (st.stars = []);
-        while (L.length < want) L.push({ x: Math.random() * w, y: Math.random() * h, r: rnd(0.5, 1.3) * (Math.random() < 0.12 ? 1.8 : 1), ph: Math.random() * TAU, f: rnd(0.6, 2.2), a: rnd(0.35, 0.9) });
-        if (L.length > want) L.length = want;
+    inFront((st, X0, Y0, w, h, A) => {
+      // (Once, over the whole window: the ceiling is one, the same over a panel as beside it.)
+      if (st !== winState) return;
+      if (cfg.front !== false && sprites.pts.length) {
+        const L = starsSet(st, w, h), P = sprites.pts, sz = Math.sqrt(K.size), tw = K.tw;
         ctx.globalCompositeOperation = C.comp;
-        const sz = Math.sqrt(K.size);
-        for (const q of L) {
-          q.x += dt * 1.2 * K.spd; if (q.x > w + 4) q.x -= w + 8;
-          q.ph += dt * q.f * (0.6 + K.tw);
-          const tw = 1 - 0.55 * K.tw * (0.5 + 0.5 * Math.sin(q.ph)) * (0.5 + 0.5 * Math.sin(q.ph * 0.37 + 1));
-          ctx.globalAlpha = clamp(q.a * tw * A * (dark ? 1 : 0.75), 0, 1);
-          const r = q.r * 3 * sz;
-          ctx.drawImage(sprites.star, X0 + q.x - r, Y0 + q.y - r, r * 2, r * 2);
+        // The wave: a band of light some 300 px wide, slanted, crossing in ~9 s, then a pause.
+        const span = w + h * 0.5 + 700, wp = ((rt * 0.055) % 1.7) * span - 350, wk = 0.3 * Math.min(1, tw);
+        // The pointer's light: full while it moves, fading out over 2.5 s once it rests.
+        const idle = performance.now() - ptr.t, pk = idle < 900 ? 1 : clamp(1 - (idle - 900) / 2500, 0, 1);
+        const px = ptr.x - X0, py = ptr.y - Y0, PR = 170 * sz, PR2 = PR * PR;
+        const pulse = st.pulse || (st.pulse = []);
+        while (pulse.length && rt - pulse[0].t0 > 1.9) pulse.shift();
+        const day = dark ? 1 : 0.9;
+        for (let c = Math.min(14, L.length); c > 0; c--) { st.look = ((st.look || 0) + 1) % L.length; const q = L[st.look]; q.keep = overWords(X0 + q.x, Y0 + q.y) ? 0.22 : 1; }
+        for (let n = 0; n < L.length; n++) {
+          const q = L[n];
+          if (q.on === undefined) { q.on = 1; q.keep = 1; }
+          if (q.on !== q.keep) q.on += clamp(q.keep - q.on, -dt * 2, dt * 2);
+          let b = q.a;
+          if (tw > 0) {
+            const s1 = 0.5 + 0.5 * Math.sin(q.ph + rt * q.f * (q.deep ? 0.8 : 2.2));
+            b *= 1 - (q.deep ? 0.62 * s1 * s1 : 0.14 * s1) * Math.min(1.4, tw);
+            const d = q.x + q.y * 0.5 - wp;
+            if (d > -300 && d < 300) { const g = 1 - (d * d) / 90000; b *= 1 + wk * g * g; }
+          }
+          let grow = 1;
+          if (pk > 0) {
+            const dx = q.x - px, dy = q.y - py, d2 = dx * dx + dy * dy;
+            if (d2 < PR2) { const g = 1 - d2 / PR2; b *= 1 + 1.1 * pk * g * g; grow += 0.3 * pk * g * g; }
+          }
+          for (let m = 0; m < pulse.length; m++) {
+            const u = pulse[m], age = rt - u.t0, d = Math.hypot(q.x - u.x, q.y - u.y) - age * 420;
+            if (d > -70 && d < 70) { const g = (1 - (d * d) / 4900) * (1 - age / 1.9); b *= 1 + 2.2 * g; grow += 0.35 * g; }
+          }
+          const al = b * A * day * q.on;
+          if (al < 0.02) continue;
+          const r = q.r * 2.7 * sz * grow, x = X0 + q.x, y = Y0 + q.y;
+          if (q.cls > 1) {
+            const hr = r * (q.cls === 3 ? 3.4 : 2.6);
+            ctx.globalAlpha = clamp(al * (q.cls === 3 ? 0.2 : 0.13), 0, 1);
+            ctx.drawImage(sprites.halo, x - hr, y - hr, hr * 2, hr * 2);
+          }
+          ctx.globalAlpha = al > 1 ? 1 : al;
+          ctx.drawImage(P[q.c % P.length], x - r, y - r, r * 2, r * 2);
         }
         ctx.globalAlpha = 1;
-      } else if (st.stars) st.stars.length = 0;
-      if (cfg.meteors !== false) meteors(st, dt, X0, Y0, w, h, A, share);
+      } else if (st.stars) { st.stars = null; st.starKey = ''; }
+      if (cfg.meteors !== false) meteors(st, dt, X0, Y0, w, h, A, 1);
       else if (st.met) st.met.length = 0;
     });
   }
@@ -2099,12 +2201,13 @@ void main(){
         a = Math.atan2(y - ry, x - rx) + rnd(-0.05, 0.05);
       } else {
         const right = Math.random() < 0.5;
-        x = rnd(0.12, 0.88) * w; y = rnd(0.03, 0.4) * h;
-        a = (right ? 0 : Math.PI) + (right ? 1 : -1) * rnd(0.3, 0.75);
+        x = rnd(0.1, 0.9) * w; y = rnd(0.03, 0.45) * h;
+        a = (right ? 0 : Math.PI) + (right ? 1 : -1) * rnd(0.22, 0.5);
       }
-      const v = rnd(700, 1250) * (0.6 + 0.4 * K.spd) * Math.sqrt(Math.min(1.5, Math.max(w, h) / 1200));
-      M.push({ x, y, vx: Math.cos(a) * v, vy: Math.sin(a) * v, t: 0, life: rnd(0.45, 0.9) * (shower ? 0.75 : 1), len: rnd(130, 260) * sz * (shower ? 0.7 : 1) * Math.min(1, Math.max(w, h) / 900), w: rnd(1.5, 2.3) * sz });
-      st.next = rt + (shower ? rnd(0.25, 1.3) : rnd(4.5, 14)) / K.fl / share;
+      // (Round 46: a fine line drawn across the ceiling and gone, not a firework.)
+      const v = rnd(620, 980) * (0.6 + 0.4 * K.spd) * Math.sqrt(Math.min(1.5, Math.max(w, h) / 1200));
+      M.push({ x, y, vx: Math.cos(a) * v, vy: Math.sin(a) * v, t: 0, life: rnd(0.7, 1.15) * (shower ? 0.7 : 1), len: rnd(220, 400) * sz * (shower ? 0.6 : 1) * Math.min(1, Math.max(w, h) / 900), w: rnd(0.9, 1.4) * sz });
+      st.next = rt + (shower ? rnd(0.25, 1.3) : rnd(7, 18)) / K.fl / share;
     }
     if (!M.length) return;
     ctx.globalCompositeOperation = C.comp;
@@ -2119,15 +2222,15 @@ void main(){
       const hx = X0 + m.x, hy = Y0 + m.y, tx = hx - (m.vx / sp) * L, ty = hy - (m.vy / sp) * L;
       const g = ctx.createLinearGradient(hx, hy, tx, ty);
       g.addColorStop(0, rgba(C.meteor, clamp(0.95 * e * A, 0, 1)));
-      g.addColorStop(0.3, rgba(C.meteor, clamp(0.5 * e * A, 0, 1)));
+      g.addColorStop(0.12, rgba(C.meteor, clamp(0.42 * e * A, 0, 1)));
       g.addColorStop(1, rgba(C.meteor, 0));
       ctx.strokeStyle = g;
       ctx.lineWidth = m.w;
       ctx.beginPath(); ctx.moveTo(hx, hy); ctx.lineTo(tx, ty); ctx.stroke();
-      if (sprites.glint) {
-        ctx.globalAlpha = clamp(e * A * (dark ? 0.85 : 0.7), 0, 1);
-        const r = 8 * m.w;
-        ctx.drawImage(sprites.glint, hx - r, hy - r, r * 2, r * 2);
+      if (sprites.pts.length) {
+        ctx.globalAlpha = clamp(e * A * (dark ? 0.95 : 0.7), 0, 1);
+        const r = 5 * m.w;
+        ctx.drawImage(sprites.pts[1 % sprites.pts.length], hx - r, hy - r, r * 2, r * 2);
         ctx.globalAlpha = 1;
       }
     }
@@ -2142,8 +2245,10 @@ void main(){
     const ss = (a, b, v) => { const t = clamp((v - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); };
     const pat = ss(0.36 * asp, 0.28 * asp, Math.abs(qx)) * ss(0.44, 0.34, Math.abs(qy));
     if (pat <= 0) return 0;
-    const sl = ((((qy + (px - 0.62 * asp) * (0.16 + 0.22 * K.wind)) * 9) / K.size + 0.25) % 1 + 1) % 1;
-    return pat * ss(0.1, 0.2, sl) * ss(0.66, 0.56, sl);
+    const t = T % 3600, sw = 0.018 * Math.sin(t * 0.21) + 0.008 * Math.sin(t * 0.57 + 1.3);
+    const sl = ((((qy + (px - 0.62 * asp) * (0.16 + 0.22 * K.wind)) * 9) / K.size + 0.25 + sw) % 1 + 1) % 1;
+    const fd = clamp(0.5 - qy * 1.05 - (qx * 0.5) / asp, 0, 1), e = 0.035 + 0.1 * fd;
+    return pat * ss(0.15 - e, 0.15 + e, sl) * ss(0.61 + e, 0.61 - e, sl) * (1 - 0.4 * fd);
   }
   // Noir along a panel: its glass lit from the side the light comes from (high on the right),
   // dark on the far side; the rim brightest where a bar of light crosses it.
@@ -2263,17 +2368,17 @@ void main(){
   // corners over half a minute. Settings' little stage gets both within seconds (a preview).
   const DS = 3;
   const ease = (x) => x * x * (3 - 2 * x);
-  const snowH = () => 10 * Math.sqrt(K.size) * K.dh;
-  // How high snow may pile on a panel's top: up to the panel above it (or the window's top), so a
-  // drift never covers the bottom of the toolbar (on the little stage's small panels, less).
+  const snowH = () => 15 * Math.sqrt(K.size) * K.dh;
+  // How high snow may pile on a panel's top: up to the window's top, or the panel above it and a
+  // touch over its edge (Round 47: 4 px, so the heaps show; the toolbar's buttons stay clear).
   function roomAbove(p) {
-    let room = p.box ? 8 : p.y;
+    let room = p.box ? 8 : p.y, over = -1.5;
     for (const q of panels) {
       if (q === p || q.box !== p.box || !(q.w > 0) || q.x + q.w <= p.x + p.rr || q.x >= p.x + p.w - p.rr) continue;
       const b = q.y + q.h;
-      if (b <= p.y + 2 && p.y - b < room) room = p.y - b;
+      if (b <= p.y + 2 && p.y - b < room) { room = p.y - b; if (!p.box) over = 4; }
     }
-    return Math.max(3, room - 1.5);
+    return Math.max(3, room + over);
   }
   function driftOf(p, s) {
     const n = Math.max(2, Math.ceil(p.w / DS) + 1);
@@ -2289,10 +2394,13 @@ void main(){
       for (let k = 0, m = Math.ceil((n * DS) / step) + 2; k < m; k++) kn.push(Math.random());
       return (i) => { const u = (i * DS) / step, k = Math.floor(u); return kn[k] + (kn[k + 1] - kn[k]) * ease(u - k); };
     };
-    const big = noise(46), small = noise(17), hang = noise(29), ov = new Float32Array(n), nb = new Float32Array(n), ns = new Float32Array(n);
+    // (Round 47: long dunes under the mounds; a second, further drift behind, for depth.)
+    const big = noise(46), dune = noise(170), small = noise(17), hang = noise(29), far = noise(64);
+    const ov = new Float32Array(n), nb = new Float32Array(n), ns = new Float32Array(n), bk = new Float32Array(n);
     for (let i = 0; i < n; i++) {
-      nb[i] = big(i); ns[i] = small(i);
-      ov[i] = 0.2 + 0.3 * hang(i);
+      nb[i] = 0.5 * big(i) + 0.5 * dune(i); ns[i] = small(i);
+      ov[i] = 0.4 + 0.75 * hang(i) * hang(i);
+      bk[i] = 0.7 + 0.6 * far(i);
     }
     // Icicles in little groups of one to three, 26–70 px apart, the middle one of a group the
     // longest (where the snow lies flat: see `icicles`).
@@ -2306,7 +2414,7 @@ void main(){
     }
     const gls = [];
     for (let i = 0, m = Math.max(1, Math.round(n / 24)); i < m; i++) gls.push({ i: (Math.random() * n) | 0, ph: Math.random() * TAU, w: rnd(0.5, 1.4) });
-    return (s.dr = { n, h, tg, ov, nb, ns, ic, gls, bx: new Float32Array(n), tp: new Float32Array(n), lump: -1, cv: d && d.cv, hc: new Float32Array(0) });
+    return (s.dr = { n, h, tg, ov, bk, nb, ns, ic, gls, bx: new Float32Array(n), tp: new Float32Array(n), lump: -1, cv: d && d.cv, hc: new Float32Array(0) });
   }
   // Where the top edge is under each sample, and how much of the snow its slope holds there
   // (none on the steep part of a rounded corner).
@@ -2322,9 +2430,11 @@ void main(){
   function addSnow(d, i, amt) {
     for (let j = -2; j <= 2; j++) {
       const k = i + j;
-      if (k >= 0 && k < d.n) d.h[k] = Math.min(d.cap || 0, d.h[k] + amt * [0.25, 0.6, 1, 0.6, 0.25][j + 2]);
+      if (k >= 0 && k < d.n) d.h[k] = Math.max(d.h[k], Math.min((d.cap || 0) * (d.up ? d.up[k] : 1), d.h[k] + amt * [0.25, 0.6, 1, 0.6, 0.25][j + 2]));
     }
   }
+  // How far the snow hangs over the panel's front edge at a sample; never onto its first words.
+  const overhang = (p, d, i) => 0.6 + Math.min(d.h[i] * d.ov[i] * clamp(K.dh, 0.4, 2), Math.max(2, (p.tclear === undefined ? 14 : p.tclear) - 4));
   // Round 44 — the snow on a panel that moved or changed size (see `follow`): most of it falls off
   // in clumps.
   function spill(p, s, o) {
@@ -2344,24 +2454,30 @@ void main(){
     if (cfg.edges) {
       const d = driftOf(p, s);
       topAt(p, d);
-      // Most of its shape in half a minute (on the little stage in a few seconds), then slowly
-      // more over the next few minutes.
+      // Round 47 — a first cover within seconds, then it visibly piles up for some three minutes
+      // more, fed by the flakes that land (each a small heap that settles sideways).
       s.age = (s.age || 0) + dt * K.spd * K.dr;
       // Its shape (Lumps: 0 lies flat and even, 200 % in soft heaps).
       if (d.lump !== K.lump) {
         d.lump = K.lump;
         const L = Math.min(1.4, K.lump);
-        for (let i = 0; i < d.n; i++) d.tg[i] = clamp(1 - 0.65 * L * (1 - d.nb[i]) + 0.16 * L * (d.ns[i] - 0.5), 0.25, 1);
+        for (let i = 0; i < d.n; i++) d.tg[i] = clamp(1 - 0.9 * L * (1 - d.nb[i]) + 0.16 * L * (d.ns[i] - 0.5), 0.22, 1);
       }
-      const Hm = Math.min(snowH(), roomAbove(p)) * (quick ? 1 : 0.78 + 0.22 * ease(Math.min(1, s.age / 240))), h = d.h, n = d.n;
-      const g = 1 - Math.exp(-dt * (quick ? 0.6 : 0.09) * K.dr * (0.35 + 0.65 * Math.min(1.5, K.dens0)));
+      const Hm = p.floor ? p.floor : Math.min(snowH(), roomAbove(p)), h = d.h, n = d.n;
+      const grown = quick ? 1 : 0.4 + 0.6 * Math.pow(Math.min(1, s.age / 200), 0.8);
+      const g = 1 - Math.exp(-dt * (quick ? 0.6 : 0.3) * K.dr * (0.35 + 0.65 * Math.min(1.5, K.dens0)));
       if (g > 0) {
-        d.cap = Hm * 1.25;
-        for (let i = 0; i < n; i++) h[i] += (d.tg[i] * Hm - h[i]) * g;
-        const k = Math.min(0.25, dt * 6) * 0.5;
+        d.cap = Hm;
+        for (let i = 0; i < n; i++) {
+          const to = d.tg[i] * Hm * (d.up ? d.up[i] : 1), low = to * grown;
+          // (Up at that pace; what flakes heaped over its shape settles slowly.)
+          h[i] += h[i] < low ? (low - h[i]) * g : h[i] > to ? (to - h[i]) * g * 0.12 : 0;
+        }
+        const k = Math.min(0.25, dt * 1.2) * 0.5;
         let prev = h[0];
         for (let i = 1; i < n - 1; i++) { const c = h[i]; h[i] = c + k * (prev + h[i + 1] - 2 * c); prev = c; }
       }
+      if (p.floor) { drawDrift(p, d, A); if (tops) tops.push({ p, s }); return; }
       frost(p, s, dt, A, quick);
       drawDrift(p, d, A);
       if (cfg.icicles) icicles(p, s, d, dt, A, quick);
@@ -2370,8 +2486,22 @@ void main(){
     if (s.spill.length) clumps(s.spill, dt, A);
     if (cfg.garland && p.gar) garland(p, s, A);
   }
+  // Round 47 — snow on the window's floor: a low bank along its bottom edge, deeper towards the
+  // corners, behind everything that opens over the app.
+  const floorState = { spill: [] };
+  function floorSnow(dt, A, tops) {
+    const s = floorState, Hf = clamp(H * 0.016, 8, 13) * Math.sqrt(K.size) * K.dh;
+    const p = { x: -6, y: H, w: W + 12, h: 40, rr: 0, floor: Hf, tclear: 14 };
+    const d = driftOf(p, s);
+    if (!d.up) {
+      d.up = new Float32Array(d.n);
+      const far = clamp(W * 0.07, 34, 110);
+      for (let i = 0; i < d.n; i++) { const e = Math.min(i, d.n - 1 - i) * DS; d.up[i] = 0.75 + 1.15 * Math.exp(-Math.pow(e / far, 1.4)); }
+    }
+    snow(p, s, dt, A, tops);
+  }
   function drawDrift(p, d, A) {
-    const n = d.n, h = d.h, bx = d.bx, tp = d.tp, ov = d.ov;
+    const n = d.n, h = d.h, bx = d.bx, tp = d.tp;
     let i0 = 0, i1 = n - 1, top = 0;
     while (i0 < n && !(tp[i0] > 0)) i0++;
     while (i1 > i0 && !(tp[i1] > 0)) i1--;
@@ -2381,15 +2511,16 @@ void main(){
     const X = (i) => Math.min(p.x + i * DS, p.x + p.w);
     // Under the crest the snow hangs a little over the panel's front edge (lumpy, like a
     // cornice), which is what makes it read as a soft cap sitting on the glass, not a line.
-    const dh = clamp(K.dh, 0.4, 2), lo = (i) => bx[i] + (0.6 + h[i] * ov[i] * dh) * tp[i];
-    const ovm = top * 0.6 * dh + 0.6;
+    const lo = (i) => bx[i] + overhang(p, d, i) * tp[i];
+    const ovm = top * 1.15 * clamp(K.dh, 0.4, 2) + 0.6;
     // Energy: the drift is drawn into a picture of its own, and that is drawn each frame; the
     // picture is made again only when the snow has changed by a quarter of a pixel somewhere
     // (it grows slowly, a flake lands), the panel moved, or the colours or depth changed.
-    const ox = p.x - 4, oy = Math.floor(p.y - top - 4), cw = p.w + 8, ch = Math.ceil(p.y + ovm + 6 - oy);
-    const key = ox + ',' + oy + ',' + cw + ',' + ch + ',' + p.rr + ',' + dpr;
+    const ox = p.x - 4, oy = Math.floor((p.y - top * 1.3 - 4) / 4) * 4, cw = p.w + 8, ch = Math.ceil((p.y + ovm + 6 - oy) / 4) * 4;
+    // (Round 47: the crest's own height is no reason by itself: see the pace below.)
+    const key = ox + ',' + p.y + ',' + cw + ',' + p.rr + ',' + dpr;
     let stale = !d.cv || d.key !== key || d.pal !== C || d.hc.length !== n;
-    if (!stale) for (let i = i0; i <= i1; i++) if (Math.abs(h[i] - d.hc[i]) > 0.25) { stale = true; break; }
+    if (!stale && rt - d.at > 0.12) for (let i = i0; i <= i1; i++) if (Math.abs(h[i] - d.hc[i]) > 0.25) { stale = true; break; }
     if (stale) {
       if (!d.cv) d.cv = document.createElement('canvas');
       const W2 = Math.ceil(cw * dpr), H2 = Math.ceil(ch * dpr);
@@ -2409,6 +2540,14 @@ void main(){
         for (let i = i0; i <= i1; i++) g.lineTo(X(i), lo(i));
       };
       g.lineJoin = 'round'; g.lineCap = 'round';
+      // Round 47 — the drift behind: a little higher here and there, in the shade.
+      g.beginPath();
+      g.moveTo(X(i0), bx[i0]);
+      for (let i = i0; i <= i1; i++) g.lineTo(X(i), bx[i] - h[i] * tp[i] * d.bk[i]);
+      g.lineTo(X(i1), bx[i1]);
+      g.closePath();
+      g.fillStyle = rgba(mix(C.shade, C.snow, dark ? 0.15 : 0.4), 1);
+      g.fill();
       // Its soft shadow on the glass under it (in the light also a fine slate line round it,
       // so white snow shows on white glass).
       under();
@@ -2432,17 +2571,27 @@ void main(){
       gr.addColorStop(1, rgba(C.shade, 1));
       g.fillStyle = gr;
       g.fill();
+      // Round 47 — volume: a cool shade along the lower side, and in the hollows between heaps.
+      g.save();
+      g.clip();
+      under();
+      for (const [w, a] of [[7, 0.22], [3.5, 0.34]]) { g.strokeStyle = rgba(mix(C.shade, [70, 96, 150], 0.45), a); g.lineWidth = w; g.stroke(); }
+      for (let i = i0 + 3; i <= i1 - 3; i += 2) {
+        const sl = (h[i + 3] - h[i - 3]) / (6 * DS);
+        if (sl > 0.02) { g.fillStyle = rgba(C.shade, Math.min(0.45, sl * 1.6)); g.fillRect(X(i) - DS, bx[i] - h[i] * tp[i], DS * 2, h[i] * 0.75 + 1); }
+      }
+      g.restore();
       // Its crest catches the light.
       crest();
       g.strokeStyle = rgba(C.crest, dark ? 0.7 : 0.95); g.lineWidth = 0.9;
       g.stroke();
-      d.key = key; d.pal = C;
+      d.key = key; d.pal = C; d.at = rt; d.ox = ox; d.oy = oy; d.cw = W2 / dpr; d.ch = H2 / dpr;
       if (d.hc.length !== n) d.hc = new Float32Array(n);
       d.hc.set(h);
     }
     ctx.globalCompositeOperation = 'source-over';
     ctx.globalAlpha = clamp(A, 0, 1);
-    ctx.drawImage(d.cv, ox, oy, cw, ch);
+    ctx.drawImage(d.cv, d.ox, d.oy, d.cw, d.ch);
     ctx.globalAlpha = 1;
     // Glints now and then, in the dark.
     if (dark) {
@@ -2477,7 +2626,7 @@ void main(){
     for (const q of d.ic) {
       const i = q.i;
       if (i < 0 || i >= d.n || !(d.tp[i] > 0.85) || d.h[i] < 1.5) continue;
-      const x = X(i), y = d.bx[i] + (0.6 + d.h[i] * d.ov[i] * clamp(K.dh, 0.4, 2)) * d.tp[i] - 1.2;
+      const x = X(i), y = d.bx[i] + overhang(p, d, i) * d.tp[i] - 1.2;
       const l = q.L * Lm * k, w = q.w * sz * (0.6 + 0.4 * k);
       if (l < 1 || !sprites.icicle) continue;
       ctx.globalAlpha = clamp(A * 1.1, 0, 1);
@@ -2689,7 +2838,7 @@ void main(){
             if (i < 0 || i >= d.n || !(d.tp[i] > 0.3)) continue;
             const yl = d.bx[i] - d.h[i] * d.tp[i] - Y0;
             if (y0 < yl && f.y >= yl) {
-              if (Math.random() < 0.2 + 0.3 * f.z) { addSnow(d, i, (0.5 + 0.7 * f.z) * sz); gone = true; }
+              if (Math.random() < 0.45 + 0.45 * f.z) { addSnow(d, i, (0.6 + 0.9 * f.z) * sz); gone = true; }
               break;
             }
           }
@@ -2792,16 +2941,15 @@ void main(){
       }
     }
     else if (kind === 'stars') {
-      // Round 45 — a star born where it was pressed: a flare that turns as it fades, stardust
-      // thrown out that slows, twinkles and goes out, and a shooting star or two off it.
-      bursts.push({ k: 'sflare', x, y, t: 0, life: 0.9, r: 30 * L, rot: Math.random() });
-      for (let i = 0, m = n(16); i < m; i++) {
-        const a = Math.random() * TAU, v = rnd(40, 170) * Math.sqrt(S) * C;
-        bursts.push({ k: 'sdust', x, y, vx: Math.cos(a) * v, vy: Math.sin(a) * v, t: 0, life: rnd(0.7, 1.5), r: rnd(1.2, 2.6) * Math.sqrt(S) * rC, ph: Math.random() * TAU });
-      }
-      for (let i = 0, m = Math.random() < 0.5 ? 1 : 2; i < m; i++) {
-        const a = rnd(0, TAU), v = rnd(380, 560) * rC;
-        bursts.push({ k: 'smet', x, y, vx: Math.cos(a) * v, vy: Math.sin(a) * v, t: 0, life: rnd(0.35, 0.55), len: rnd(50, 90) * L });
+      // Round 46 — a press lights a star there for a moment, and a ring of light runs out from
+      // it through the ceiling's stars (starsFront, `pulse`); now and then a shooting star leaves.
+      bursts.push({ k: 'sflare', x, y, t: 0, life: 1.3, r: 26 * L });
+      const pu = winState.pulse || (winState.pulse = []);
+      if (pu.length > 2) pu.shift();
+      pu.push({ x, y, t0: rt });
+      if (Math.random() < 0.4) {
+        const a = rnd(0, TAU), v = rnd(420, 600) * rC;
+        bursts.push({ k: 'smet', x, y, vx: Math.cos(a) * v, vy: Math.sin(a) * v, t: 0, life: rnd(0.5, 0.75), len: rnd(90, 150) * L });
       }
     } else if (kind === 'noir') {
       // Round 45 — a press: a flash bulb's pop (a white burst, gone at once), and a curl of
@@ -2952,13 +3100,15 @@ void main(){
         }
         case 'sflare': {
           ctx.globalCompositeOperation = C.comp;
-          const e = Math.min(1, k * 10) * Math.pow(1 - k, 1.5);
-          ctx.globalAlpha = clamp(e * 0.6 * A, 0, 1);
-          const g = b.r * 1.6 * (0.7 + 0.3 * k);
+          const e = Math.min(1, k * 9) * Math.pow(1 - k, 1.8);
+          ctx.globalAlpha = clamp(e * 0.45 * A, 0, 1);
+          const g = b.r * 1.5 * (0.75 + 0.25 * k);
           ctx.drawImage(sprites.glow, b.x - g, b.y - g, g * 2, g * 2);
-          ctx.globalAlpha = clamp(e * A, 0, 1);
-          const r = b.r * (0.6 + 0.6 * Math.sqrt(k));
-          blit(sprites.glint, b.x, b.y, r, r, b.rot + k * 1.2);
+          if (sprites.pts.length) {
+            ctx.globalAlpha = clamp(e * A, 0, 1);
+            const r = b.r * 0.42;
+            ctx.drawImage(sprites.pts[1 % sprites.pts.length], b.x - r, b.y - r, r * 2, r * 2);
+          }
           ctx.globalAlpha = 1;
           break;
         }
@@ -2980,7 +3130,7 @@ void main(){
           const e = Math.min(1, k * 8) * (1 - k), sp = Math.hypot(b.vx, b.vy) || 1, Lm = b.len * Math.min(1, k * 3);
           const g = ctx.createLinearGradient(b.x, b.y, b.x - (b.vx / sp) * Lm, b.y - (b.vy / sp) * Lm);
           g.addColorStop(0, rgba(C.meteor, clamp(0.9 * e * A, 0, 1))); g.addColorStop(1, rgba(C.meteor, 0));
-          ctx.strokeStyle = g; ctx.lineWidth = 1.3; ctx.lineCap = 'round';
+          ctx.strokeStyle = g; ctx.lineWidth = 1.1; ctx.lineCap = 'round';
           ctx.beginPath(); ctx.moveTo(b.x, b.y); ctx.lineTo(b.x - (b.vx / sp) * Lm, b.y - (b.vy / sp) * Lm); ctx.stroke();
           break;
         }
@@ -3445,6 +3595,7 @@ void main(){
       let zTop = -Infinity;
       // (Round 39: the open sheet's share, eased; see `ms`.)
       const me = ms * ms * (3 - 2 * ms), under = 1 - (mSet ? 1 : 0.65) * me;
+      if (kind === 'snow' && cfg.edges) { const A = K.str * (mz >= 0 ? under : 1); if (A > 0.003) floorSnow(dt, A, tops); }
       for (const p of panels) {
         if (!p.el.isConnected) continue;
         const live = p.el.__sbFx;

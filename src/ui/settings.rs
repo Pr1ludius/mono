@@ -43,9 +43,16 @@ impl Tab {
         Tab::Data,
         Tab::About,
     ];
-    /// The last tab of each group in the list (a small gap follows): how Mono looks, the
-    /// calendar itself, your data.
-    const GROUP_ENDS: [Tab; 2] = [Tab::Effects, Tab::Notify];
+    /// The name above a group of tabs, said before its first one (Round 48; it was a bare gap):
+    /// how Mono looks, the calendar itself, your data. General stands on its own.
+    fn group(self, t: &'static crate::i18n::Tr) -> Option<&'static str> {
+        match self {
+            Tab::Appearance => Some(t.set_group_look),
+            Tab::Calendar => Some(t.set_group_plan),
+            Tab::Data => Some("Mono"),
+            _ => None,
+        }
+    }
     /// Where tab `t` is in `ALL`.
     const fn pos(t: Tab) -> usize {
         let mut i = 0;
@@ -528,6 +535,9 @@ fn SettingsBody() -> Element {
                     onmounted: move |_| { document::eval(TABS_JS); },
                     div { class: "set-tabs",
                         for tb in Tab::ALL {
+                            if let Some(g) = tb.group(t) {
+                                div { key: "gap-{Tab::pos(tb)}", class: "set-tab-gap", span { "{g}" } }
+                            }
                             button {
                                 key: "{Tab::pos(tb)}",
                                 class: if tb == cur && !searching { "set-tab on" } else { "set-tab" },
@@ -537,9 +547,6 @@ fn SettingsBody() -> Element {
                                 },
                                 span { class: "set-tab-ic {tb.tint()}", Icon { i: tb.icon(), size: 14.0 } }
                                 span { class: "set-tab-name", "{tb.label(t)}" }
-                            }
-                            if Tab::GROUP_ENDS.contains(&tb) {
-                                div { key: "gap-{Tab::pos(tb)}", class: "set-tab-gap" }
                             }
                         }
                     }
@@ -565,6 +572,7 @@ fn SettingsBody() -> Element {
                         search::SearchResults { query: query(), sel, onpick: move |n: usize| pick(n) }
                     }
                 } else {
+                    SectionNav { key: "nav-{Tab::pos(cur)}" }
                     div { class: "set-content", key: "{Tab::pos(cur)}",
                         match cur {
                             Tab::General => rsx! { GeneralTab {} },
@@ -584,6 +592,84 @@ fn SettingsBody() -> Element {
         }
     }
 }
+
+/// Round 48 — what is on the open page, as a row of names under its title: a click glides to
+/// that part, and the one being read is lit. Taken from the page's own section titles, so it
+/// always says what is there (the Effects page changes with the effect). Nothing for a page
+/// with fewer than three.
+#[component]
+fn SectionNav() -> Element {
+    let mut names = use_signal(Vec::<String>::new);
+    let mut on = use_signal(|| 0usize);
+    use_effect(move || {
+        spawn(async move {
+            let mut ev = document::eval(SECTIONS_JS);
+            while let Ok((n, i)) = ev.recv::<(Vec<String>, usize)>().await {
+                if *names.peek() != n {
+                    names.set(n);
+                }
+                if *on.peek() != i {
+                    on.set(i);
+                }
+            }
+        });
+    });
+    if names.read().len() < 3 {
+        return rsx! {};
+    }
+    rsx! {
+        div { class: "set-secs", role: "navigation",
+            for (i, n) in names().into_iter().enumerate() {
+                button {
+                    key: "{i}",
+                    class: if i == on() { "set-sec on" } else { "set-sec" },
+                    onclick: move |_| { document::eval(&format!("window.__monoSec && window.__monoSec({i});")); },
+                    "{n}"
+                }
+            }
+        }
+    }
+}
+
+const SECTIONS_JS: &str = r#"
+  const box = document.querySelector('.settings .set-content');
+  if (!box) return;
+  const heads = () => [...box.querySelectorAll('.set-section-title')].filter((h) => h.offsetParent && h.textContent.trim());
+  let raf = 0, last = '', pin = -1, pinT = 0;
+  const send = () => {
+    raf = 0;
+    if (!box.isConnected) { mo.disconnect(); return; }
+    const hs = heads(), top = box.getBoundingClientRect().top + 60;
+    let i = 0;
+    hs.forEach((h, k) => { if (h.getBoundingClientRect().top <= top) i = k; });
+    // (At the very end the last part may never reach the top.)
+    if (hs.length && box.scrollTop > 4 && box.scrollTop + box.clientHeight >= box.scrollHeight - 2) i = hs.length - 1;
+    if (pin >= 0) i = Math.min(pin, hs.length - 1);
+    const msg = [hs.map((h) => h.textContent.trim()), Math.max(0, i)], key = JSON.stringify(msg);
+    if (key === last) return;
+    last = key;
+    dioxus.send(msg);
+    requestAnimationFrame(() => requestAnimationFrame(() => {
+      const n = document.querySelector('.set-secs'), b = n && n.querySelector('.on');
+      if (b) n.scrollTo({ left: b.offsetLeft - (n.clientWidth - b.offsetWidth) / 2, behavior: 'smooth' });
+    }));
+  };
+  const ask = () => { if (!raf) raf = requestAnimationFrame(send); };
+  const mo = new MutationObserver(ask);
+  mo.observe(box, { childList: true, subtree: true });
+  box.addEventListener('scroll', ask, { passive: true });
+  for (const k of ['wheel', 'touchmove']) box.addEventListener(k, () => { pin = -1; }, { passive: true });
+  window.__monoSec = (i) => {
+    const h = heads()[i];
+    if (!h) return;
+    pin = i; clearTimeout(pinT); pinT = setTimeout(() => { pin = -1; }, 900);
+    const calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
+    box.scrollTo({ top: i ? box.scrollTop + h.getBoundingClientRect().top - box.getBoundingClientRect().top - 14 : 0, behavior: calm ? 'auto' : 'smooth' });
+    ask();
+  };
+  send();
+  await new Promise(() => {});
+"#;
 
 /// One settings row: a tinted icon, a title with an optional description, the control on the right.
 /// `sid` is the row's id for Settings search (see `settings_search::INDEX`).
@@ -987,25 +1073,44 @@ fn NotifyTab() -> Element {
 fn AppearanceTab() -> Element {
     let app = use_app();
     let t = app.t();
-    let theme = app.data.read().settings.theme;
-    let cards = [(Theme::Light, t.theme_light, "light"), (Theme::Dark, t.theme_dark, "dark"), (Theme::System, t.theme_system, "system")];
+    let (theme, day_night) = {
+        let d = app.data.read();
+        (d.settings.theme, d.settings.day_night)
+    };
+    // (None: "Day and night", Round 48.)
+    let cards = [
+        (Some(Theme::Light), t.theme_light, "light"),
+        (Some(Theme::Dark), t.theme_dark, "dark"),
+        (Some(Theme::System), t.theme_system, "system"),
+        (None, t.theme_day_night, "daynight"),
+    ];
+    let hint = if day_night { t.theme_day_night_hint } else { t.theme_auto_hint };
     rsx! {
         div { class: "set-section-title", "{t.theme}" }
         div { class: "set-card pad", "data-sid": "theme",
-            div { class: "theme-cards",
+            div { class: "theme-cards four",
                 for (th, label, cls) in cards {
                     button {
-                        class: if th == theme { "theme-card on" } else { "theme-card" },
+                        class: if th.map_or(day_night, |th| !day_night && th == theme) { "theme-card on" } else { "theme-card" },
                         onclick: move |e: MouseEvent| {
                             let p = e.client_coordinates();
-                            app.set_theme(th, Some((p.x, p.y)));
+                            match th {
+                                Some(th) => app.set_theme(th, Some((p.x, p.y))),
+                                None => app.set_day_night(Some((p.x, p.y))),
+                            }
                         },
-                        // Auto: the light window with its dark twin across the diagonal.
+                        // Auto: the light window with its dark twin across the diagonal; Day and
+                        // night: day passing into night, in Mono's blue and violet.
                         div { class: "theme-prev {cls}",
                             if cls == "system" {
                                 ThemeMini { cls: "light" }
                                 ThemeMini { cls: "dark" }
                                 span { class: "tp-seam" }
+                            } else if cls == "daynight" {
+                                ThemeMini { cls: "light" }
+                                ThemeMini { cls: "dark" }
+                                span { class: "tp-sun", Icon { i: I::Sun, size: 15.0 } }
+                                span { class: "tp-moon", Icon { i: I::Moon, size: 15.0 } }
                             } else {
                                 ThemeMini { cls }
                             }
@@ -1014,7 +1119,7 @@ fn AppearanceTab() -> Element {
                     }
                 }
             }
-            div { class: "theme-hint", "{t.theme_auto_hint}" }
+            div { class: "theme-hint", "{hint}" }
         }
         // Round 45.
         super::app_icon::AppIconSection {}

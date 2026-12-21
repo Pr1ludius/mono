@@ -209,7 +209,7 @@ pub fn WidgetRoot() -> Element {
     // Theme + language on <html>, like the main app.
     use_effect(move || {
         let d = data.read();
-        let theme = theme_name(d.settings.theme);
+        let theme = theme_name(d.settings.theme_now());
         let lang = d.settings.lang.code();
         let palette = d.settings.palette.attr();
         document::eval(&crate::palette_gen::style_js(&d.settings.custom_palettes));

@@ -8,7 +8,7 @@
   --sb-w: 276px;
   --radius: 22px;
   --ease: cubic-bezier(.32, .72, 0, 1);
-  --spring: cubic-bezier(.34, 1.36, .64, 1);
+  --spring: cubic-bezier(.3, 1.18, .4, 1);   /* (Round 47: a hint of overshoot, no bounce) */
   --font: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter", "Segoe UI", system-ui, sans-serif;
   --font-display: -apple-system, BlinkMacSystemFont, "SF Pro Display", "Inter", "Segoe UI", system-ui, sans-serif;
   /* Importance: the only colour in Mono — strict, slightly muted. */
@@ -364,6 +364,63 @@
   --p-9-l: #389375; --p-9-t-l: #1B5341;
   --p-10-l: #C55C46; --p-10-t-l: #723124;
   --p-11-l: #A76799; --p-11-t-l: #5F3857;
+}
+
+[data-palette="night"] {
+  --p-bg-d: #0B0B0D;
+  --p-fg-d: 238, 240, 244;
+  --p-ink-d: 238, 240, 244;
+  --p-glass-d: rgba(14, 14, 18, .6);
+  --p-accent-d: #2E8BFF;
+  --p-on-accent-d: #fff;
+  --p-now-d: #4C9BFF;
+  --p-primary-d: #2E8BFF;
+  --p-on-primary-d: #fff;
+  --p-ev-a-d: 30%;
+  --p-ev-base-d: #0E0E13;
+  --p-grid-d: #0B0B0E;
+  --p-blob1-d: rgba(46, 139, 255, .42);
+  --p-blob2-d: rgba(142, 100, 240, .46);
+  --p-blob3-d: rgba(94, 92, 230, .10);
+  --p-0-d: #4C9BFF; --p-0-t-d: #D6E7FF;
+  --p-1-d: #4FC58A; --p-1-t-d: #CFF2DF;
+  --p-2-d: #8583FF; --p-2-t-d: #DEDDFF;
+  --p-3-d: #E39A74; --p-3-t-d: #FBE0D3;
+  --p-4-d: #F2768C; --p-4-t-d: #FFD7DE;
+  --p-5-d: #A9AFBC; --p-5-t-d: #E4E7ED;
+  --p-6-d: #3FB9E8; --p-6-t-d: #CDEEFB;
+  --p-7-d: #CFC3A2; --p-7-t-d: #F0EAD9;
+  --p-8-d: #C9A283; --p-8-t-d: #F0DFD1;
+  --p-9-d: #35C4AE; --p-9-t-d: #C6F3EA;
+  --p-10-d: #F5796C; --p-10-t-d: #FFD8D3;
+  --p-11-d: #B07CF5; --p-11-t-d: #E9DAFF;
+  --p-bg-l: #EEF0F4;
+  --p-fg-l: 25, 25, 28;
+  --p-ink-l: 11, 11, 13;
+  --p-glass-l: rgba(250, 251, 252, .7);
+  --p-accent-l: #1570D1;
+  --p-on-accent-l: #fff;
+  --p-now-l: #1570D1;
+  --p-primary-l: #1570D1;
+  --p-on-primary-l: #fff;
+  --p-ev-a-l: 13%;
+  --p-ev-base-l: #FFFFFF;
+  --p-grid-l: #FCFCFD;
+  --p-blob1-l: rgba(76, 155, 255, .34);
+  --p-blob2-l: rgba(155, 107, 242, .28);
+  --p-blob3-l: rgba(255, 255, 255, .8);
+  --p-0-l: #2E8BFF; --p-0-t-l: #0F4E96;
+  --p-1-l: #1E9E62; --p-1-t-l: #125F3B;
+  --p-2-l: #5E5CE6; --p-2-t-l: #3B39A6;
+  --p-3-l: #C2633A; --p-3-t-l: #7A371B;
+  --p-4-l: #DB4F6B; --p-4-t-l: #8A2438;
+  --p-5-l: #7D8494; --p-5-t-l: #474D5A;
+  --p-6-l: #0E93C4; --p-6-t-l: #07587A;
+  --p-7-l: #8D8160; --p-7-t-l: #534A33;
+  --p-8-l: #A1764F; --p-8-t-l: #5F4429;
+  --p-9-l: #0E9C88; --p-9-t-l: #075C50;
+  --p-10-l: #D9503F; --p-10-t-l: #8A2A1E;
+  --p-11-l: #8E54E0; --p-11-t-l: #54289A;
 }
 
 /* Active palette values — dark (default) */
@@ -4200,42 +4257,29 @@ html.low-power .backdrop::before { animation: none; }
    it comes in once the stage has settled. */
 .tg-hint { animation-delay: .52s; }
 
-/* Launch: Mono comes out of a soft blur. html.launching is set before the first paint
-   (index.html / the desktop head), html.launch-out once the app's first frame is on screen. */
+/* Launch: Mono comes out of a blur (Settings → Appearance → Launch animation). html.launching is
+   set before the first paint (index.html / the desktop head), html.launch-out once the app's
+   frames come smoothly (LAUNCH_JS, ui/launch.rs).
+   Round 48 — a real blur again, and a light one: two layers of a fixed blur over the app, a deep
+   one under a slight one, that only fade, the deep one first. So it clears in steps the eye reads
+   as focusing, and nothing is worked out anew per frame but opacity (Round 13 animated the
+   radius; Round 18 had no blur, and scaled the whole app, whose text and glass were redrawn at
+   the end with a jump). #launch itself never gets an opacity: its layers would have nothing
+   behind them to blur. */
 #launch { display: none; }
-html.launching #launch {
-  display: block;
-  position: fixed; inset: 0; z-index: 2000;
-  pointer-events: none;
-  background-color: color-mix(in srgb, var(--bg) 34%, transparent);
-  -webkit-backdrop-filter: blur(30px) saturate(150%);
-  backdrop-filter: blur(30px) saturate(150%);
-}
-html.launch-out #launch {
-  background-color: color-mix(in srgb, var(--bg) 0%, transparent);
-  -webkit-backdrop-filter: blur(0px) saturate(100%);
-  backdrop-filter: blur(0px) saturate(100%);
-  opacity: 0;
-  transition:
-    -webkit-backdrop-filter .68s cubic-bezier(.25, .8, .25, 1),
-    backdrop-filter .68s cubic-bezier(.25, .8, .25, 1),
-    background-color .55s var(--ease),
-    opacity .28s linear .5s;
-}
-/* The app settles from 98.5 % (the background stays put: scaled back up the same amount). */
-html.launching .app { transform: scale(.985); }
-html.launching .app > .backdrop { transform: scale(1.0153); }
-html.launch-out .app, html.launch-out .app > .backdrop { transform: none; transition: transform .8s cubic-bezier(.2, .8, .2, 1); }
+html.launching #launch { display: block; position: fixed; inset: 0; z-index: 2000; pointer-events: none; }
+#launch::before, #launch::after, #launch > i { content: ""; position: absolute; inset: 0; will-change: opacity; }
+#launch::before { -webkit-backdrop-filter: blur(36px) saturate(125%); backdrop-filter: blur(36px) saturate(125%); }
+#launch::after { -webkit-backdrop-filter: blur(9px); backdrop-filter: blur(9px); }
+#launch > i { background: var(--bg); opacity: .8; }
+html.launch-out #launch > i { opacity: 0; transition: opacity .6s cubic-bezier(.3, 0, .3, 1); }
+html.launch-out #launch::before { opacity: 0; transition: opacity .7s cubic-bezier(.4, 0, .3, 1) .08s; }
+html.launch-out #launch::after { opacity: 0; transition: opacity .6s cubic-bezier(.4, 0, .4, 1) .42s; }
 html.widget-mode #launch, html.widget-window #launch, html.low-power #launch { display: none !important; }
-html.low-power .app, html.low-power .app > .backdrop { transform: none !important; }
-@media (prefers-reduced-motion: reduce) {
-  html.launching #launch { display: none; }
-  html.launching .app, html.launching .app > .backdrop { transform: none; }
-}
+@media (prefers-reduced-motion: reduce) { html.launching #launch { display: none; } }
 /* Reduce transparency: a plain fade from the background colour instead of the blur. */
 @media (prefers-reduced-transparency: reduce) {
-  html.launching #launch { -webkit-backdrop-filter: none; backdrop-filter: none; background-color: var(--bg); }
-  html.launch-out #launch { background-color: var(--bg); opacity: 0; transition: opacity .5s var(--ease); }
+  #launch::before, #launch::after { -webkit-backdrop-filter: none; backdrop-filter: none; }
 }
 
 /* ===== Round 13 — Sidebar widgets & sizes ===== */
@@ -6168,29 +6212,6 @@ html[data-theme="dark"] .srow.inset.qa-taken { color: #fdba74; }
 @keyframes in-zoom-r18 { from { opacity: 0; transform: scale(.975); } }
 .anim-zoom { animation-name: in-zoom-r18; }
 
-/* Round 18 — launch animation (Settings → Appearance; off unless chosen)
-   Mono no longer comes out of a full-window blur, whose radius, tint and backdrop were redrawn
-   over the whole window on every frame right while the app was starting. Only what the
-   compositor animates by itself moves now: the app fades in from the background (a veil over
-   everything, its opacity only) and settles from 98 % (a transform; the background stays put,
-   scaled back up the same amount) — the settle eases out over the moments the app appears.
-   The veil lies above the app, never an ancestor of the glass; until the app is there the
-   calendar's outline shows faintly through it. Battery saver and reduced motion skip it all
-   (the Round 13 rules). */
-html.launching #launch {
-  background-color: color-mix(in srgb, var(--bg) 82%, transparent);
-  -webkit-backdrop-filter: none; backdrop-filter: none;
-}
-html.launch-out #launch {
-  background-color: color-mix(in srgb, var(--bg) 82%, transparent);
-  -webkit-backdrop-filter: none; backdrop-filter: none;
-  opacity: 0;
-  transition: opacity .5s cubic-bezier(.25, .46, .45, .94);
-}
-html.launching .app { transform: scale(.98); }
-html.launching .app > .backdrop { transform: scale(1.0204); }
-html.launch-out .app, html.launch-out .app > .backdrop { transform: none; transition: transform .9s cubic-bezier(.33, 1, .68, 1); }
-
 /* Round 18 — integration: the quick-add shortcut choices never cut their names
    Four shortcuts in one segmented control of equal parts got cut ("Ctrl+Shift+Пр…") on
    Windows at the default window size, and on a Mac in a narrow window. Here each choice is as
@@ -7780,6 +7801,7 @@ html.rz-ne, html.rz-ne * { cursor: nesw-resize !important; }
   --fg-3: rgba(238, 240, 244, .46);
   --fg-4: rgba(238, 240, 244, .28);
   --bg: #0B0B0D;
+  --ev-base: #19191C;
   --primary: #4C9BFF;
   --on-primary: #fff;
   --line: rgba(255, 255, 255, .075);
@@ -7935,29 +7957,48 @@ html.kb-open .ob-thread { display: none; }
 
 /* --- the pictures beside the question (a computer) --- */
 .onboard.duet .ob-visual > * { animation: ob-vis 1.1s var(--ob-eo) .18s both; }
-@keyframes ob-vis { from { opacity: 0; transform: translateY(16px) scale(.985); filter: blur(10px); } }
-/* The welcome: the line draws the page, the icon comes up inside it. */
+/* (Round 46: no blur: over a picture that large it held WebKit's frames to ~30 ms while a step
+   came in; the words still come out of one.) */
+@keyframes ob-vis { from { opacity: 0; transform: translateY(16px) scale(.985); } }
+/* The welcome (Round 46): Mono's icon puts itself together, whole and sharp all the way: the
+   tile comes up, the blue top drops onto it, the page rises into place, its corner turns over,
+   then a light runs across it once and the glow comes up behind. Nothing moves after that. The
+   parts are the icon's own (ui/brand.rs, assets/icon/mark.svg: tile, corner colour, page,
+   top, turned corner, rim). */
 .ob-mark { position: relative; width: min(300px, 36vh, 56%); aspect-ratio: 1; }
 .onboard.duet .ob-visual > .ob-mark { animation: none; }
-.ob-mark-glow { position: absolute; inset: -42%; border-radius: 50%; background: radial-gradient(closest-side, rgba(76, 155, 255, .17), rgba(94, 92, 230, .07) 55%, transparent); animation: ob-fade 1.8s ease 1.4s both; }
+.ob-mark-glow { position: absolute; inset: -42%; border-radius: 50%; background: radial-gradient(closest-side, rgba(76, 155, 255, .17), rgba(94, 92, 230, .07) 55%, transparent); animation: ob-fade 1.6s ease .7s both; }
 @keyframes ob-fade { from { opacity: 0; } }
-.ob-mark .brand-mark.ob-mark-fill { position: absolute; inset: 0; width: 100%; height: 100%; box-shadow: 0 40px 90px -30px rgba(0, 0, 0, .9); animation: ob-fill 1.2s var(--ob-eo) 1.25s both; }
-@keyframes ob-fill { from { opacity: 0; transform: scale(.94); filter: blur(12px); } }
-.ob-draw { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; pointer-events: none; }
-.ob-draw .pen {
-  fill: none; stroke: #EEF0F4; stroke-width: 2.2px; vector-effect: non-scaling-stroke;
-  stroke-linecap: round; stroke-linejoin: round;
-  stroke-dasharray: 1 1.02; stroke-dashoffset: 1;
-  animation: ob-pen 1.75s cubic-bezier(.65, 0, .35, 1) .15s forwards, ob-pen-rest 1.2s ease 2.05s forwards;
+.ob-mark .brand-mark.ob-mark-fill { position: absolute; inset: 0; width: 100%; height: 100%; box-shadow: 0 40px 90px -30px rgba(0, 0, 0, .9); animation: ob-tile .95s cubic-bezier(.2, 1.15, .35, 1) .12s both; }
+@keyframes ob-tile { 0% { opacity: 0; transform: translateY(18px) scale(.9); } 20% { opacity: 1; } 100% { opacity: 1; transform: none; } }
+.ob-mark .brand-mark > svg > * { transform-box: fill-box; }
+/* the corner colour, the page, the blue top, the turned corner, the rim */
+.ob-mark .brand-mark > svg > path:nth-of-type(1) { animation: ob-fade .45s ease .72s both; }
+.ob-mark .brand-mark > svg > path:nth-of-type(2) { transform-origin: 50% 100%; animation: ob-page .8s cubic-bezier(.2, 1, .3, 1) .38s both; }
+@keyframes ob-page { 0% { opacity: 0; transform: translateY(56px) scale(.96); } 14% { opacity: 1; } 100% { opacity: 1; transform: none; } }
+.ob-mark .brand-mark > svg > path:nth-of-type(3) { animation: ob-top .7s cubic-bezier(.2, 1.2, .35, 1) .6s both; }
+@keyframes ob-top { 0% { opacity: 0; transform: translateY(-80px); } 14% { opacity: 1; } 100% { opacity: 1; transform: none; } }
+.ob-mark .brand-mark > svg > path:nth-of-type(4) { transform-origin: 100% 100%; animation: ob-turn .75s cubic-bezier(.25, 1.35, .4, 1) .98s both; }
+@keyframes ob-turn { 0% { opacity: 0; transform: scale(.05) rotate(-8deg); } 12% { opacity: 1; } 100% { opacity: 1; transform: none; } }
+.ob-mark .brand-mark > svg > rect:nth-of-type(2) { animation: ob-fade .6s ease .5s both; }
+/* The light running across, clipped to the tile. */
+.ob-mark-sheen { position: absolute; inset: 0; border-radius: 22.5%; overflow: hidden; pointer-events: none; }
+.ob-mark-sheen::before {
+  content: ""; position: absolute; top: -10%; bottom: -10%; left: -60%; right: -60%;
+  background: linear-gradient(105deg, transparent 38%, rgba(255, 255, 255, .26) 50%, transparent 62%);
+  transform: translateX(-100%); animation: ob-sheen 1.15s cubic-bezier(.45, 0, .25, 1) 1.55s both;
 }
-@keyframes ob-pen { to { stroke-dashoffset: 0; } }
-@keyframes ob-pen-rest { to { stroke-opacity: .18; } }
+@keyframes ob-sheen { to { transform: translateX(100%); } }
+@keyframes ob-fill { from { opacity: 0; transform: scale(.94); } }
 /* The name: how Mono will greet you. */
 .ob-notes { position: relative; width: min(450px, 82%); }
 .ob-note { border-radius: 26px; background: rgba(238, 240, 244, .10); box-shadow: inset 0 0 0 1px rgba(238, 240, 244, .09), 0 30px 70px -24px rgba(0, 0, 0, .8); }
 .ob-note.main { position: relative; z-index: 2; padding: 17px 20px 20px; animation: ob-note 1s var(--ob-eo) .3s both; }
-.ob-note.ghost { position: absolute; height: 40px; bottom: -11px; left: 7%; right: 7%; z-index: 1; background: rgba(238, 240, 244, .06); animation: ob-fade .8s ease .75s both; }
-.ob-note.ghost.g2 { bottom: -21px; left: 14%; right: 14%; background: rgba(238, 240, 244, .035); animation-delay: .9s; }
+/* Round 46 — solid cards (the colours the see-through ones had over the page): the two behind
+   only peek out from under the front one, instead of showing through its words. */
+.ob-note.main { background: #232427; }
+.ob-note.ghost { position: absolute; height: 40px; bottom: -11px; left: 7%; right: 7%; z-index: 1; background: #1C1D20; animation: ob-fade .8s ease .75s both; }
+.ob-note.ghost.g2 { bottom: -21px; left: 14%; right: 14%; z-index: 0; background: #151618; animation-delay: .9s; }
 @keyframes ob-note { from { opacity: 0; transform: translateY(-18px) scale(.97); filter: blur(8px); } }
 .ob-note-head { display: flex; align-items: center; gap: 8px; font-size: calc(13px * var(--ts, 1)); color: var(--ob-tx2); }
 .ob-note-head .brand-mark.ob-note-ic { width: 22px; height: 22px; }
@@ -8089,6 +8130,8 @@ html.ob-wide .app { transform-origin: 0 0; transform: translate(var(--obx, 0px),
 /* A window shutting goes out as it closes: no bright crumb of the app left beside the words. */
 html.ob-cover .app { opacity: 0; transition: transform .95s var(--ob-eo, cubic-bezier(.23, 1, .32, 1)), opacity .35s ease; }
 html.ob-now .app, html.ob-now .onboard.duet .ob-window { transition: none !important; }
+/* Round 46 — the steps before the window first opens: the app is not drawn at all (OB_DUET_JS). */
+html.ob-rest .app { content-visibility: hidden; }
 /* The effects' top layer: hidden while the stage covers everything (they rest then, see
    effects.js), clipped to the window while it is open. */
 html.ob-cover .fx-top { opacity: 0 !important; transition: opacity .25s; }
@@ -8107,15 +8150,178 @@ html.ob-peek .fx-top { clip-path: var(--obw); transition: opacity .8s var(--ease
   .onboard.duet .ob-fx .fx-name { font-size: calc(12px * var(--ts, 1)); }
 }
 
+/* Round 46 — one step flows into the next (OB_FLOW_JS, ui/onboarding.rs): what goes out is a
+   still copy where it was, over the new step coming up; the sheet and the buttons stay. */
+.onboard.duet > .ob-ghost { z-index: 2; }
+.onboard.duet .ob-ghost, .onboard.duet .ob-ghost * { animation: none !important; transition: none !important; }
+.onboard.duet > .onboard-card.ob-ghost { background: none; box-shadow: none; -webkit-backdrop-filter: none; backdrop-filter: none; }
+.onboard.duet > .onboard-card.ob-ghost > .ob-foot { visibility: hidden; }
+.onboard.duet > .ob-foot.ob-ghost { display: flex; align-items: center; justify-content: center; padding: 0; background: none; border: 0; box-shadow: none; }
+.onboard.duet.moved > .onboard-card, .onboard.duet.moved > .onboard-card > .ob-foot { animation: none; }
+
+/* Round 46 — the first run's theme switch: the page crossfades as a picture (THEME_JS), and
+   stays usable meanwhile (a press goes through to the page under it). */
+html.ob-vt::view-transition { pointer-events: none; }
+html.ob-vt::view-transition-old(root), html.ob-vt::view-transition-new(root) { animation-duration: .45s; animation-timing-function: cubic-bezier(.3, 0, .2, 1); }
+
 /* Reduced motion, Battery saver: every part where it ends, at once. */
 @media (prefers-reduced-motion: reduce) {
   .onboard.duet *, .onboard.duet *::before, .onboard.duet .ob-window { animation: none !important; transition: none !important; }
-  .onboard.duet .ob-draw .pen { stroke-dashoffset: 0; stroke-opacity: .18; }
+  .onboard.duet .ob-mark-sheen { display: none; }
   /* (Start goes straight to Mono: the last words only make sense written out.) */
   .onboard.duet .ob-final, html.ob-wide .app { transition: none !important; }
   .onboard.duet .ob-final { display: none; }
 }
 html.low-power .onboard.duet *, html.low-power .onboard.duet .ob-window { animation: none !important; transition: none !important; }
-html.low-power .onboard.duet .ob-draw .pen { stroke-dashoffset: 0; stroke-opacity: .18; }
+html.low-power .onboard.duet .ob-mark-sheen { display: none; }
 html.low-power .onboard.duet .ob-final { display: none; }
 html.low-power.ob-wide .app { transition: none !important; }
+
+/* ==========================================================================
+   Round 47 — Night, the main palette: black, lit from two corners by the logo's blue and
+   violet (the glow: .b1, .b2), dark glass over it. What makes it quiet: one hairline of light
+   along a panel's top instead of a sheen and doubled rims, the site's serif for the headings,
+   clean event colours on black, graphite tiles for the settings' icons.
+   ========================================================================== */
+html[data-palette="night"] { --serif: var(--paper-head, ui-serif, "New York", "Iowan Old Style", "Palatino Linotype", Palatino, Georgia, serif); }
+html[data-palette="night"][data-theme] { --line: rgba(var(--ink), .06); --line-half: rgba(var(--ink), .024); --line-2: rgba(var(--ink), .11); --glass-border: rgba(238, 240, 244, .085); --glass-hi: rgba(255, 255, 255, .09); --shadow: 0 24px 60px -20px rgba(0, 0, 0, .8); --grain-op: .03; }
+html[data-palette="night"][data-theme="light"] { --line: rgba(var(--ink), .07); --line-half: rgba(var(--ink), .03); --glass-border: rgba(11, 11, 13, .07); --glass-hi: rgba(255, 255, 255, .9); --shadow: 0 20px 50px -24px rgba(30, 40, 80, .28); }
+@media (prefers-color-scheme: light) {
+  html[data-palette="night"][data-theme="system"] { --line: rgba(var(--ink), .07); --line-half: rgba(var(--ink), .03); --glass-border: rgba(11, 11, 13, .07); --glass-hi: rgba(255, 255, 255, .9); --shadow: 0 20px 50px -24px rgba(30, 40, 80, .28); }
+}
+/* The light: it sits in the corners and breathes there; the middle stays black. */
+html[data-palette="night"] .b1 { top: -34vmax; left: -30vmax; width: 78vmax; height: 78vmax; }
+html[data-palette="night"] .b2 { bottom: -40vmax; right: -30vmax; width: 80vmax; height: 80vmax; }
+/* (What opens over the app is denser, so nothing under it shows through the words.) */
+html[data-palette="night"] .glass:not(.plus-menu):not(.onboard-card) { background: var(--glass-tint); }
+html[data-palette="night"] :is(.settings, .palette, .share-sheet, .import-sheet, .print-sheet, .ft-sheet, .sheet, .alert, .event-card, .reminder, .inspector, .toast, .tour-card).glass { --glass-tint: color-mix(in srgb, var(--ev-base) max(82%, var(--glass-pct)), transparent); }
+html[data-palette="night"] .plus-menu { background: color-mix(in srgb, rgb(var(--ink)) 7%, var(--ev-base)); }
+html[data-palette="night"] .glass:not(.onboard-card) { box-shadow: inset 0 1px 0 var(--glass-hi), var(--shadow); }
+html[data-palette="night"] .glass::before { display: none; }
+html[data-palette="night"] .stage { border-color: var(--glass-border); box-shadow: inset 0 1px 0 rgba(255, 255, 255, .05); }
+html[data-palette="night"]:not([data-theme="light"]) .segmented { background: rgba(var(--ink), .05); box-shadow: none; }
+/* Headings: one serif, as on the site and in the first run. */
+html[data-palette="night"] :is(.tb-title h1, .hero-date, .brand-name, .summary-date, .set-head h2, .imp-head h2, .sheet-head h2, .mini-title, .ob-q h2, .tour-card h3, .pal-title, .ag-num, .ym-title) { font-family: var(--serif); font-weight: 500; letter-spacing: -.012em; }
+html[data-palette="night"] :is(.tg-hd, .mv-cell) :is(.num, .mv-num) { font-family: var(--serif); font-weight: 500; letter-spacing: -.01em; }
+html[data-palette="night"] .tg-hd .num { font-size: calc(21px * var(--ts, 1)); }
+html[data-palette="night"] .mv-num { font-size: calc(15px * var(--ts, 1)); }
+html[data-palette="night"] .tb-title h1 { font-size: calc(23px * var(--ts, 1)); }
+html[data-palette="night"] .hero-date { font-size: calc(20px * var(--ts, 1)); }
+html[data-palette="night"] .mini-title { font-size: calc(15px * var(--ts, 1)); }
+html[data-palette="night"] .tg-hd .wd, html[data-palette="night"] .mv-wd { font-size: calc(10.5px * var(--ts, 1)); letter-spacing: .09em; }
+html[data-palette="night"] .sb-h { font-size: calc(10.5px * var(--ts, 1)); letter-spacing: .09em; }
+@media (max-width: 640px) {
+  html[data-palette="night"] .tg-hd .num { font-size: calc(18px * var(--ts, 1)); }
+  html[data-palette="night"] .tb-title h1 { font-size: calc(21px * var(--ts, 1)); }
+}
+/* The date at the top of the sidebar stands on the panel itself, not on a card in a card. */
+html[data-palette="night"] .hero { background: none; box-shadow: none; padding: 6px 6px 8px; }
+/* Events: a clean colour on black, a thread of light along the top. */
+html[data-palette="night"] .ev, html[data-palette="night"] .ad-chip, html[data-palette="night"] .mv-chip.allday, html[data-palette="night"] .hero-focus { box-shadow: inset 0 1px 0 rgba(255, 255, 255, .06); }
+html[data-palette="night"] .ev { border-radius: 10px; }
+html[data-palette="night"] .ev.selected { box-shadow: 0 0 0 2px var(--bg), 0 0 0 3.5px var(--c, var(--fg)), 0 10px 28px rgba(0, 0, 0, .3); }
+html[data-palette="night"] .ev-title { font-weight: 600; }
+html[data-palette="night"] .ev-cat-ic { opacity: .42; }
+html[data-palette="night"] .tg-col.weekend { background-color: transparent; }
+html[data-palette="night"] .now-line.faint { border-top-color: rgba(var(--ink), .13); }
+html[data-palette="night"] .work-hours { opacity: .55; }
+/* What can be pressed: the main button is lit from above, like the site's. */
+html[data-palette="night"]:not([data-accent="own"]) :is(.icon-btn.primary, .primary-btn:not(.onboard.duet *), .tg-hd.today .num, .mv-cell.today .mv-num, .mini-day.today) { background: linear-gradient(#3D94FF, #1570D1); }
+html[data-palette="night"]:not([data-accent="own"])[data-today="underline"] :is(.tg-hd.today .num, .mv-cell.today .mv-num, .mini-day.today) { background: linear-gradient(var(--accent), var(--accent)) 50% calc(100% - 1px) / 14px 2.5px no-repeat; }
+html[data-palette="night"] :is(.icon-btn.primary, .primary-btn:not(.onboard.duet *)) { box-shadow: inset 0 1px 0 rgba(255, 255, 255, .28), 0 8px 22px -10px color-mix(in srgb, var(--primary) 85%, transparent); }
+/* Icons: a faint fill of their own colour gives the line a body. */
+html[data-palette="night"] .icon .d { fill: currentColor; fill-opacity: .13; }
+html[data-palette="night"] :is(.ev-prio, .mprio, .w-prio) .icon .d { fill: var(--prio); fill-opacity: 1; }
+/* Settings: the rainbow of tiles becomes graphite. */
+html[data-palette="night"] :is(.set-tab-ic, .set-head-ic, .srow-ic), html[data-palette="night"] .set-tab.on .set-tab-ic {
+  color: var(--fg);
+  background: linear-gradient(180deg, color-mix(in srgb, rgb(var(--ink)) 13%, var(--ev-base)), color-mix(in srgb, rgb(var(--ink)) 7%, var(--ev-base)));
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .08), inset 0 0 0 1px rgba(var(--ink), .06);
+}
+html[data-palette="night"] .set-tab.on .set-tab-ic { color: var(--on-primary); background: linear-gradient(#3D94FF, #1570D1); }
+/* Today is lit, not grey; a widget is one flat sheet with a hairline of light. */
+html[data-palette="night"] .tg-col.today { background-color: color-mix(in srgb, var(--accent) 4.5%, transparent); }
+html[data-palette="night"] .wg { background: rgba(var(--ink), .035); box-shadow: inset 0 1px 0 rgba(255, 255, 255, .06), inset 0 0 0 1px rgba(var(--ink), .05); }
+@media (hover: hover) {
+  html[data-palette="night"]:not([data-theme="light"]) .ev:not(.selected):hover { box-shadow: inset 0 1px 0 rgba(255, 255, 255, .14), inset 0 0 0 1px color-mix(in srgb, var(--c, #fff) 45%, transparent), 0 10px 26px -12px rgba(0, 0, 0, .7); }
+}
+
+/* ==========================================================================
+   Round 47 — each icon answers the pointer in its own way: the cog turns, the bell swings, an
+   arrow leans where it leads. Small, once, with a mouse or trackpad only. The lines of the "+"
+   menu come in one after another.
+   ========================================================================== */
+@media (hover: hover) and (prefers-reduced-motion: no-preference) {
+  :is(button, a) > .icon[data-i] { transition: transform .5s var(--ease); }
+  :is(button, a):hover > .icon[data-i="Gear"] { transform: rotate(45deg); }
+  :is(button, a):hover > .icon[data-i="Sun"] { transform: rotate(45deg) scale(1.06); }
+  :is(button, a):hover > .icon[data-i="Refresh"] { transform: rotate(180deg); }
+  :is(button, a):hover > .icon[data-i="Moon"] { transform: rotate(-16deg) scale(1.06); }
+  .icon-btn:hover > .icon[data-i="ChevronLeft"] { transform: translateX(-2px); }
+  .icon-btn:hover > .icon[data-i="ChevronRight"] { transform: translateX(2px); }
+  :is(button, a):hover > .icon[data-i="Download"] { transform: translateY(1.5px); }
+  :is(button, a):hover > :is(.icon[data-i="Upload"], .icon[data-i="Send"]) { transform: translateY(-1.5px); }
+  :is(button, a):hover > .icon[data-i="Pencil"] { transform: rotate(-10deg); }
+  .icon-btn:hover > .icon[data-i="NowMode"] { transform: scale(.88); }
+  :is(button, a):hover > .icon[data-i="Trash"] { animation: ic-shake .45s var(--ease); }
+  :is(button, a):hover > .icon[data-i="Bell"], .set-tab:hover .icon[data-i="Bell"] { animation: ic-swing .8s var(--ease); transform-origin: 50% 12%; }
+  .set-tab .icon { transition: transform .5s var(--ease); }
+  .set-tab:hover .icon[data-i="Gear"] { transform: rotate(45deg); }
+  .set-tab:hover .icon:is([data-i="Sparkle"], [data-i="Wand"], [data-i="Palette"], [data-i="Tag"]) { transform: rotate(-12deg) scale(1.06); }
+}
+@keyframes ic-swing { 20% { transform: rotate(13deg); } 45% { transform: rotate(-9deg); } 70% { transform: rotate(4deg); } }
+@keyframes ic-shake { 25% { transform: rotate(-7deg); } 55% { transform: rotate(6deg); } }
+@media (prefers-reduced-motion: no-preference) {
+  .plus-menu > .menu-item { animation: ic-line .32s var(--ease) backwards; }
+  .plus-menu > :nth-child(2) { animation-delay: 25ms; }
+  .plus-menu > :nth-child(3) { animation-delay: 50ms; }
+  .plus-menu > :nth-child(4) { animation-delay: 75ms; }
+  .plus-menu > :nth-child(n+5) { animation-delay: 100ms; }
+}
+@keyframes ic-line { from { opacity: 0; transform: translateY(-5px); } }
+/* (Night: in a narrow window the sidebar slides over the calendar: nearly solid there.) */
+@media (max-width: 980px) {
+  html[data-palette="night"] .sidebar.glass { --glass-tint: color-mix(in srgb, var(--ev-base) 90%, transparent); }
+}
+
+/* ==========================================================================
+   Round 48 — Day and night (daylight.rs): the corners' light follows the hour.
+   ========================================================================== */
+html[data-lit] .b1 { opacity: calc(var(--glow-a, 1) * var(--lit1, 1)); }
+html[data-lit] .b2 { opacity: calc(var(--glow-a, 1) * var(--lit2, 1)); }
+html[data-lit] .blob { transition-duration: 2s; }
+.theme-cards.four { grid-template-columns: repeat(4, 1fr); }
+.theme-prev.daynight .tp-layer.dark { -webkit-mask-image: linear-gradient(90deg, transparent 34%, #000 66%); mask-image: linear-gradient(90deg, transparent 34%, #000 66%); }
+.theme-prev.daynight::after { content: ""; position: absolute; inset: 0; background: radial-gradient(60% 80% at 0% 0%, rgba(76, 155, 255, .4), transparent 70%), radial-gradient(60% 80% at 100% 100%, rgba(155, 107, 242, .5), transparent 70%); }
+.theme-prev.daynight .tp-ev, .theme-prev.daynight .tp-side { opacity: .35; }
+.tp-sun, .tp-moon { position: absolute; z-index: 1; top: 50%; display: grid; place-items: center; width: 26px; height: 26px; margin-top: -13px; border-radius: 50%; }
+.tp-sun { left: 13%; color: #1570D1; background: #fff; box-shadow: 0 4px 12px -4px rgba(21, 112, 209, .5); }
+.tp-moon { right: 13%; color: #EEF0F4; background: #17171B; box-shadow: inset 0 0 0 1px rgba(238, 240, 244, .14); }
+@media (max-width: 640px) { .theme-cards.four { grid-template-columns: repeat(2, 1fr); gap: 12px; } }
+
+/* Round 48 — an event opens out of its tile (ui/card_open.js). */
+.event-card.from-tile { animation: none; }
+.card-ghost { position: fixed; z-index: 34; overflow: hidden; pointer-events: none; background: var(--bg); box-shadow: 0 24px 60px -24px rgba(0, 0, 0, .55); }
+.card-ghost > i { position: absolute; inset: 0; }
+.card-ghost-title { position: fixed; z-index: 36; margin: 0; pointer-events: none; transform-origin: 0 0; will-change: transform; overflow-wrap: anywhere; }
+
+/* Round 48 — finding the way in Settings: the groups of tabs have names, and a page with several
+   parts lists them under its title (SectionNav, ui/settings.rs). */
+.set-tabs:not(#_) > .set-tab-gap { height: auto; margin: 14px 10px 5px; background: none; font-size: calc(10.5px * var(--ts, 1)); font-weight: 650; letter-spacing: .07em; text-transform: uppercase; color: var(--fg-3); }
+.set-secs { position: relative; flex: none; display: flex; gap: 4px; margin: 2px 0 6px; padding: 2px 28px 6px 24px; overflow-x: auto; scrollbar-width: none; }
+.set-secs::-webkit-scrollbar { display: none; }
+.set-sec { flex: none; height: 28px; padding: 0 11px; border-radius: 14px; font-size: calc(12.5px * var(--ts, 1)); font-weight: 550; color: var(--fg-3); white-space: nowrap; transition: background .25s var(--ease), color .25s var(--ease); }
+.set-sec:hover { color: var(--fg); }
+.set-sec.on { color: var(--fg); background: rgba(var(--ink), .08); }
+@media (max-width: 640px) {
+  .set-tabs:not(#_) > .set-tab-gap { width: 1px; height: 20px; margin: auto 4px; background: rgba(var(--ink), .075); }
+  .set-tab-gap > span { display: none; }
+}
+/* (Night's "now" is blue: what deletes stays red.) */
+html[data-palette="night"] :is(.danger, .cap-close, .import-err, .import-sum.wait, .dust-bin) { --now: #F2647C; }
+html[data-palette="night"][data-theme="light"] :is(.danger, .cap-close, .import-err, .import-sum.wait, .dust-bin) { --now: #C93A54; }
+@media (prefers-color-scheme: light) { html[data-palette="night"][data-theme="system"] :is(.danger, .cap-close, .import-err, .import-sum.wait, .dust-bin) { --now: #C93A54; } }
+/* (The first run is black in either theme, and so is what Safari shows round the page.) */
+html:has(.onboard.duet), html:has(.onboard.duet) body { background-color: #0B0B0D; }
+/* (The two bars, and what the backdrop fades into beside them.) */
+html.ios-tab:has(.onboard.duet) { --bar-t: #0B0B0D !important; --bar-b: #0B0B0D !important; }

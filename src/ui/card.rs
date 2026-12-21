@@ -13,6 +13,10 @@ use crate::ui::icons::{cal_icon, Icon, I};
 #[component]
 pub fn EventCard() -> Element {
     let app = use_app();
+    // It opens out of the tile that was pressed (Round 48).
+    use_effect(|| {
+        document::eval(include_str!("card_open.js"));
+    });
     let ui = app.ui.read();
     let sel = ui.sel;
     let editing = ui.editing;

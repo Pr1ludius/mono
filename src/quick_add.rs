@@ -352,7 +352,7 @@ mod imp {
     fn config() -> Config {
         let d = fresh_data();
         let os = if cfg!(target_os = "macos") { "mac" } else { "windows" };
-        let theme = theme_attr(d.settings.theme);
+        let theme = theme_attr(d.settings.theme_now());
         let ts = d.settings.text_scale();
         // No reloading: the page is made once (F5 / ⌘R / Ctrl+R would leave it blank).
         let head = format!(
@@ -433,7 +433,7 @@ mod imp {
         #[cfg(target_os = "macos")]
         if mac::visible().is_some() {
             let fade = !d.settings.battery_saver && !mac::reduce_motion();
-            mac::show(w, d.settings.theme, panel_size(d), !test, fade);
+            mac::show(w, d.settings.theme_now(), panel_size(d), !test, fade);
             note(&format!("shown — {}", mac::describe()));
             return;
         }
@@ -577,7 +577,7 @@ mod imp {
             let d = data.peek().clone();
             let w = window();
             reveal(&w, &d);
-            let theme = theme_attr(d.settings.theme);
+            let theme = theme_attr(d.settings.theme_now());
             let ts = d.settings.text_scale();
             // The field takes the keys (not in a test copy), with the last draft selected.
             let focus = if test_mode() { "" } else { "i.focus({preventScroll:true});i.select();" };

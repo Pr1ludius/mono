@@ -368,10 +368,27 @@ pub fn Root() -> Element {
     });
     let theme_palette = use_memo(move || {
         let d = app.data.read();
-        (d.settings.theme, d.settings.palette.attr())
+        (d.settings.theme_at(*app.now.read()), d.settings.palette.attr(), d.settings.day_night)
+    });
+    // Day and night: how bright each corner's light is now (style.css, --lit1 / --lit2).
+    let lit = use_memo(move || app.data.read().settings.day_night.then(|| crate::daylight::corners(*app.now.read())));
+    use_effect(move || {
+        let js = match lit() {
+            Some((a, b)) => format!("r.dataset.lit='1';r.style.setProperty('--lit1','{:.2}');r.style.setProperty('--lit2','{:.2}');", a as f64 / 100.0, b as f64 / 100.0),
+            None => "delete r.dataset.lit;".to_string(),
+        };
+        document::eval(&format!("const r=document.documentElement;{js}"));
     });
     use_effect(move || {
-        let (theme, palette) = theme_palette();
+        let (theme, palette, day_night) = theme_palette();
+        // (Kept for index.html, which picks the theme before the first paint.)
+        let sun = match day_night {
+            true => {
+                let (r, s) = crate::daylight::today(*app.now.peek());
+                format!("[{r:.0}, {s:.0}]")
+            }
+            false => "0".to_string(),
+        };
         let name = match theme {
             Theme::Dark => "dark",
             Theme::Light => "light",
@@ -389,10 +406,10 @@ pub fn Root() -> Element {
         document::eval(&format!(
             r#"{THEME_JS}(function(){{
   const root = document.documentElement;
-  try {{ localStorage.setItem('mono.look', JSON.stringify({{ t: '{name}', p: '{palette}', a: 1 }})); }} catch (e) {{}}
+  try {{ localStorage.setItem('mono.look', JSON.stringify({{ t: '{name}', p: '{palette}', a: 1, s: {sun} }})); }} catch (e) {{}}
   if (root.dataset.theme === '{name}' && root.dataset.palette === '{palette}') return;
   const set = () => {{ root.dataset.theme = '{name}'; root.dataset.palette = '{palette}'; }};
-  window.__monoTheme(set, {animate}, {x}, {y});
+  window.__monoTheme(set, {animate}, {x}, {y}, {day_night} && !{animate});
 }})();"#
         ));
     });

@@ -32,6 +32,8 @@
       // Auto (with the system) is the default; data from before it ("a" / theme_auto_done
       // missing) switches to it once, as the app does (Data::migrate).
       var t = ((d.settings && d.settings.theme) || 'System').toLowerCase();
+      // Day and night: light between today's sunrise and sunset (minutes, kept by the app).
+      if (look && look.s) { var hm = new Date(), mn = hm.getHours() * 60 + hm.getMinutes(); t = mn >= look.s[0] && mn < look.s[1] ? 'light' : 'dark'; }
       if (look ? !look.a : !(d.settings && d.settings.theme_auto_done)) t = 'system';
       var root = document.documentElement;
       // Text size (Settings → Appearance), a copy the app keeps in "mono.ts".
@@ -44,7 +46,7 @@
       root.dataset.theme = t;
       // Palette too (serde stores the variant name, e.g. "Paper"); see Palette::attr().
       // The user's own palette is { "Custom": id } in the data, "custom-<id>" in mono.look.
-      var p = (d.settings && d.settings.palette) || 'Glass';
+      var p = (d.settings && d.settings.palette) || 'Night';
       p = typeof p === 'string' ? p.toLowerCase() : (p && p.Custom != null ? 'custom-' + p.Custom : 'glass');
       p = { apple: 'glass', signal: 'vivid' }[p] || p;
       root.dataset.palette = p;
@@ -62,15 +64,18 @@
       var tint = function () {
         try {
           var th = root.dataset.theme || 'system', pa = root.dataset.palette || 'glass';
-          var bgs = { graphite: ['#19191A', '#E3E3E3'], glass: ['#1A1A1C', '#E4E4E6'], vivid: ['#1A1A1B', '#E3E5E8'], paper: ['#211E1A', '#E7DFD1'], aurora: ['#0E0F17', '#E3E5F0'], wood: ['#1F150E', '#EBDECA'] };
+          var bgs = { graphite: ['#19191A', '#E3E3E3'], glass: ['#1A1A1C', '#E4E4E6'], vivid: ['#1A1A1B', '#E3E5E8'], paper: ['#211E1A', '#E7DFD1'], aurora: ['#0E0F17', '#E3E5F0'], wood: ['#1F150E', '#EBDECA'], night: ['#0B0B0D', '#F4F5F8'] };
           var mine = /^custom-/.test(pa) && JSON.parse(localStorage.getItem('mono.pal') || 'null');
           if (mine && mine.bg && mine.bg[pa]) bgs[pa] = mine.bg[pa];
-          var light = th === 'light' || (th === 'system' && window.matchMedia && matchMedia('(prefers-color-scheme: light)').matches);
+          // (The first run is black in either theme.)
+          var first = !!document.querySelector('.onboard.duet');
+          var light = !first && (th === 'light' || (th === 'system' && window.matchMedia && matchMedia('(prefers-color-scheme: light)').matches));
           var meta = document.querySelector('meta[name="theme-color"]');
-          if (meta) meta.setAttribute('content', (bgs[pa] || bgs.glass)[light ? 1 : 0]);
+          if (meta) meta.setAttribute('content', first ? '#0B0B0D' : (bgs[pa] || bgs.glass)[light ? 1 : 0]);
         } catch (e) {}
       };
       tint();
+      window.__monoTint = tint;
       if (window.MutationObserver) {
         new MutationObserver(function () { tint(); setTimeout(tint, 400); }).observe(root, { attributes: true, attributeFilter: ['data-theme', 'data-palette'] });
       }
@@ -398,7 +403,7 @@
     } catch (e) {}
   </script>
   <script>
-    // Launch animation (Settings → Appearance, off unless chosen): the app fades in and settles.
+    // Launch animation (Settings → Appearance, off unless chosen): the app comes out of a blur.
     // Set before the first paint (#launch, html.launching in style.css); the app releases it
     // after its first frame. "mono.launch" is the app's copy ("1": on and no Battery saver).
     try {
@@ -431,7 +436,7 @@
        colours. The app fades it out after its first frame. -->
   <div id="boot" aria-hidden="true"><div class="boot-sb"></div><div class="boot-main"><div class="boot-tb"></div><div class="boot-stage"></div></div></div>
   <!-- The launch blur over everything (only while html.launching). -->
-  <div id="launch" aria-hidden="true"></div>
+  <div id="launch" aria-hidden="true"><i></i></div>
   <div id="main"></div>
   <script type="module">
     import init from './mono.js';
