@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- MonoDockTile.docktileplugin's Info.plist; build.sh fills in __VERSION__. -->
+<plist version="1.0">
+<dict>
+  <key>CFBundleName</key><string>MonoDockTile</string>
+  <key>CFBundleDisplayName</key><string>Mono Dock Tile</string>
+  <key>CFBundleIdentifier</key><string>app.mono.calendar.docktile</string>
+  <key>CFBundleExecutable</key><string>MonoDockTile</string>
+  <key>CFBundlePackageType</key><string>BNDL</string>
+  <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
+  <key>CFBundleDevelopmentRegion</key><string>en</string>
+  <key>CFBundleVersion</key><string>__VERSION__</string>
+  <key>CFBundleShortVersionString</key><string>__VERSION__</string>
+  <key>CFBundleSupportedPlatforms</key><array><string>MacOSX</string></array>
+  <key>LSMinimumSystemVersion</key><string>11.0</string>
+  <key>NSPrincipalClass</key><string>MonoDockTilePlugIn_app_mono_calendar</string>
+</dict>
+</plist>

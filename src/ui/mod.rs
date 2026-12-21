@@ -2,6 +2,8 @@
 
 /// Round 17 — Settings → Data → AI assistants (MCP).
 pub mod assistants;
+/// Round 45 — Settings → Appearance → App icon.
+pub mod app_icon;
 pub mod backdrop;
 /// Round 44 — the app icon on Mono's own pages.
 pub mod brand;

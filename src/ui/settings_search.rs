@@ -117,6 +117,8 @@ pub static INDEX: &[Entry] = &[
     e("haptics", General, I::Ripple, "t-teal", |t| t.haptics, "haptic haptics feedback vibration vibrate tick tap trackpad force touch slider snap magnet тактильный отклик вибрация вибро трекпад ползунок магнит тактильний відгук вібрація трекпад повзунок магніт haptisch feedback vibration trackpad regler haptique retour vibration trackpad curseur háptica respuesta vibración trackpad control deslizante haptisch trilling trackpad schuifknop").sec(|t| t.sec_features).hint(|t| t.haptics_desc).mac(),
     // ---- Appearance ----
     e("theme", Appearance, I::Sun, "t-blue", |t| t.theme, "dark light auto night mode appearance system тёмн темн светл ночн режим авто системн темн світл нічн режим dunkel hell nacht modus automatisch sombre clair nuit mode auto oscuro claro noche modo automático donker licht nacht modus automatisch").hint(|t| t.theme_auto_hint),
+    // Round 45.
+    e("app_icon", Appearance, I::Sparkle, "t-purple", |t| t.app_icon, "app icon dock taskbar tab favicon black light colour color new year christmas night stars иконка значок приложения док панель задач вкладка чёрная черная светлая цветная новогодняя ночная іконка значок застосунку панель завдань вкладка чорна світла кольорова новорічна нічна app-symbol symbol icon dock taskleiste schwarz hell farbe neujahr weihnachten nacht icône app dock barre des tâches onglet noire claire couleur nouvel an noël nuit icono app dock barra de tareas pestaña negro claro color año nuevo navidad noche app-icoon pictogram dock taakbalk tabblad zwart licht kleur nieuwjaar kerst nacht"),
     e("text_size", Appearance, I::Pencil, "t-indigo", |t| t.text_size, "font size text bigger smaller larger zoom scale шрифт размер текст крупн мельч масштаб шрифт розмір текст більш менш масштаб schrift schriftgröße text größer kleiner zoom police taille texte plus grand zoom fuente tamaño texto grande zoom lettergrootte tekst groter kleiner zoom"),
     e("palette", Appearance, I::Palette, "t-pink", |t| t.palette, "palette colours colors scheme wood paper glass contrast палитр цвет цветов схем дерев бумаг стекл контраст палітр кольор дерев папір скл контраст palette farben holz papier glas kontrast palette couleurs bois papier verre contraste paleta colores madera papel cristal contraste palet kleuren hout papier glas contrast"),
     e("own_palette", Appearance, I::Plus, "t-green", |t| t.palette_create, "custom own create new palette своя собственн создать новая палитр власн створити нова палітр eigene erstellen neue palette personnalisée créer nouvelle palette propia crear nueva paleta eigen maken nieuw palet").sec(|t| t.palette).near("palette"),
@@ -572,6 +574,7 @@ mod tests {
             include_str!("updates.rs"),
             include_str!("assistants.rs"),
             include_str!("login_row.rs"),
+            include_str!("app_icon.rs"),
         ];
         let mut ids = BTreeSet::new();
         for &src in srcs {

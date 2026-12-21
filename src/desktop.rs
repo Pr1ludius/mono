@@ -17,8 +17,9 @@ use crate::state::App;
 pub fn use_desktop_integration(app: App) {
     #[cfg(feature = "desktop")]
     imp::use_main_integration(app);
+    // Round 45 — the web: the tab's icon follows Settings → Appearance → App icon.
     #[cfg(not(feature = "desktop"))]
-    let _ = app;
+    crate::ui::app_icon::use_tab_icon(app);
 }
 
 /// Open (or bring to front) the compact "Today" widget.
@@ -344,6 +345,8 @@ window.__monoShown=(v)=>{if(off===!v)return;off=!v;document.dispatchEvent(new Ev
                     // hand it the bundle's picture now (the earliest the app can).
                     #[cfg(target_os = "macos")]
                     app_icon::refresh();
+                    // Round 45 — the picked icon, from the first moment.
+                    choose_app_icon(saved_settings().app_icon);
                 }
             });
         #[cfg(target_os = "macos")]
@@ -932,12 +935,82 @@ window.__monoShown=(v)=>{if(off===!v)return;off=!v;document.dispatchEvent(new Ev
         let _ = w;
         #[cfg(target_os = "macos")]
         app_icon::refresh();
+        // Round 45 — Windows: the picked icon on this window and its taskbar button.
+        #[cfg(windows)]
+        win_icon::apply(w);
+    }
+
+    /// Round 45 — the icon picked in Settings → Appearance → App icon: on a Mac in the Dock and
+    /// the app switcher (and, through the Dock tile plug-in, on the Dock while Mono is quit);
+    /// on Windows on Mono's windows and their taskbar buttons. Cheap when nothing changed.
+    fn choose_app_icon(icon: crate::model::AppIcon) {
+        let _ = icon;
+        #[cfg(target_os = "macos")]
+        app_icon::choose(icon);
+        #[cfg(windows)]
+        win_icon::choose(icon);
+    }
+
+    /// Round 45 — Windows: the picked icon (Mono.exe's icon resource `AppIcon::resource`,
+    /// build.rs) on each of Mono's windows, small for the window and big for its taskbar button
+    /// and Alt+Tab. A window keeps the one it was made with until a different one is picked.
+    #[cfg(windows)]
+    mod win_icon {
+        use std::cell::{Cell, RefCell};
+
+        use dioxus::desktop::tao::dpi::PhysicalSize;
+        use dioxus::desktop::tao::platform::windows::{IconExtWindows, WindowExtWindows};
+        use dioxus::desktop::tao::window::{Icon, WindowId};
+        use dioxus::desktop::DesktopService;
+
+        use crate::model::AppIcon;
+
+        thread_local! {
+            static PICKED: Cell<AppIcon> = const { Cell::new(AppIcon::Mono) };
+            /// The icon each window was given (a window not listed has Mono's own).
+            static GIVEN: RefCell<Vec<(WindowId, AppIcon)>> = const { RefCell::new(Vec::new()) };
+        }
+
+        pub fn choose(icon: AppIcon) {
+            if PICKED.with(|p| p.replace(icon)) == icon {
+                return;
+            }
+            for w in [super::alive(&super::MAIN), super::alive(&super::WIDGET)].into_iter().flatten() {
+                apply(&w);
+            }
+        }
+
+        pub fn apply(w: &DesktopService) {
+            let icon = PICKED.with(|p| p.get());
+            let id = w.window.id();
+            let had = GIVEN.with(|g| g.borrow().iter().find(|(i, _)| *i == id).map(|(_, x)| *x)).unwrap_or(AppIcon::Mono);
+            if had == icon {
+                return;
+            }
+            let sf = w.window.scale_factor();
+            let px = |n: f64| {
+                let p = (n * sf).round().max(n) as u32;
+                Some(PhysicalSize::new(p, p))
+            };
+            if let Ok(small) = Icon::from_resource(icon.resource(), px(16.0)) {
+                w.window.set_window_icon(Some(small));
+            }
+            if let Ok(big) = Icon::from_resource(icon.resource(), px(32.0)) {
+                w.window.set_taskbar_icon(Some(big));
+            }
+            GIVEN.with(|g| {
+                let mut g = g.borrow_mut();
+                g.retain(|(i, _)| *i != id);
+                g.push((id, icon));
+            });
+        }
     }
 
     /// macOS: the app icon. The bundle's icon is the Icon Composer icon in Assets.car
     /// (`CFBundleIconName`; macOS 26+ draws it in every icon style), with MonoDark.icns
     /// (`CFBundleIconFile`) for macOS 11-25: the same picture in light and dark mode, so Mono
-    /// changes nothing at run time (see docs/RELEASING.md, "The app icon").
+    /// changes nothing for the system's look (see docs/RELEASING.md, "The app icon"). Round 45:
+    /// an icon picked in Settings goes in the Dock (`choose`).
     ///
     /// Up to 0.1.3 Mono gave its bundle a light custom icon while macOS was light (0.1.0 a
     /// dark one while it was dark). `bundle_icon` takes such an icon off once, at the first
@@ -952,10 +1025,20 @@ window.__monoShown=(v)=>{if(off===!v)return;off=!v;document.dispatchEvent(new Ev
         use objc2::{class, msg_send, MainThreadMarker};
         use objc2_foundation::{NSBundle, NSString};
 
+        use crate::model::AppIcon;
+
         thread_local! {
             /// The Dock was handed MonoDark.icns this run.
             static DOCK_SET: Cell<bool> = const { Cell::new(false) };
+            /// Round 45 — the icon picked in Settings (None until Mono has said).
+            static PICKED: Cell<Option<AppIcon>> = const { Cell::new(None) };
         }
+
+        /// Round 45 — where Mono tells its Dock tile plug-in which icon to draw while Mono is
+        /// quit: this key in Mono's own preferences (app.mono.calendar), and this distributed
+        /// notification when it changes. The same names in packaging/macos/dock-tile/MonoDockTile.m.
+        pub(super) const DOCK_KEY: &str = "MonoAppIcon";
+        pub(super) const DOCK_NOTE: &str = "app.mono.calendar.app-icon";
 
         /// A string from the global preferences (NSGlobalDomain), e.g. "Dark" (a yes / no
         /// value reads as "1" / "0").
@@ -979,6 +1062,75 @@ window.__monoShown=(v)=>{if(off===!v)return;off=!v;document.dispatchEvent(new Ev
             }
         }
 
+        /// Round 45 — a picked icon's picture, Resources/AppIcons/<name>.png (512 px, drawn by
+        /// the system as the bundle's icon is: assets/icon/make_icon.py).
+        fn picked_image(name: &str) -> Option<Retained<AnyObject>> {
+            let dir = NSBundle::mainBundle().resourcePath()?.to_string();
+            let path = NSString::from_str(&format!("{dir}/AppIcons/{name}.png"));
+            // SAFETY: as in `icns_image`.
+            unsafe {
+                let image: Allocated<AnyObject> = msg_send![class!(NSImage), alloc];
+                msg_send![image, initWithContentsOfFile: &*path]
+            }
+        }
+
+        /// Round 45 — show the picked icon in the Dock and the app switcher (main thread): its
+        /// picture, or for Mono's own the bundle's (or MonoDark.icns while an earlier version's
+        /// custom icon may still be in the Dock's mind, as `refresh` does). Does nothing when
+        /// nothing changed. Then tells the Dock tile plug-in.
+        pub fn choose(icon: AppIcon) {
+            if MainThreadMarker::new().is_none() || PICKED.with(|p| p.replace(Some(icon))) == Some(icon) {
+                return;
+            }
+            let image = match icon.file() {
+                Some(name) => picked_image(name),
+                None if bundle_icon::was_custom() => icns_image("MonoDark"),
+                None => None,
+            };
+            // A test copy says what it did (there is no looking at the Dock from here).
+            if crate::update::test_window() {
+                eprintln!("app icon: {} ({})", icon.key(), if image.is_some() { "picture" } else { "the bundle's" });
+            }
+            // SAFETY: on the main thread (checked above), as AppKit requires; nil gives the
+            // Dock the bundle's own icon back.
+            unsafe {
+                let app: Retained<AnyObject> = msg_send![class!(NSApplication), sharedApplication];
+                let _: () = msg_send![&*app, setApplicationIconImage: image.as_deref()];
+            }
+            tell_dock(icon);
+        }
+
+        /// Round 45 — the Dock tile plug-in draws the picked icon on Mono's Dock tile while Mono is
+        /// quit (packaging/macos/dock-tile): it reads `DOCK_KEY` from Mono's preferences and
+        /// hears `DOCK_NOTE`. A test copy (its own data folder) leaves the user's Dock alone.
+        fn tell_dock(icon: AppIcon) {
+            if std::env::var_os("MONO_DATA_DIR").is_some_and(|d| !d.is_empty()) || crate::update::test_window() {
+                return;
+            }
+            // SAFETY: plain NSUserDefaults and NSDistributedNotificationCenter calls with
+            // NSString arguments (nil object and user info).
+            unsafe {
+                let defaults: Retained<AnyObject> = msg_send![class!(NSUserDefaults), standardUserDefaults];
+                let key = NSString::from_str(DOCK_KEY);
+                let saved: Option<Retained<NSString>> = msg_send![&*defaults, stringForKey: &*key];
+                let want = (icon != AppIcon::Mono).then(|| icon.key());
+                if saved.map(|s| s.to_string()).as_deref() == want {
+                    return;
+                }
+                match want {
+                    Some(v) => {
+                        let _: () = msg_send![&*defaults, setObject: &*NSString::from_str(v), forKey: &*key];
+                    }
+                    None => {
+                        let _: () = msg_send![&*defaults, removeObjectForKey: &*key];
+                    }
+                }
+                let center: Retained<AnyObject> = msg_send![class!(NSDistributedNotificationCenter), defaultCenter];
+                let none: Option<&AnyObject> = None;
+                let _: () = msg_send![&*center, postNotificationName: &*NSString::from_str(DOCK_NOTE), object: none, userInfo: none, deliverImmediately: true];
+            }
+        }
+
         /// At launch, before the first window (Stage Manager reads the bundle's icon when Mono
         /// starts): take an earlier version's custom icon off. Idempotent.
         pub fn prepare() {
@@ -992,7 +1144,9 @@ window.__monoShown=(v)=>{if(off===!v)return;off=!v;document.dispatchEvent(new Ev
                 return;
             }
             bundle_icon::clean_up();
-            if !bundle_icon::was_custom() || DOCK_SET.with(|d| d.replace(true)) {
+            // (A picked icon of Round 45 is in the Dock already: `choose`.)
+            let picked = PICKED.with(|p| p.get()).is_some_and(|i| i != AppIcon::Mono);
+            if picked || !bundle_icon::was_custom() || DOCK_SET.with(|d| d.replace(true)) {
                 return;
             }
             let Some(image) = icns_image("MonoDark") else { return };
@@ -1565,6 +1719,10 @@ await new Promise(() => {});
         // The menu bar item. Its menu clicks arrive through the muda handler below (see tray.rs).
         crate::tray::use_tray(app);
 
+        // Round 45 — Settings → Appearance → App icon.
+        let icon = use_memo(move || app.data.read().settings.app_icon);
+        use_effect(move || choose_app_icon(icon()));
+
         // Round 18 — quick add from anywhere: the system-wide shortcut and its panel.
         crate::quick_add::use_quick_add(app);
 
@@ -1858,7 +2016,9 @@ return typing;
 
         /// The bundle's icon is the Icon Composer icon (Assets.car, `CFBundleIconName`) with
         /// MonoDark.icns for older systems, the one `app_icon::refresh` hands the Dock: the
-        /// build must keep saying so. No light Mono.icns and no Dock tile plug-in any more.
+        /// build must keep saying so. No light Mono.icns any more. Round 45: the picked icons'
+        /// pictures where `picked_image` looks, and the Dock tile plug-in (named by
+        /// `NSDockTilePlugIn`) that draws one while Mono is quit, reading the key Mono writes.
         #[test]
         fn icon_names_match_the_bundle() {
             let build = include_str!("../build-desktop.sh");
@@ -1867,7 +2027,13 @@ return typing;
             assert!(build.contains(r#"cp assets/icon/MonoDark.icns "$APP/Contents/Resources/MonoDark.icns""#));
             assert!(build.contains("xcrun actool assets/icon/Mono.icon"));
             assert!(!build.contains("assets/icon/Mono.icns"));
-            assert!(!build.contains("NSDockTilePlugIn"));
+            assert!(build.contains("Contents/Resources/AppIcons"));
+            assert!(build.contains("NSDockTilePlugIn"));
+            assert!(build.contains("MonoDockTile.docktileplugin"));
+            let tile = include_str!("../packaging/macos/dock-tile/MonoDockTile.m");
+            assert!(tile.contains(&format!("@\"{}\"", super::app_icon::DOCK_KEY)));
+            assert!(tile.contains(&format!("@\"{}\"", super::app_icon::DOCK_NOTE)));
+            assert!(tile.contains("/Contents/Resources/AppIcons/%@.png"));
         }
     }
 }

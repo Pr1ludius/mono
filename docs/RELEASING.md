@@ -401,11 +401,36 @@ up by it, and the system's icon caches know Mono's icon under it.
   (`MonoDark.icns`) is the fallback. Without Xcode 26 the script warns and builds with the
   `.icns` alone; the release workflow sets `MONO_REQUIRE_ICON=1` to make that an error, picks
   the newest Xcode on the runner first, and checks `Assets.car` and both keys. Mono changes
-  nothing about its icon at run time.
+  nothing about its icon for the system's look (a picked icon, below, is another matter).
 - **Windows.** `build.rs` embeds `MonoDark.ico` in `Mono.exe` (Explorer, Start menu, taskbar,
   windows, Settings → Apps); `APP_ICON` in `packaging/windows/installer.nsi` names the same file
   for Setup and the uninstaller.
 - **Web.** The PWA icons and the favicon are the same picture; the favicon is full-bleed.
+
+**The other icons (Round 45).** Settings → Appearance → App icon (and, in the apps, a step of
+the first run) offers five more: Black, Light, Colour, New Year and Night (`AppIcon` in
+`src/model.rs`; `VARIANTS` in `make_icon.py`, the same page in other dress). `make_icon.py`
+draws each through Icon Composer and the system as it draws Mono's own, into
+`assets/icon/alt/`: `<name>.png` (512 px, the Dock's largest), `<name>.ico` and a flat
+`<name>.svg` for Mono's own pages. Where the picked one shows:
+
+- **macOS.** `build-desktop.sh` copies the PNGs to `Contents/Resources/AppIcons/`. While Mono
+  runs it puts the picked one in the Dock and the app switcher (`setApplicationIconImage:`;
+  `app_icon::choose` in `src/desktop.rs`). While it is quit, the Dock tile plug-in
+  (`packaging/macos/dock-tile/`, `Contents/PlugIns/MonoDockTile.docktileplugin`, named by
+  `NSDockTilePlugIn`) draws it on Mono's tile if Mono is kept in the Dock: Mono writes the pick
+  to its preferences (`MonoAppIcon` in `app.mono.calendar`) and posts
+  `app.mono.calendar.app-icon`; the plug-in reads that and nothing else. For Mono's own icon both
+  leave the Dock to the bundle's icon (in the system's icon style). The plug-in needs clang;
+  `MONO_REQUIRE_DOCKTILE=1` (the release workflow) makes a build without it an error. A test copy
+  (`MONO_DATA_DIR` set) never writes the pick. Finder, Launchpad and Spotlight keep the
+  bundle's icon: changing it would change the signed bundle.
+- **Windows.** `build.rs` embeds the five `.ico` files in `Mono.exe` as icon resources
+  101–105 (`ALT_ICONS`; `AppIcon::resource`), and Mono sets the picked one on its windows (the
+  small icon) and their taskbar buttons (the big one). The Start menu, Explorer and a pinned
+  button while Mono is closed keep `Mono.exe`'s own.
+- **Web.** The tab's icon (every `<link rel="icon">`) becomes the picked one's SVG. Not offered
+  on a phone or a tablet, whose home screen keeps the icon it was added with.
 
 **Leftovers of the light/dark icons (up to 0.1.3), and how they go away.**
 
@@ -421,7 +446,8 @@ up by it, and the system's icon caches know Mono's icon under it.
   it and all extended attributes before signing (`codesign` refuses Finder info).
 - Up to 0.1.3 the bundle also had a Dock tile plug-in
   (`Contents/PlugIns/MonoDockTile.docktileplugin`, named by `NSDockTilePlugIn`) that drew the
-  light icon on a quit Mono's Dock tile in light mode, and the light `Mono.icns`. Both are gone;
+  light icon on a quit Mono's Dock tile in light mode, and the light `Mono.icns`. Both went in
+  0.1.4 (Round 45 brings a plug-in of that name back for the picked icon, see above);
   the in-app updater removes files a release no longer has. But the Dock keeps a plug-in it has
   loaded, with the picture it has read, until the next login: until then a **quit** Mono can
   still show the old light icon in a light Dock. Logging out and in (or `killall Dock`) ends it.

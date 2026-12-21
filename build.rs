@@ -18,9 +18,16 @@ use std::process::Command;
 /// button and the windows show, also before Mono has ever run).
 const APP_ICON: &str = "MonoDark.ico";
 
+/// Round 45 — the other icons (Settings → Appearance → App icon), assets/icon/alt/<name>.ico,
+/// as icon resources of their own: `AppIcon::resource` in src/model.rs names the same ids.
+const ALT_ICONS: [(u16, &str); 5] = [(101, "black"), (102, "light"), (103, "colour"), (104, "newyear"), (105, "night")];
+
 fn main() {
     println!("cargo:rerun-if-changed=build.rs");
     println!("cargo:rerun-if-changed=assets/icon/{APP_ICON}");
+    for (_, name) in ALT_ICONS {
+        println!("cargo:rerun-if-changed=assets/icon/alt/{name}.ico");
+    }
     println!("cargo:rerun-if-env-changed=RC");
     println!("cargo:rerun-if-env-changed=MONO_REQUIRE_ICON");
     // The app's version may come from the release workflow instead of Cargo.toml (src/update.rs).
@@ -72,7 +79,7 @@ fn windows_resources() {
     };
     let script = out.join("mono.rc");
     let res = out.join("mono.res");
-    if std::fs::write(&script, resource_script(&manifest.join("assets").join("icon").join(APP_ICON))).is_err() {
+    if std::fs::write(&script, resource_script(&manifest.join("assets").join("icon"))).is_err() {
         fail("could not write the resource script: Mono.exe gets no icon.");
         return;
     }
@@ -91,17 +98,20 @@ fn windows_resources() {
     }
 }
 
-/// The icon (as resource 32512, the id dioxus looks for) and a VERSIONINFO block.
-/// Numbers instead of winver.h names, so no SDK include path is needed.
-fn resource_script(icon: &Path) -> String {
+/// The icon (as resource 32512, the id dioxus looks for), the other icons (ALT_ICONS) and a
+/// VERSIONINFO block. Numbers instead of winver.h names, so no SDK include path is needed.
+fn resource_script(icons: &Path) -> String {
+    let path = |p: &Path| p.display().to_string().replace('\\', "\\\\");
+    let alt: String = ALT_ICONS.iter().map(|(id, name)| format!("{id} ICON \"{}\"\n", path(&icons.join("alt").join(format!("{name}.ico"))))).collect();
+    let icon = &icons.join(APP_ICON);
     // MONO_VERSION (the release workflow, from the tag) wins over Cargo.toml, as in the app.
     let version = std::env::var("MONO_VERSION").ok().filter(|v| !v.is_empty()).unwrap_or_else(|| std::env::var("CARGO_PKG_VERSION").unwrap_or_default());
     let nums: Vec<String> = version.split(['-', '+']).next().unwrap_or("").split('.').map(|n| n.parse::<u16>().unwrap_or(0).to_string()).chain(std::iter::repeat("0".to_string())).take(3).collect();
     let (major, minor, patch) = (&nums[0], &nums[1], &nums[2]);
-    let icon = icon.display().to_string().replace('\\', "\\\\");
+    let icon = path(icon);
     format!(
         r#"32512 ICON "{icon}"
-
+{alt}
 1 VERSIONINFO
 FILEVERSION {major},{minor},{patch},0
 PRODUCTVERSION {major},{minor},{patch},0

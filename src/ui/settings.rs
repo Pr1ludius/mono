@@ -606,7 +606,7 @@ pub fn city_of(zone: &str) -> String {
     zone.rsplit('/').next().unwrap_or(zone).replace('_', " ")
 }
 
-fn set_settings(app: crate::state::App, f: impl FnOnce(&mut Settings)) {
+pub(crate) fn set_settings(app: crate::state::App, f: impl FnOnce(&mut Settings)) {
     crate::state::user_changed();
     let mut data = app.data;
     f(&mut data.write().settings);
@@ -963,6 +963,8 @@ fn AppearanceTab() -> Element {
             }
             div { class: "theme-hint", "{t.theme_auto_hint}" }
         }
+        // Round 45.
+        super::app_icon::AppIconSection {}
         TextSizeCard {}
         super::palette_editor::PaletteSection {}
         div { class: "set-section-title", "{t.sec_motion}" }

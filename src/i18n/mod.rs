@@ -1436,6 +1436,20 @@ pub struct Tr {
     pub ob_look_hint: &'static str,
     pub ob_note: &'static str,
     pub ob_all_yours: &'static str,
+    /// Round 45 — Settings → Appearance → App icon: the title, each icon's name, and where it shows.
+    pub app_icon: &'static str,
+    pub icon_black: &'static str,
+    pub icon_light: &'static str,
+    pub icon_colour: &'static str,
+    pub icon_newyear: &'static str,
+    pub icon_night: &'static str,
+    pub app_icon_mac: &'static str,
+    pub app_icon_win: &'static str,
+    pub app_icon_web: &'static str,
+    /// Round 45 — the first run's icon step (the apps only): the question and, for each system, where it shows.
+    pub ob_icon_q: &'static str,
+    pub ob_icon_mac: &'static str,
+    pub ob_icon_win: &'static str,
     /// ⌘K with an empty field: how to write a line, (what to type, what it does). The last
     /// pair (a task) shows only while the to-do list is on. Every example must parse.
     pub pal_guide: [(&'static str, &'static str); 7],

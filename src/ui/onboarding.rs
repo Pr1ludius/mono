@@ -23,6 +23,8 @@ enum Step {
     Name,
     Uses,
     Time,
+    /// Round 45 — the apps only: the app icon (Settings → Appearance → App icon).
+    Icon,
     Look,
     Fx,
 }
@@ -34,6 +36,7 @@ impl Step {
             Step::Name => "name",
             Step::Uses => "uses",
             Step::Time => "time",
+            Step::Icon => "icon",
             Step::Look => "look",
             Step::Fx => "fx",
         }
@@ -50,7 +53,13 @@ impl Step {
 }
 
 fn steps() -> Vec<Step> {
-    vec![Step::Welcome, Step::Name, Step::Uses, Step::Time, Step::Look, Step::Fx]
+    let mut v = vec![Step::Welcome, Step::Name, Step::Uses, Step::Time, Step::Look, Step::Fx];
+    // Round 45 — an app's icon shows in the Dock or on the taskbar; a browser tab's hardly matters
+    // on day one (Settings has it).
+    if cfg!(feature = "desktop") {
+        v.insert(4, Step::Icon);
+    }
+    v
 }
 
 /// The setup sheet shown until `settings.onboarded`.
@@ -154,7 +163,8 @@ fn OnboardingBody() -> Element {
             // The dark around a window onto the app (a computer; OB_DUET_JS places it).
             div { class: "ob-window", aria_hidden: "true" }
             div { class: "ob-top", aria_hidden: "true",
-                crate::ui::brand::BrandMark { size: "ob-logo" }
+                // (The icon picked on the icon step, at once.)
+                crate::ui::app_icon::AppIconPic { icon: app.data.read().settings.app_icon, size: "ob-logo" }
                 span { class: "ob-brand", "Mono" }
                 span { class: "spacer" }
                 span { class: "ob-count", "{step_of}" }
@@ -175,6 +185,7 @@ fn OnboardingBody() -> Element {
                         Step::Name => rsx! { NameStep { need: show_need, on_next: move |_| next() } },
                         Step::Uses => rsx! { UseStep { need: show_need } },
                         Step::Time => rsx! { TimeStep {} },
+                        Step::Icon => rsx! { IconStep {} },
                         Step::Look => rsx! { LookStep {} },
                         Step::Fx => rsx! { FxStep {} },
                     }
@@ -200,6 +211,7 @@ fn OnboardingBody() -> Element {
                     Step::Name => rsx! { NoteArt {} },
                     Step::Uses => rsx! { CalsArt {} },
                     Step::Time => rsx! { ClockArt {} },
+                    Step::Icon => rsx! { IconArt {} },
                     Step::Look | Step::Fx => rsx! {},
                 }
             }
@@ -239,6 +251,48 @@ fn MarkArt() -> Element {
                 path { class: "pen", "pathLength": "1", d: PEN }
             }
         }
+    }
+}
+
+/// Round 45 — beside the icon step: the picked icon, large, and in its place among other apps
+/// (a Mac's Dock, or Windows' taskbar).
+#[component]
+fn IconArt() -> Element {
+    let app = use_app();
+    let icon = app.data.read().settings.app_icon;
+    let shelf = if cfg!(windows) { "ob-shelf win" } else { "ob-shelf" };
+    rsx! {
+        div { class: "ob-icon-art",
+            div { class: "ob-icon-big", key: "{icon.key()}",
+                div { class: "ob-mark-glow" }
+                crate::ui::app_icon::AppIconPic { icon, size: "ob-icon-pic" }
+            }
+            div { class: "{shelf}",
+                span { class: "ob-app a" }
+                span { class: "ob-app b" }
+                span { class: "ob-app me",
+                    crate::ui::app_icon::AppIconPic { icon, size: "ob-shelf-pic" }
+                }
+                span { class: "ob-app c" }
+                span { class: "ob-app d" }
+            }
+        }
+    }
+}
+
+/// Round 45 — the apps' icon step: the six icons (Settings → Appearance → App icon); a pick
+/// shows at once, large beside it and in the header.
+#[component]
+fn IconStep() -> Element {
+    let app = use_app();
+    let t = app.t();
+    let hint = if cfg!(windows) { t.ob_icon_win } else { t.ob_icon_mac };
+    rsx! {
+        div { class: "ob-q",
+            h2 { Words { text: t.ob_icon_q.to_string() } }
+            p { class: "ob-lead", "{hint}" }
+        }
+        crate::ui::app_icon::AppIconPicker {}
     }
 }
 
@@ -1239,7 +1293,7 @@ mod tests {
             let mut d = Data::default();
             d.calendars.retain(|c| super::use_options(t).iter().all(|(n, _)| c.name != *n));
             use super::Step;
-            for s in [Step::Welcome, Step::Time, Step::Look, Step::Fx] {
+            for s in [Step::Welcome, Step::Time, Step::Icon, Step::Look, Step::Fx] {
                 assert!(super::answered(&d, t, s), "{s:?}");
             }
             d.settings.name = "   ".into();
@@ -1265,6 +1319,12 @@ mod tests {
         let mut names: Vec<&str> = all.iter().map(|s| s.attr()).collect();
         names.dedup();
         assert_eq!(names.len(), all.len());
+        // Round 45 — the icon step in the apps, before the look.
+        assert_eq!(all.contains(&Step::Icon), cfg!(feature = "desktop"));
+        if let Some(i) = all.iter().position(|s| *s == Step::Icon) {
+            assert_eq!(all[i - 1], Step::Time);
+            assert_eq!(all[i + 1], Step::Look);
+        }
     }
 
     /// Round 29 — the tour's card keeps clear of a phone's notch / Dynamic Island (the app's

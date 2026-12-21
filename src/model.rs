@@ -373,6 +373,78 @@ pub enum Theme {
     System,
 }
 
+/// Round 45 — the app's icon (Settings → Appearance → App icon): Mono's own, or one of the
+/// pictures in assets/icon/alt (drawn by assets/icon/make_icon.py, VARIANTS). Shown in the
+/// Dock and the app switcher on a Mac, on Mono's windows and taskbar buttons on Windows, and as
+/// the tab's icon on the web; Finder, Launchpad and the Start menu keep Mono's own (the app
+/// is signed as it is).
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default, Hash, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum AppIcon {
+    /// (Also any icon a newer Mono knows and this one doesn't: see its Deserialize.)
+    #[default]
+    Mono,
+    Black,
+    Light,
+    Colour,
+    NewYear,
+    Night,
+}
+
+impl AppIcon {
+    /// In the order Settings shows them (make_icon.py's VARIANT_ORDER after Mono's own).
+    pub const ALL: [AppIcon; 6] = [AppIcon::Mono, AppIcon::Black, AppIcon::Light, AppIcon::Colour, AppIcon::NewYear, AppIcon::Night];
+
+    /// Its name in assets/icon/alt and in the app (Resources/AppIcons/<name>.png on a Mac);
+    /// None for Mono's own.
+    pub fn file(self) -> Option<&'static str> {
+        match self {
+            AppIcon::Mono => None,
+            AppIcon::Black => Some("black"),
+            AppIcon::Light => Some("light"),
+            AppIcon::Colour => Some("colour"),
+            AppIcon::NewYear => Some("newyear"),
+            AppIcon::Night => Some("night"),
+        }
+    }
+
+    fn is_mono(&self) -> bool {
+        *self == AppIcon::Mono
+    }
+
+    /// As saved (and as the Dock tile plug-in reads it): "mono", "black", …
+    pub fn key(self) -> &'static str {
+        self.file().unwrap_or("mono")
+    }
+
+    /// The icon saved as `key` (Mono's own for one this version doesn't know).
+    pub fn from_key(key: &str) -> AppIcon {
+        AppIcon::ALL.into_iter().find(|i| i.key() == key).unwrap_or_default()
+    }
+
+    /// Windows: its icon resource in Mono.exe (build.rs). 32512 is Mono's own (the id the
+    /// window class takes).
+    #[cfg_attr(not(windows), allow(dead_code))]
+    pub fn resource(self) -> u16 {
+        match self {
+            AppIcon::Mono => 32512,
+            AppIcon::Black => 101,
+            AppIcon::Light => 102,
+            AppIcon::Colour => 103,
+            AppIcon::NewYear => 104,
+            AppIcon::Night => 105,
+        }
+    }
+}
+
+impl<'de> Deserialize<'de> for AppIcon {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        // Leniently: a newer Mono's icon (or anything else) is Mono's own here.
+        let v = serde_json::Value::deserialize(d)?;
+        Ok(v.as_str().map(AppIcon::from_key).unwrap_or_default())
+    }
+}
+
 /// Text size steps (percent), Settings → Appearance → Text size.
 pub const TEXT_SIZES: [u16; 6] = [85, 92, 100, 110, 120, 130];
 
@@ -1442,6 +1514,9 @@ impl View {
 pub struct Settings {
     #[serde(default)]
     pub theme: Theme,
+    /// Round 45 — Settings → Appearance → App icon.
+    #[serde(default, skip_serializing_if = "AppIcon::is_mono")]
+    pub app_icon: AppIcon,
     #[serde(default)]
     pub palette: Palette,
     /// The user's own palettes (Settings → Appearance), up to three.
@@ -1912,6 +1987,7 @@ impl Default for Settings {
     fn default() -> Self {
         Settings {
             theme: Theme::System,
+            app_icon: AppIcon::Mono,
             palette: Palette::Glass,
             custom_palettes: Vec::new(),
             lang: Lang::En,

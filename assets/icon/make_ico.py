@@ -33,15 +33,23 @@ def main():
     try:
         iconset = os.path.join(tmp, 'Mono.iconset')
         subprocess.run(['iconutil', '-c', 'iconset', os.path.join(HERE, icns), '-o', iconset], check=True)
-        files = {}
-        for size, name in SMALL.items():
-            files[size] = os.path.join(iconset, name)
+        build({size: os.path.join(iconset, name) for size, name in SMALL.items()}, os.path.join(HERE, render1024), os.path.join(HERE, ico))
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+def build(small, render1024, path):
+    """An .ico at `path` from the system's 16 and 32 px drawings (`small`: {16: png, 32: png})
+    and its 1024 px one. Round 45 — also the other icons' (make_icon.py, VARIANTS)."""
+    tmp = tempfile.mkdtemp(prefix='mono-ico-')
+    try:
+        files = dict(small)
         for size in FROM_SMALL_32:
             out = os.path.join(tmp, f'{size}.png')
             sips(['-z', str(size), str(size), files[32], '--out', out])
             files[size] = out
         cropped = os.path.join(tmp, 'crop.png')
-        sips(['-c', str(CROP), str(CROP), os.path.join(HERE, render1024), '--out', cropped])
+        sips(['-c', str(CROP), str(CROP), render1024, '--out', cropped])
         for size in LARGE:
             out = os.path.join(tmp, f'{size}.png')
             sips(['-z', str(size), str(size), cropped, '--out', out])
@@ -63,7 +71,6 @@ def main():
             offset += len(data)
         for data in images:
             out += data
-        path = os.path.join(HERE, ico)
         with open(path, 'wb') as f:
             f.write(out)
         print(f'Wrote {path} ({", ".join(map(str, sizes))} px, {len(out) // 1024} KB)')

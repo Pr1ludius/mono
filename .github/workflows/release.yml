@@ -81,6 +81,8 @@ jobs:
           # The Icon Composer icon (macOS 26+ draws it in every icon style): fail rather than
           # ship the flat one only.
           MONO_REQUIRE_ICON: "1"
+          # Round 45 — the Dock tile plug-in (the picked app icon while Mono is quit).
+          MONO_REQUIRE_DOCKTILE: "1"
           # The app's own version (Settings → About, the updater) and Info.plist's: the tag's.
           MONO_VERSION: ${{ needs.version.outputs.version }}
         run: |
@@ -98,12 +100,16 @@ jobs:
           codesign --verify --deep --strict --verbose=2 dist-desktop/Mono.app
           plutil -lint dist-desktop/Mono.app/Contents/Info.plist
           # The icon (docs/RELEASING.md, "The app icon"): the compiled Icon Composer icon, and
-          # MonoDark.icns for macOS 11-25. No Dock tile plug-in any more.
+          # MonoDark.icns for macOS 11-25. Round 45: the other icons to pick, and the Dock tile
+          # plug-in that shows the picked one while Mono is quit (both architectures).
           test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIconName' dist-desktop/Mono.app/Contents/Info.plist)" = Mono
           test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIconFile' dist-desktop/Mono.app/Contents/Info.plist)" = MonoDark
           test -s dist-desktop/Mono.app/Contents/Resources/Assets.car
           test -s dist-desktop/Mono.app/Contents/Resources/MonoDark.icns
-          test ! -e dist-desktop/Mono.app/Contents/PlugIns
+          for n in black light colour newyear night; do test -s "dist-desktop/Mono.app/Contents/Resources/AppIcons/$n.png"; done
+          test "$(/usr/libexec/PlistBuddy -c 'Print :NSDockTilePlugIn' dist-desktop/Mono.app/Contents/Info.plist)" = MonoDockTile.docktileplugin
+          lipo -info dist-desktop/Mono.app/Contents/PlugIns/MonoDockTile.docktileplugin/Contents/MacOS/MonoDockTile | grep -q arm64
+          lipo -info dist-desktop/Mono.app/Contents/PlugIns/MonoDockTile.docktileplugin/Contents/MacOS/MonoDockTile | grep -q x86_64
       # For the disk image: packaging/macos/dmg/build.sh installs dmgbuild (pinned, with hashes)
       # into a Python environment of its own. If this step fails the job goes on: build.sh then
       # takes the python3 the machine has (3.9 or newer is enough), and if that fails too the

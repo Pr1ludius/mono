@@ -70,6 +70,25 @@ else
   echo "warning: assets/icon/Mono.icon could not be compiled (needs Xcode 26 or later); the app gets MonoDark.icns only" >&2
 fi
 rm -rf "$ICON_TMP"
+# Round 45 — the other icons (Settings → Appearance → App icon; assets/icon/make_icon.py): Mono
+# puts the picked one in the Dock while it runs (src/desktop.rs, `app_icon::choose`), and its
+# Dock tile plug-in draws it there while Mono is quit (packaging/macos/dock-tile/). Needs clang
+# (the Command Line Tools); without it Mono is built without the plug-in (the Dock then shows
+# Mono's own icon while Mono is quit). MONO_REQUIRE_DOCKTILE=1 (the release workflow) makes
+# that an error.
+mkdir -p "$APP/Contents/Resources/AppIcons"
+cp assets/icon/alt/*.png "$APP/Contents/Resources/AppIcons/"
+DOCKTILE_KEY=""
+if bash packaging/macos/dock-tile/build.sh "$APP/Contents/PlugIns/MonoDockTile.docktileplugin" "$VERSION"; then
+  DOCKTILE_KEY="<key>NSDockTilePlugIn</key><string>MonoDockTile.docktileplugin</string>"
+else
+  rm -rf "$APP/Contents/PlugIns"
+  if [ "${MONO_REQUIRE_DOCKTILE:-}" = 1 ]; then
+    echo "error: the Dock tile plug-in could not be built" >&2
+    exit 1
+  fi
+  echo "warning: the Dock tile plug-in could not be built; the Dock shows Mono's own icon while Mono is quit" >&2
+fi
 # Each sound pack's reminder and morning-summary sound, for notifications that macOS shows
 # while Mono is closed (src/mac_notify.rs, `pack_file`; how they were made: src/sound.rs).
 cp assets/sounds/mono-*.caf "$APP/Contents/Resources/"
@@ -91,6 +110,7 @@ cat > "$APP/Contents/Info.plist" <<PLIST
   <key>CFBundleExecutable</key><string>Mono</string>
   <key>CFBundleIconFile</key><string>MonoDark</string>
   $ICON_KEY
+  $DOCKTILE_KEY
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>LSMinimumSystemVersion</key><string>11.0</string>
   <key>NSHighResolutionCapable</key><true/>

@@ -30,6 +30,11 @@ page) and holds the same picture.
                                   favicon-192 pictures, site/assets/favicon.svg and the
                                   favicon in index.html
   docs/icon-preview.png           1024 / 128 / 32 / 16, on light and dark
+  assets/icon/alt/<name>.png, .ico, .svg
+                                  Round 45: the other icons to pick (VARIANTS below; Settings →
+                                  Appearance → App icon), each drawn by the system as above:
+                                  512 px for the Dock (macOS), an .ico (Windows, build.rs) and
+                                  a flat SVG for Mono's own pages
 """
 import os, re, shutil, subprocess, sys, tempfile, json
 
@@ -97,16 +102,138 @@ def svg(body, defs=''):
 
 
 def layers(look):
-    """Icon Composer's layers, top first: (name, svg)."""
-    L = LOOKS[look]
+    """Icon Composer's layers, top first: (name, svg). `look`: a name in LOOKS, or a variant's
+    artwork (VARIANTS)."""
+    L = LOOKS[look] if isinstance(look, str) else look
+    ground = (ugrad('g', 0, 0, 1024, 1024, L['bg_diag']) if 'bg_diag' in L else vgrad('g', *L['bg']))
+    edge = (f'<path d="{G["front"]}" fill="none" stroke="{L["page_edge"]}" stroke-width="5"/>' if L.get('page_edge') else '')
     return [
         ('flap', svg(f'<path d="{G["flap"]}" fill="url(#f)"/>',
                      ugrad('f', *G['mid'], *G['tip'], [(0, L['flap'][0]), (1, L['flap'][1])]))),
-        ('sheet', svg(f'<path d="{G["front"]}" fill="url(#p)"/><path d="{G["header"]}" fill="url(#h)"/>',
-                      vgrad('p', *L['page']) + vgrad('h', *L['head']))),
-        ('aurora', svg(f'<path d="{G["aurora"]}" fill="url(#a)"/>', ugrad('a', G['glow'][0], G['glow'][0], G['glow'][1], G['glow'][1], AURORA))),
-        ('bg', svg('<rect width="1024" height="1024" fill="url(#g)"/>', vgrad('g', *L['bg']))),
+        ('sheet', svg(f'<path d="{G["front"]}" fill="url(#p)"/>{L.get("on_page", "")}<path d="{G["header"]}" fill="url(#h)"/>{edge}{L.get("on_sheet", "")}',
+                      vgrad('p', *L['page']) + vgrad('h', *L['head']) + L.get('sheet_defs', ''))),
+        ('aurora', svg(f'<path d="{G["aurora"]}" fill="url(#a)"/>', ugrad('a', G['glow'][0], G['glow'][0], G['glow'][1], G['glow'][1], L.get('aurora', AURORA)))),
+        ('bg', svg(f'<rect width="1024" height="1024" fill="url(#g)"/>{L.get("on_ground", "")}', ground)),
     ]
+
+
+# ---- Round 45: the other icons, picked in Settings → Appearance → App icon ----
+# Mono shows the one picked in the Dock and the app switcher while it runs (and, through its
+# Dock tile plug-in, on the Dock while it is quit), in Mono.exe's windows and on the taskbar,
+# and as the tab's icon on the web. The same page, in other dress. Finder, Launchpad and the
+# Start menu keep the icon above (the app bundle and Mono.exe are signed as they are).
+import random as _random
+
+
+def _stars(seed, n, area, r=(1.6, 4.2), alpha=(.35, .95), keep=None):
+    """n stars (round dots) in area (x0, y0, x1, y1), the same every run; keep(x, y) says
+    where one may go."""
+    rnd = _random.Random(seed)
+    out = []
+    while len(out) < n:
+        x, y = rnd.uniform(area[0], area[2]), rnd.uniform(area[1], area[3])
+        if keep and not keep(x, y):
+            continue
+        out.append(f'<circle cx="{x:.1f}" cy="{y:.1f}" r="{rnd.uniform(*r):.1f}" fill="#FFFFFF" fill-opacity="{rnd.uniform(*alpha):.2f}"/>')
+    return ''.join(out)
+
+
+def _sparkle(x, y, s, alpha=1.0):
+    """A four-pointed glint, s from tip to tip."""
+    h, w = s / 2, s * .09
+    return (f'<path d="M {x} {y - h} Q {x + w} {y - w} {x + h} {y} Q {x + w} {y + w} {x} {y + h} '
+            f'Q {x - w} {y + w} {x - h} {y} Q {x - w} {y - w} {x} {y - h} Z" fill="#FFFFFF" fill-opacity="{alpha}"/>')
+
+
+def _flake(x, y, s, alpha=1.0, width=7):
+    """A six-armed snowflake, s across."""
+    import math
+    h = s / 2
+    d = []
+    for k in range(6):
+        a = math.pi / 3 * k - math.pi / 2
+        ex, ey = x + h * math.cos(a), y + h * math.sin(a)
+        d.append(f'M {x:.1f} {y:.1f} L {ex:.1f} {ey:.1f}')
+        bx, by = x + h * .55 * math.cos(a), y + h * .55 * math.sin(a)
+        for side in (-1, 1):
+            b = a + side * math.pi / 4
+            d.append(f'M {bx:.1f} {by:.1f} L {bx + h * .3 * math.cos(b):.1f} {by + h * .3 * math.sin(b):.1f}')
+    return f'<path d="{" ".join(d)}" fill="none" stroke="#FFFFFF" stroke-opacity="{alpha}" stroke-width="{width}" stroke-linecap="round"/>'
+
+
+def _in_frame(x, y, pad=26):
+    """In the tile's black frame round the page, clear of the page and the tile's corners."""
+    p = PAGE
+    on_page = p['x0'] - pad < x < p['x1'] + pad and p['y0'] - pad < y < p['y1'] + pad
+    return not on_page and 40 < x < 984 and 40 < y < 984 and not ((x < 150 or x > 874) and (y < 150 or y > 874))
+
+
+def _snow_cap():
+    """Snow settled along the top of the page: a soft drift over its edge, rounder at the
+    ends, with three drips hanging into the header."""
+    p = PAGE
+    x0, x1, y0 = p['x0'], p['x1'], p['y0']
+    base = y0 + 44                          # the drift's underside, inside the header
+    crest = [-40, -54, -36, -50, -30, -46, -38]   # its top over the page edge, left to right
+    n = len(crest)
+    left, right = x0 + 6, x1 - 6
+    xs = [left + 46 + (right - left - 92) * k / (n - 1) for k in range(n)]
+    d = f'M {left} {base - 6} C {left - 4} {y0 - 6} {left + 14} {y0 + crest[0] + 8} {xs[0]:.1f} {y0 + crest[0]}'
+    for k in range(1, n):
+        mx = (xs[k - 1] + xs[k]) / 2
+        dip = y0 + max(crest[k - 1], crest[k]) + 12
+        d += (f' C {xs[k - 1] + 30:.1f} {y0 + crest[k - 1]} {mx - 20:.1f} {dip} {mx:.1f} {dip}'
+              f' C {mx + 20:.1f} {dip} {xs[k] - 30:.1f} {y0 + crest[k]} {xs[k]:.1f} {y0 + crest[k]}')
+    d += f' C {right - 14} {y0 + crest[-1] + 8} {right + 4} {y0 - 6} {right} {base - 6}'
+    # The underside, right to left, with its drips.
+    drips = [(x1 - 170, 46), (x0 + 430, 70), (x0 + 200, 38)]
+    d += f' C {right - 2} {base + 2} {right - 16} {base} {right - 40} {base}'
+    for dx, dl in drips:
+        w = 17
+        d += (f' L {dx + w + 14} {base} C {dx + w + 2} {base} {dx + w} {base + 4} {dx + w} {base + 12}'
+              f' L {dx + w} {base + dl - w} A {w} {w} 0 0 1 {dx - w} {base + dl - w}'
+              f' L {dx - w} {base + 12} C {dx - w} {base + 4} {dx - w - 2} {base} {dx - w - 14} {base}')
+    d += f' L {left + 40} {base} C {left + 16} {base} {left + 2} {base + 2} {left} {base - 6} Z'
+    return f'<path d="{d}" fill="url(#snow)"/><path d="{d}" fill="none" stroke="#B9C9EE" stroke-opacity=".35" stroke-width="3"/>'
+
+
+NIGHT_PAGE = PAGE['y0'] + PAGE['head']
+VARIANTS = {
+    # Black: a graphite page on black, its header silver; only the next page keeps Mono's colour.
+    'black': dict(bg=('#1A1A1D', '#030304'), fill='srgb:0.01176,0.01176,0.01569,1.00000',
+                  page=('#2C2C31', '#17171A'), head=('#F4F5F8', '#C3C7D0'), flap=('#4A4C53', '#9EA2AC'),
+                  page_edge='rgba(255,255,255,.10)'),
+    # Light: the page on paper.
+    'light': dict(bg=('#FFFFFF', '#E1E5EC'), fill='srgb:0.93333,0.94118,0.95686,1.00000',
+                  page=('#FFFFFF', '#F8F9FB'), head=('#4C9BFF', '#1570D1'), flap=('#C3C7D0', '#F4F5F8'),
+                  page_edge='rgba(25,25,28,.09)'),
+    # Colour: the tile in Mono's blue to violet, the page's header and the next page black.
+    'colour': dict(bg_diag=[(0, '#2E8BFF'), (.45, '#5E5CE6'), (1, '#9B6BF2')], bg=('#2E8BFF', '#9B6BF2'),
+                   fill='srgb:0.36863,0.36078,0.90196,1.00000',
+                   page=('#FFFFFF', '#EEF0F4'), head=('#2A2A30', '#0B0B0D'), flap=('#C3C7D0', '#FAFBFC'),
+                   aurora=[(0, '#2A2A30'), (1, '#0B0B0D')]),
+    # New Year: snow settled on the page, snowflakes in the night round it.
+    'newyear': dict(bg=('#1A2350', '#070912'), fill='srgb:0.05490,0.07059,0.16078,1.00000',
+                    page=('#FFFFFF', '#EEF0F4'), head=('#4C9BFF', '#1570D1'), flap=('#C3C7D0', '#FAFBFC'),
+                    on_ground=(_flake(70, 300, 58, .9) + _flake(958, 210, 46, .75) + _flake(62, 760, 40, .6)
+                               + _flake(952, 640, 62, .85) + _flake(300, 962, 44, .7) + _flake(760, 58, 40, .7)
+                               + _stars(7, 26, (30, 30, 994, 994), r=(2, 5), alpha=(.3, .8), keep=_in_frame)),
+                    on_sheet=_snow_cap(),
+                    sheet_defs=vgrad('snow', '#FFFFFF', '#E6EEFF')),
+    # Night: a dark page under the stars, a crescent moon, the header in Mono's indigo.
+    'night': dict(bg=('#141633', '#040407'), fill='srgb:0.03137,0.03529,0.08627,1.00000',
+                  page=('#23264A', '#13142A'), head=('#7B79F0', '#5E5CE6'), flap=('#8C90C4', '#E2E3F7'),
+                  page_edge='rgba(255,255,255,.08)',
+                  on_ground=_stars(11, 34, (30, 30, 994, 994), r=(1.8, 4.6), alpha=(.3, .95), keep=_in_frame)
+                  + _sparkle(70, 230, 54, .95) + _sparkle(955, 820, 46, .8),
+                  on_page=(_stars(3, 30, (PAGE['x0'] + 40, NIGHT_PAGE + 40, PAGE['x1'] - 40, PAGE['y1'] - 40), r=(2, 5.5), alpha=(.35, 1),
+                                  keep=lambda x, y: x + y < PAGE['x1'] + PAGE['y1'] - PAGE['fold'] - 60)
+                           + _sparkle(250, 720, 64, 1) + _sparkle(520, 480, 38, .85)
+                           # The moon: a crescent high on the left, clear of the turning corner.
+                           + f'<path d="M 330 {NIGHT_PAGE + 64} A 112 112 0 1 0 452 {NIGHT_PAGE + 230} A 92 92 0 1 1 330 {NIGHT_PAGE + 64} Z" fill="#FFF6DD"/>')),
+}
+# The order Settings shows them in, after Mono's own.
+VARIANT_ORDER = ['black', 'light', 'colour', 'newyear', 'night']
 
 
 def flat(look, scale=1.0, tile_radius=None):
@@ -143,6 +270,20 @@ def mark():
             f'<defs>{defs}</defs>{body}</svg>\n')
 
 
+def variant_svg(name):
+    """assets/icon/alt/<name>.svg: a variant drawn flat, as mark.svg draws Mono's own (the
+    picker in Settings, and the tab's icon on the web), with the same hairline round the tile."""
+    art = VARIANTS[name]
+    s = flat(art, tile_radius=230)
+    edge = 'rgba(25,25,28,.10)' if name == 'light' else ART['edge']
+    s = s.replace('</svg>', f'<rect x="3" y="3" width="1018" height="1018" rx="227" fill="none" stroke="{edge}" stroke-width="6"/></svg>')
+    # Unique ids per variant: several are inlined in one page.
+    s = re.sub(r'id="(\w+)"', lambda m: f'id="ai-{name}-{m.group(1)}"', s)
+    s = re.sub(r'url\(#(\w+)\)', lambda m: f'url(#ai-{name}-{m.group(1)})', s)
+    s = s.replace(' width="1024" height="1024" viewBox', ' viewBox', 1).replace('<svg ', '<svg aria-hidden="true" ', 1)
+    return s + '\n'
+
+
 def favicon_svg():
     """Full-bleed, for tabs (site/assets/favicon.svg, and the favicon in index.html)."""
     return ("<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 1024 1024'><defs>"
@@ -153,16 +294,18 @@ def favicon_svg():
             f"<path d='{G['header']}' fill='{ART['head'][1]}'/><path d='{G['flap']}' fill='url(#f)'/></svg>").replace('"', "'")
 
 
-def write_icon_document(root):
+def write_icon_document(root, art=None):
     """assets/icon/Mono.icon: four groups (Icon Composer's limit), light by default with dark
-    specialisations; the page casts its shadow on the ground, the turned corner on the page."""
+    specialisations; the page casts its shadow on the ground, the turned corner on the page.
+    `art`: a variant's artwork (VARIANTS) instead of Mono's own, the same in both looks."""
+    looks = {'light': art, 'dark': art} if art else LOOKS
     shutil.rmtree(root, ignore_errors=True)
     os.makedirs(os.path.join(root, 'Assets'))
-    for look in LOOKS:
-        for name, s in layers(look):
+    for look in looks:
+        for name, s in layers(looks[look]):
             open(os.path.join(root, 'Assets', f'{name}-{look}.svg'), 'w').write(s + '\n')
     groups = []
-    for name, _ in layers('light'):
+    for name, _ in layers(looks['light']):
         groups.append({
             'name': name,
             'layers': [{'name': name, 'image-name': f'{name}-light.svg', 'glass': False,
@@ -170,9 +313,9 @@ def write_icon_document(root):
             'shadow': {'kind': 'neutral', 'opacity': 0 if name == 'bg' else .35},
             'translucency': {'enabled': False, 'value': .3},
         })
-    fill = {'solid': LOOKS['light']['fill']}
+    fill = {'solid': looks['light']['fill']}
     doc = {'fill': fill, 'groups': groups, 'supported-platforms': {'squares': ['macOS']},
-           'fill-specializations': [{'value': fill}, {'appearance': 'dark', 'value': {'solid': LOOKS['dark']['fill']}}]}
+           'fill-specializations': [{'value': fill}, {'appearance': 'dark', 'value': {'solid': looks['dark']['fill']}}]}
     json.dump(doc, open(os.path.join(root, 'icon.json'), 'w'), indent=2)
     open(os.path.join(root, 'icon.json'), 'a').write('\n')
 
@@ -241,6 +384,30 @@ def main():
 
         run(renderer, 'preview', os.path.join(DOCS, 'icon-preview.png'), out)
         run(sys.executable, os.path.join(HERE, 'make_ico.py'))
+
+        # Round 45 — the other icons: each drawn by the system as Mono's own is (512 px: the
+        # Dock's largest), for Windows as an .ico, and flat for Mono's own pages.
+        import make_ico
+        alt = os.path.join(HERE, 'alt')
+        shutil.rmtree(alt, ignore_errors=True)
+        os.makedirs(alt)
+        for name in VARIANT_ORDER:
+            # (actool names the icon after its document: each variant's is a Mono.icon too.)
+            vdoc = os.path.join(tmp, f'doc-{name}', 'Mono.icon')
+            write_icon_document(vdoc, VARIANTS[name])
+            vcar = os.path.join(tmp, f'car-{name}')
+            os.makedirs(vcar)
+            run('xcrun', 'actool', vdoc, '--compile', vcar, '--app-icon', 'Mono', '--enable-on-demand-resources', 'NO',
+                '--development-region', 'en', '--target-device', 'mac', '--platform', 'macosx',
+                '--minimum-deployment-target', '11.0', '--output-partial-info-plist', os.path.join(tmp, f'{name}.plist'),
+                stdout=subprocess.DEVNULL)
+            vout = os.path.join(tmp, f'png-{name}')
+            os.makedirs(vout)
+            run(renderer, 'car', os.path.join(vcar, 'Assets.car'), 'Mono', vout, '16', '32', '512', '1024')
+            shutil.copy(os.path.join(vout, 'light-512.png'), os.path.join(alt, f'{name}.png'))
+            make_ico.build({16: os.path.join(vout, 'light-16.png'), 32: os.path.join(vout, 'light-32.png')},
+                           os.path.join(vout, 'light-1024.png'), os.path.join(alt, f'{name}.ico'))
+            open(os.path.join(alt, f'{name}.svg'), 'w').write(variant_svg(name))
         # The site's /favicon.ico (crawlers and favicon services ask for it): the app's own icon.
         shutil.copy(os.path.join(HERE, 'MonoDark.ico'), os.path.join(ROOT, 'site', 'favicon.ico'))
     finally:
