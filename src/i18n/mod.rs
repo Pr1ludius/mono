@@ -327,6 +327,19 @@ pub struct Tr {
     pub notifications_desc_mac: &'static str,
     pub notifications_denied_mac: &'static str,
     pub open_system_settings: &'static str,
+    /// Round 45 — how macOS shows Mono's notifications when they don't pop up, and Settings'
+    /// test notification.
+    pub notifications_quiet_mac: &'static str,
+    pub notifications_summary_mac: &'static str,
+    pub notifications_hidden_mac: &'static str,
+    pub notif_test: &'static str,
+    pub notif_test_desc: &'static str,
+    pub notif_test_btn: &'static str,
+    pub notif_test_title: &'static str,
+    pub notif_test_body: &'static str,
+    pub notif_test_sent: &'static str,
+    pub notif_test_denied: &'static str,
+    pub notif_test_failed: &'static str,
     /// Under the reminder banners when more fired than fit: "+{n} more · Show all".
     pub reminders_more: &'static str,
     pub subscribe_link: &'static str,

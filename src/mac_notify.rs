@@ -352,6 +352,119 @@ pub enum Auth {
 
 /// For Settings: redraws when the answer changes.
 static AUTH: GlobalSignal<Auth> = Signal::global(|| Auth::Unknown);
+
+/// Round 45 — how macOS shows Mono's notifications once allowed, as chosen in System Settings →
+/// Notifications → Mono. Allowed is not enough for a reminder to pop up: with the style "None"
+/// they only go to Notification Center, and a scheduled summary holds them back for later.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Shown {
+    /// Not known (not allowed, or not asked yet).
+    Unknown,
+    /// As banners or alerts: they pop up.
+    PopUp,
+    /// Only into Notification Center: nothing pops up.
+    CenterOnly,
+    /// Held for a scheduled summary: they come later, gathered.
+    Summary,
+    /// Nowhere at all: no banner, and not in Notification Center.
+    Nowhere,
+}
+
+/// What macOS's settings for Mono mean (the values of UNAlertStyle and UNNotificationSetting:
+/// style 0 none, 1 banners, 2 alerts; a setting 0 not supported, 1 off, 2 on).
+fn shown_of(style: isize, alerts: isize, center: isize, scheduled: isize) -> Shown {
+    if scheduled == 2 {
+        Shown::Summary
+    } else if style != 0 && alerts != 1 {
+        Shown::PopUp
+    } else if center != 1 {
+        Shown::CenterOnly
+    } else {
+        Shown::Nowhere
+    }
+}
+
+static SHOWN: GlobalSignal<Shown> = Signal::global(|| Shown::Unknown);
+
+/// How macOS shows Mono's notifications (for Settings).
+pub fn shown() -> Shown {
+    *SHOWN.read()
+}
+
+/// Round 45 — Settings' "Send a test notification", and how it went.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum TestNote {
+    Idle,
+    Sending,
+    /// Handed to macOS: it shows in a second.
+    Sent,
+    /// Not allowed (or the prompt was not answered).
+    NotAllowed,
+    /// macOS didn't take it (its reason).
+    Failed(String),
+}
+
+static TEST_NOTE: GlobalSignal<TestNote> = Signal::global(|| TestNote::Idle);
+
+pub fn test_note() -> TestNote {
+    TEST_NOTE.read().clone()
+}
+
+/// Send one notification now (in a second), shown in full even with Mono in front, with the
+/// reminders' sound: what a reminder looks and sounds like when it comes. Asks for permission
+/// first if it never was.
+pub fn send_test(app: App) {
+    dioxus::core::spawn_forever(async move {
+        *TEST_NOTE.write() = TestNote::Sending;
+        let note = test_once(app).await;
+        if crate::update::test_window() {
+            eprintln!("test notification: {note:?}");
+        }
+        *TEST_NOTE.write() = note;
+    });
+}
+
+async fn test_once(app: App) -> TestNote {
+    if sys::center().is_none() {
+        return TestNote::Failed(String::new());
+    }
+    let Some(mut auth) = sys::status().await.map(|s| s.0) else { return TestNote::Failed(String::new()) };
+    if auth == Auth::NotAsked && !crate::update::test_window() {
+        ASKED.store(true, Ordering::Relaxed);
+        sys::request();
+        // The prompt waits for the user: look again now and then, for a minute. (Not on
+        // `answered_signal`: it wakes one waiter, and the scheduler must get it.)
+        for _ in 0..120 {
+            platform::sleep_ms(500).await;
+            auth = sys::status().await.map(|s| s.0).unwrap_or(Auth::Unknown);
+            if auth != Auth::NotAsked {
+                break;
+            }
+        }
+    }
+    if auth != Auth::Allowed {
+        return TestNote::NotAllowed;
+    }
+    let s = app.data.peek().settings.clone();
+    let t = tr(s.lang);
+    let p = Planned {
+        // Not under PREFIX: the scheduler takes back pending "mono." requests it didn't plan,
+        // and this one is due in a second. Not a reminder either, so it shows in full even with
+        // Mono in front (see `presentation`).
+        id: format!("mono-test.{}", chrono::Utc::now().timestamp_millis()),
+        at: platform::now(),
+        title: t.notif_test_title.to_string(),
+        body: t.notif_test_body.to_string(),
+        kind: Kind::Reminder,
+        tone: tone(&s, Kind::Reminder, yours_ready(&s)),
+    };
+    let r = Request { p, trigger: Trigger::At(0), secs: 1.0 };
+    match sys::add_now(&r).await {
+        Some(None) => TestNote::Sent,
+        Some(Some(e)) => TestNote::Failed(e),
+        None => TestNote::Failed(String::new()),
+    }
+}
 /// The same, readable from anywhere: notifications are being scheduled with the system…
 static ALLOWED: AtomicBool = AtomicBool::new(false);
 /// …or are not wanted at all.
@@ -714,18 +827,22 @@ async fn run(app: App, ask: bool) {
 async fn step(app: App, ask: bool) {
     let Some(center) = sys::center() else { return };
     // No answer (it never fails in practice): leave the schedule as it is.
-    let Some(auth) = sys::status().await else { return };
+    let Some((auth, shown)) = sys::status().await else { return };
     let (on, onboarded) = {
         let s = &app.data.peek().settings;
         (s.notifications, s.onboarded)
     };
     // Asked once, the first time Mono runs with notifications on (after the welcome screens).
     // The prompt waits for the user; their answer starts another round.
-    if auth == Auth::NotAsked && on && onboarded && (ask || !ASKED.load(Ordering::Relaxed)) {
+    // (Never a test window's: macOS's prompt is the user's to answer, about the real Mono.)
+    if auth == Auth::NotAsked && on && onboarded && (ask || !ASKED.load(Ordering::Relaxed)) && !crate::update::test_window() {
         ASKED.store(true, Ordering::Relaxed);
         sys::request();
     }
     set_auth(auth);
+    if *SHOWN.peek() != shown {
+        *SHOWN.write() = shown;
+    }
     // Your own reminder sound, ready (or tidied away) before the plan names it.
     prepare_yours(app, auth == Auth::Allowed).await;
 
@@ -1036,7 +1153,7 @@ mod sys {
         UNUserNotificationCenter, UNUserNotificationCenterDelegate,
     };
 
-    use super::{Auth, Kind, Present, Request, Trigger};
+    use super::{Auth, Kind, Present, Request, Shown, Trigger};
 
     /// A framework call that never answers must not hold up the schedule forever.
     const ANSWER_WITHIN: std::time::Duration = std::time::Duration::from_secs(15);
@@ -1068,21 +1185,25 @@ mod sys {
         (send, async move { tokio::time::timeout(ANSWER_WITHIN, rx).await.ok()?.ok() })
     }
 
-    pub async fn status() -> Option<Auth> {
+    /// Mono's permission, and (Round 45) how macOS shows its notifications once allowed.
+    pub async fn status() -> Option<(Auth, Shown)> {
         let center = center()?;
         let (send, answer) = channel();
         let block = RcBlock::new(move |s: NonNull<UNNotificationSettings>| {
             // SAFETY: the framework passes a valid settings object for the duration of the call.
-            send(unsafe { s.as_ref() }.authorizationStatus());
+            let s = unsafe { s.as_ref() };
+            send((s.authorizationStatus(), s.alertStyle().0, s.alertSetting().0, s.notificationCenterSetting().0, s.scheduledDeliverySetting().0));
         });
         center.getNotificationSettingsWithCompletionHandler(&block);
-        let st = answer.await?;
-        Some(match st {
+        let (st, style, alerts, nc, sched) = answer.await?;
+        let auth = match st {
             UNAuthorizationStatus::NotDetermined => Auth::NotAsked,
             UNAuthorizationStatus::Denied => Auth::Denied,
             // Authorized, Provisional, Ephemeral.
             _ => Auth::Allowed,
-        })
+        };
+        let shown = if auth == Auth::Allowed { super::shown_of(style, alerts, nc, sched) } else { Shown::Unknown };
+        Some((auth, shown))
     }
 
     /// Show macOS's permission prompt (banners and sound). The answer — whenever the user
@@ -1130,6 +1251,33 @@ mod sys {
 
     /// Hand `r` to the system (an existing request with its identifier is replaced).
     pub fn add(center: &UNUserNotificationCenter, r: &Request) {
+        let request = build(r);
+        let id = r.p.id.clone();
+        let done = RcBlock::new(move |err: *mut NSError| {
+            if !err.is_null() {
+                super::forget(&id);
+            }
+            super::answered();
+        });
+        super::begin();
+        center.addNotificationRequest_withCompletionHandler(&request, Some(&done));
+    }
+
+    /// Round 45 — hand `r` over and wait for the system's answer: None when it took it, else
+    /// its reason (Settings' test notification).
+    pub async fn add_now(r: &Request) -> Option<Option<String>> {
+        let center = center()?;
+        let request = build(r);
+        let (send, answer) = channel::<Option<String>>();
+        let done = RcBlock::new(move |err: *mut NSError| {
+            // SAFETY: a non-null error is a valid NSError for the duration of the call.
+            send((!err.is_null()).then(|| unsafe { &*err }.localizedDescription().to_string()));
+        });
+        center.addNotificationRequest_withCompletionHandler(&request, Some(&done));
+        answer.await
+    }
+
+    fn build(r: &Request) -> Retained<UNNotificationRequest> {
         let p = &r.p;
         let content = UNMutableNotificationContent::new();
         content.setTitle(&NSString::from_str(&p.title));
@@ -1165,16 +1313,7 @@ mod sys {
             }
             Trigger::At(_) => Retained::into_super(UNTimeIntervalNotificationTrigger::triggerWithTimeInterval_repeats(r.secs, false)),
         };
-        let request = UNNotificationRequest::requestWithIdentifier_content_trigger(&NSString::from_str(&p.id), &content, Some(&trigger));
-        let id = p.id.clone();
-        let done = RcBlock::new(move |err: *mut NSError| {
-            if !err.is_null() {
-                super::forget(&id);
-            }
-            super::answered();
-        });
-        super::begin();
-        center.addNotificationRequest_withCompletionHandler(&request, Some(&done));
+        UNNotificationRequest::requestWithIdentifier_content_trigger(&NSString::from_str(&p.id), &content, Some(&trigger))
     }
 
     /// Become the center's delegate: decides how notifications show while Mono is in front,
@@ -1241,6 +1380,21 @@ mod sys {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Round 45: allowed is not enough — what System Settings → Notifications → Mono says.
+    #[test]
+    fn how_macos_shows_them() {
+        // Banners, alerts: they pop up.
+        assert_eq!(shown_of(1, 2, 2, 0), Shown::PopUp);
+        assert_eq!(shown_of(2, 2, 2, 1), Shown::PopUp);
+        // Style "None": only in Notification Center…
+        assert_eq!(shown_of(0, 2, 2, 0), Shown::CenterOnly);
+        assert_eq!(shown_of(1, 1, 2, 0), Shown::CenterOnly);
+        // …or nowhere at all.
+        assert_eq!(shown_of(0, 1, 1, 0), Shown::Nowhere);
+        // A scheduled summary holds them back, whatever the style.
+        assert_eq!(shown_of(1, 2, 2, 2), Shown::Summary);
+    }
     use crate::model::{Calendar, Event, Priority, Repeat};
 
     fn at(d: u32, h: u32, m: u32) -> NaiveDateTime {

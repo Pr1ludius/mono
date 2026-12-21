@@ -794,10 +794,42 @@ fn NotifyTab() -> Element {
     };
     #[cfg(not(all(feature = "desktop", target_os = "macos")))]
     let (os_denied, os_ask, os_scheduled) = (false, false, false);
+    // Round 45 — allowed is not enough: macOS may show them only in Notification Center, hold
+    // them for a scheduled summary, or show them nowhere (System Settings → Notifications → Mono).
+    #[cfg(all(feature = "desktop", target_os = "macos"))]
+    let os_quiet = {
+        use crate::mac_notify::Shown;
+        match crate::mac_notify::shown() {
+            Shown::CenterOnly => Some(t.notifications_quiet_mac),
+            Shown::Summary => Some(t.notifications_summary_mac),
+            Shown::Nowhere => Some(t.notifications_hidden_mac),
+            Shown::PopUp | Shown::Unknown => None,
+        }
+    };
+    #[cfg(not(all(feature = "desktop", target_os = "macos")))]
+    let os_quiet: Option<&'static str> = None;
+    // Round 45 — the test notification's note (on the Mac, as macOS answered).
+    #[cfg(not(all(feature = "desktop", target_os = "macos")))]
+    let mut test_sent = use_signal(|| false);
+    #[cfg(all(feature = "desktop", target_os = "macos"))]
+    let test_note = {
+        use crate::mac_notify::TestNote;
+        match crate::mac_notify::test_note() {
+            TestNote::Idle | TestNote::Sending => None,
+            TestNote::Sent => Some(t.notif_test_sent.to_string()),
+            TestNote::NotAllowed => Some(t.notif_test_denied.to_string()),
+            TestNote::Failed(e) if e.is_empty() => Some(t.notif_test_failed.to_string()),
+            TestNote::Failed(e) => Some(format!("{}: {e}", t.notif_test_failed)),
+        }
+    };
+    #[cfg(not(all(feature = "desktop", target_os = "macos")))]
+    let test_note = test_sent().then(|| t.notif_test_sent.to_string());
     let notif_desc = if blocked() {
         t.notifications_blocked
     } else if os_denied {
         t.notifications_denied_mac
+    } else if let (true, Some(q)) = (os_scheduled, os_quiet) {
+        q
     } else if os_scheduled {
         t.notifications_desc_mac
     } else if cfg!(all(feature = "desktop", windows)) {
@@ -861,7 +893,7 @@ fn NotifyTab() -> Element {
                     }
                 }
             }
-            if s.notifications && os_denied {
+            if s.notifications && (os_denied || (os_scheduled && os_quiet.is_some())) {
                 div { class: "srow inset",
                     button {
                         class: "ghost-btn",
@@ -871,6 +903,27 @@ fn NotifyTab() -> Element {
                         },
                         Icon { i: I::Gear, size: 15.0 }
                         "{t.open_system_settings}"
+                    }
+                }
+            }
+            // Round 45 — see how a reminder arrives (a banner, its sound), right now.
+            // (In a browser only once it may: before, nothing would come.)
+            if s.notifications && !blocked() && !os_denied && (!cfg!(target_arch = "wasm32") || perm() == "granted") {
+                SRow { sid: "notif_test", icon: I::Send, tint: "t-blue", title: t.notif_test.to_string(), desc: Some(test_note.clone().unwrap_or_else(|| t.notif_test_desc.to_string())),
+                    button {
+                        class: "ghost-btn small",
+                        aria_label: "{t.notif_test}",
+                        onclick: move |_| {
+                            #[cfg(all(feature = "desktop", target_os = "macos"))]
+                            crate::mac_notify::send_test(app);
+                            #[cfg(not(all(feature = "desktop", target_os = "macos")))]
+                            {
+                                crate::platform::notify(t.notif_test_title, t.notif_test_body);
+                                test_sent.set(true);
+                            }
+                        },
+                        Icon { i: I::Send, size: 13.0 }
+                        "{t.notif_test_btn}"
                     }
                 }
             }
