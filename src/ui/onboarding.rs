@@ -807,6 +807,8 @@ fn FxStep() -> Element {
             FxKind::Magic => t.fx_magic,
             FxKind::Storm => t.fx_storm,
             FxKind::Snow => t.fx_snow,
+            FxKind::Stars => t.fx_stars,
+            FxKind::Noir => t.fx_noir,
         })
     });
     rsx! {

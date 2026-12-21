@@ -4702,11 +4702,12 @@ html.low-power .fx-field, html.low-power .fx-top { display: none; }
 @media (prefers-reduced-motion: reduce) { .fx-field, .fx-top { display: none; } }
 @media print { .fx-field, .fx-top { display: none !important; } }
 
-/* The five effects as cards, each a small picture of itself (Round 44: snow is the fifth). On
-   a phone three to a row, the last two centred under them. */
-.fx-cards { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 10px; margin-bottom: 14px; }
+/* The effects as cards, each a small picture of itself (Round 44: snow is the fifth; Round 45:
+   the starry sky and noir, seven in all, four to a row, the last ones centred under them). On a
+   phone three to a row. */
+.fx-cards { display: flex; flex-wrap: wrap; justify-content: center; gap: 10px; margin-bottom: 14px; }
+.fx-cards > .fx-card { flex: 0 0 calc((100% - 30px) / 4); }
 @media (max-width: 640px) {
-  .fx-cards { display: flex; flex-wrap: wrap; justify-content: center; }
   .fx-cards > .fx-card { flex: 0 0 calc((100% - 20px) / 3); }
 }
 .fx-card { min-width: 0; display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 7px; border-radius: 15px; transition: background .2s, transform .3s var(--spring); }
@@ -4805,6 +4806,52 @@ html.low-power .fx-field, html.low-power .fx-top { display: none; }
     radial-gradient(1.5px 1.5px at 50% 78%, #fff 55%, transparent),
     radial-gradient(1.2px 1.2px at 12% 70%, rgba(255, 255, 255, .85) 55%, transparent),
     radial-gradient(1px 1px at 92% 34%, rgba(255, 255, 255, .8) 55%, transparent);
+}
+/* Round 45 — the starry sky: night on black, the Milky Way across it, stars of all sizes, a
+   shooting star; the glass faintly starlit at its rim. */
+.fx-card.fx-stars .fx-art {
+  background:
+    linear-gradient(150deg, transparent 30%, rgba(123, 132, 255, .16) 42%, rgba(210, 214, 255, .2) 50%, rgba(155, 107, 242, .14) 58%, transparent 70%),
+    radial-gradient(60% 40% at 80% 90%, rgba(92, 207, 192, .12), transparent 70%),
+    #030409;
+}
+.fx-card.fx-stars .fx-art-p { background: rgba(255, 255, 255, .045); box-shadow: inset 0 0 0 .5px rgba(214, 220, 255, .28); }
+.fx-card.fx-stars .fx-art-glint {
+  background:
+    url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 75' preserveAspectRatio='none'><defs><linearGradient id='m' x1='1' y1='0' x2='0' y2='1'><stop offset='0' stop-color='%23fff'/><stop offset='1' stop-color='%23fff' stop-opacity='0'/></linearGradient></defs><path d='M78 9 L60 21' stroke='url(%23m)' stroke-width='.9' stroke-linecap='round'/><g fill='%23fff'><path d='M30 17 l.6 2 2 .6 -2 .6 -.6 2 -.6 -2 -2 -.6 2 -.6z'/><path d='M88 47 l.5 1.6 1.6 .5 -1.6 .5 -.5 1.6 -.5 -1.6 -1.6 -.5 1.6 -.5z'/></g></svg>") center / 100% 100% no-repeat,
+    radial-gradient(1.4px 1.4px at 78% 12%, #fff 60%, transparent),
+    radial-gradient(1px 1px at 12% 12%, rgba(255, 255, 255, .9) 55%, transparent),
+    radial-gradient(1px 1px at 46% 8%, rgba(255, 255, 255, .8) 55%, transparent),
+    radial-gradient(1.2px 1.2px at 56% 36%, rgba(230, 234, 255, .95) 55%, transparent),
+    radial-gradient(.9px .9px at 68% 52%, rgba(255, 255, 255, .7) 55%, transparent),
+    radial-gradient(1px 1px at 22% 58%, rgba(255, 255, 255, .8) 55%, transparent),
+    radial-gradient(.9px .9px at 40% 72%, rgba(255, 255, 255, .7) 55%, transparent),
+    radial-gradient(1.2px 1.2px at 84% 78%, rgba(255, 240, 220, .9) 55%, transparent),
+    radial-gradient(.8px .8px at 62% 88%, rgba(255, 255, 255, .6) 55%, transparent),
+    radial-gradient(.8px .8px at 8% 86%, rgba(255, 255, 255, .6) 55%, transparent),
+    radial-gradient(.8px .8px at 92% 28%, rgba(255, 255, 255, .7) 55%, transparent);
+}
+/* Round 45 — noir: the dark, bars of light falling through blinds across it, a vignette; the
+   glass lit from the right. */
+.fx-card.fx-noir .fx-art {
+  background:
+    radial-gradient(120% 100% at 50% 45%, transparent 40%, rgba(0, 0, 0, .9) 100%),
+    repeating-linear-gradient(162deg, transparent 0 4px, rgba(238, 240, 244, .2) 4px 7.5px),
+    radial-gradient(55% 60% at 70% 40%, rgba(238, 240, 244, .1), transparent 70%),
+    #0b0b0d;
+}
+.fx-card.fx-noir .fx-art::before {
+  content: ""; position: absolute; inset: 0; pointer-events: none;
+  background: radial-gradient(60% 75% at 68% 42%, transparent 55%, #0b0b0d 100%);
+  opacity: .85;
+}
+.fx-card.fx-noir .fx-art-p { background: rgba(255, 255, 255, .04); box-shadow: inset 0 0 0 .5px rgba(238, 240, 244, .16), inset -1px 1px 0 rgba(238, 240, 244, .55); }
+.fx-card.fx-noir .fx-art-glint {
+  background:
+    radial-gradient(.8px .8px at 64% 30%, rgba(255, 255, 255, .8) 55%, transparent),
+    radial-gradient(.7px .7px at 76% 52%, rgba(255, 255, 255, .7) 55%, transparent),
+    radial-gradient(.6px .6px at 58% 62%, rgba(255, 255, 255, .6) 55%, transparent),
+    linear-gradient(90deg, transparent 0 31%, rgba(255, 255, 255, .07) 31% 31.4%, transparent 31.4%);
 }
 .fx-card:hover .fx-art-glint { transform: translateY(-1px) scale(1.02); }
 
@@ -7849,7 +7896,7 @@ html.rz-ne, html.rz-ne * { cursor: nesw-resize !important; }
 .onboard.duet .ob-bd-sw.glow { background: radial-gradient(circle at 32% 30%, #4C9BFF, #5E5CE6 52%, #19191C 100%); }
 .onboard.duet .ob-bd-sw.colour { background: linear-gradient(135deg, #2E8BFF, #5E5CE6 55%, #9B6BF2); }
 .onboard.duet .ob-bd-sw.photo { background: linear-gradient(170deg, #EEF0F4 0 34%, #8E94A3 34% 58%, #3A3E49 58%); }
-.onboard.duet .ob-fx { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; margin: 0; }
+.onboard.duet .ob-fx { gap: 10px; margin: 0; }
 .onboard.duet .ob-fx .fx-card { padding: 9px 9px 11px; border-radius: 18px; background: var(--ob-s1); box-shadow: inset 0 0 0 1px var(--ob-ring); }
 .onboard.duet .ob-fx .fx-card:hover { background: var(--ob-s2); }
 .onboard.duet .ob-fx .fx-card.on { background: rgba(76, 155, 255, .10); box-shadow: inset 0 0 0 1.5px var(--ob-blue); }
@@ -8053,7 +8100,8 @@ html.ob-peek .fx-top { clip-path: var(--obw); transition: opacity .8s var(--ease
   .onboard.duet > .onboard-card > .ob-body { gap: 18px; }
   .onboard.duet .ob-hero h1 { font-size: calc(clamp(30px, 3vw, 44px) * var(--ts, 1)); }
   .onboard.duet .ob-q h2 { font-size: calc(clamp(26px, 2.3vw, 34px) * var(--ts, 1)); }
-  .onboard.duet .ob-fx { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
+  .onboard.duet .ob-fx { gap: 8px; }
+  .onboard.duet .ob-fx > .fx-card { flex-basis: calc((100% - 24px) / 4); }
   .onboard.duet .ob-fx .fx-name { font-size: calc(12px * var(--ts, 1)); }
 }
 

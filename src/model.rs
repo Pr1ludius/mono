@@ -2593,10 +2593,16 @@ pub enum FxKind {
     /// tops, frost in their corners, and (by choice) a garland along the top panel. A version
     /// before it reads a look with snow as Off (`Effects::from_value`).
     Snow,
+    /// Round 45 — a night sky on black: stars (some in front), the Milky Way, shooting stars,
+    /// by choice an aurora; stardust glinting along the panels' rims.
+    Stars,
+    /// Round 45 — film noir: light falling through blinds onto the dark behind the glass, smoke in
+    /// it, the glass lit from one side, dust in the air, film grain and a vignette over it all.
+    Noir,
 }
 
 impl FxKind {
-    pub const ALL: [FxKind; 5] = [FxKind::Off, FxKind::Water, FxKind::Magic, FxKind::Storm, FxKind::Snow];
+    pub const ALL: [FxKind; 7] = [FxKind::Off, FxKind::Water, FxKind::Magic, FxKind::Storm, FxKind::Snow, FxKind::Stars, FxKind::Noir];
     /// The name the page uses ("water" …).
     pub fn attr(self) -> &'static str {
         match self {
@@ -2605,6 +2611,8 @@ impl FxKind {
             FxKind::Magic => "magic",
             FxKind::Storm => "storm",
             FxKind::Snow => "snow",
+            FxKind::Stars => "stars",
+            FxKind::Noir => "noir",
         }
     }
 }
@@ -2683,6 +2691,29 @@ pub struct FxTune {
     pub flash_power: u8,
     /// Dark storm: dim far-off flashes between the strikes.
     pub far_flash: bool,
+    // ---- Round 45: the starry sky and noir (optional in saved files, as above) ----
+    /// Starry sky: how much the stars twinkle, percent (0–200; 0: steady).
+    pub twinkle: u8,
+    /// Starry sky: tiny stars in front of the glass too.
+    pub front: bool,
+    /// Starry sky: the Milky Way across the sky.
+    pub milky: bool,
+    /// Starry sky: an aurora's slow curtains of light low in the sky.
+    pub aurora: bool,
+    /// Starry sky: a shooting star now and then (how often: `flash_rate`).
+    pub meteors: bool,
+    /// Starry sky: a meteor shower: many, all from one point of the sky.
+    pub shower: bool,
+    /// Noir: film grain over everything, percent (0–200; 0: none).
+    pub grain: u8,
+    /// Noir: how dark the window's edges go, percent (0–200; 0: none).
+    pub vignette: u8,
+    /// Noir: an old film's scratches, dust and flicker.
+    pub film: bool,
+    /// Noir: now and then a car's headlights sweep the light across.
+    pub headlights: bool,
+    /// Noir: rain running down the window (how much: `rain`).
+    pub wet: bool,
 }
 
 /// Round 43 — an effect's intensity when nothing was chosen (was 100).
@@ -2725,6 +2756,17 @@ impl Default for FxTune {
             volume: 100,
             flash_power: 100,
             far_flash: true,
+            twinkle: 100,
+            front: true,
+            milky: true,
+            aurora: false,
+            meteors: true,
+            shower: false,
+            grain: 100,
+            vignette: 100,
+            film: false,
+            headlights: true,
+            wet: false,
         }
     }
 }
@@ -2782,6 +2824,9 @@ impl FxTune {
             ("volume", 10.0, 200.0, &mut t.volume),
             // Round 45.
             ("flash_power", 25.0, 200.0, &mut t.flash_power),
+            ("twinkle", 0.0, 200.0, &mut t.twinkle),
+            ("grain", 0.0, 200.0, &mut t.grain),
+            ("vignette", 0.0, 200.0, &mut t.vignette),
         ] {
             if let Some(x) = number(v, k, lo, hi) {
                 *slot = x as u8;
@@ -2798,6 +2843,14 @@ impl FxTune {
             ("warm", &mut t.warm),
             ("sound", &mut t.sound),
             ("far_flash", &mut t.far_flash),
+            ("front", &mut t.front),
+            ("milky", &mut t.milky),
+            ("aurora", &mut t.aurora),
+            ("meteors", &mut t.meteors),
+            ("shower", &mut t.shower),
+            ("film", &mut t.film),
+            ("headlights", &mut t.headlights),
+            ("wet", &mut t.wet),
         ] {
             if let Some(x) = field(v, k) {
                 *slot = x;
@@ -2848,6 +2901,9 @@ pub struct Effects {
     pub storm: FxTune,
     /// Round 44.
     pub snow: FxTune,
+    /// Round 45.
+    pub stars: FxTune,
+    pub noir: FxTune,
 }
 
 impl Effects {
@@ -2861,7 +2917,7 @@ impl Effects {
         if let Some(x) = field(v, "kind") {
             e.kind = x;
         }
-        for (k, t) in [("water", &mut e.water), ("magic", &mut e.magic), ("storm", &mut e.storm), ("snow", &mut e.snow)] {
+        for (k, t) in [("water", &mut e.water), ("magic", &mut e.magic), ("storm", &mut e.storm), ("snow", &mut e.snow), ("stars", &mut e.stars), ("noir", &mut e.noir)] {
             if let Some(x) = v.get(k) {
                 *t = FxTune::from_value(x);
             }
@@ -2874,6 +2930,8 @@ impl Effects {
             FxKind::Magic => &self.magic,
             FxKind::Storm => &self.storm,
             FxKind::Snow => &self.snow,
+            FxKind::Stars => &self.stars,
+            FxKind::Noir => &self.noir,
             _ => &self.water,
         }
     }
@@ -2882,6 +2940,8 @@ impl Effects {
             FxKind::Magic => &mut self.magic,
             FxKind::Storm => &mut self.storm,
             FxKind::Snow => &mut self.snow,
+            FxKind::Stars => &mut self.stars,
+            FxKind::Noir => &mut self.noir,
             _ => &mut self.water,
         }
     }

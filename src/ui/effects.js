@@ -1,5 +1,6 @@
 // Mono's living effects (Settings → Effects, see effects.rs): water on the glass, black ink
-// smoke, a violet-black storm, snow (Round 44). Installed once per page as window.__monoFx.
+// smoke, a storm (Round 45: clouds lit by lightning, rain), snow (Round 44), a starry sky and
+// noir (Round 45). Installed once per page as window.__monoFx.
 //
 // Two canvases, neither takes clicks:
 //  - the field (WebGL at about a third of the resolution, scaled up) sits inside .backdrop,
@@ -42,6 +43,7 @@
     click_size: 70, click_any: false, back_strength: 100, edge_width: 100, rain: 100, smoke: 100, tendrils: 100, flash_rate: 100, wind: 100, garland: false,
     drift: 100, drift_rate: 100, lumps: 100, frost: 100, icicles: false, spill: true, blink: true, warm: false, sound: false, volume: 100, quality: 'auto',
     flash_power: 100, far_flash: true,
+    twinkle: 100, front: true, milky: true, aurora: false, meteors: true, shower: false, grain: 100, vignette: 100, film: false, headlights: true, wet: false,
   };
   let kind = 'off';
   // dens: the particles actually drawn (the slider × the quality's share); dens0: the slider.
@@ -50,8 +52,9 @@
   // reach, the storm's lightning rate (fp: how bright, Round 45); wind: how hard it blows the
   // snow (the storm's rain and clouds); dh, dr, lump, frost:
   // the snow's drifts (depth, how fast they build, how lumpy) and its frost; vol: its sound's
-  // volume. 1 = as designed.
-  let K = { str: 1, spd: 1, size: 1, dens: 1, dens0: 1, click: 0.7, back: 1, edge: 1, rain: 1, smoke: 1, tend: 1, fl: 1, fp: 1, wind: 1, dh: 1, dr: 1, lump: 1, frost: 1, vol: 1 };
+  // volume. 1 = as designed. Round 45: tw, how much the stars twinkle; grain and vig, noir's film
+  // grain and vignette.
+  let K = { str: 1, spd: 1, size: 1, dens: 1, dens0: 1, click: 0.7, back: 1, edge: 1, rain: 1, smoke: 1, tend: 1, fl: 1, fp: 1, wind: 1, dh: 1, dr: 1, lump: 1, frost: 1, vol: 1, tw: 1, grain: 1, vig: 1 };
 
   // ---- quality ----
   // dpr: the top canvas's pixel ratio at most; frame / burst: the shortest gap between frames
@@ -147,6 +150,8 @@ varying vec2 v;
 uniform vec2 uRes;
 uniform float uTime, uMode, uStr, uSize, uDark, uCell, uDens, uWind;
 uniform vec3 uTint, uFlash, uFlash2;
+// (Round 45: the starry sky's and noir's options, see drawField.)
+uniform vec4 uOpt;
 uniform vec4 uRip[4];
 vec2 hsh(vec2 p){p=vec2(dot(p,vec2(127.1,311.7)),dot(p,vec2(269.5,183.3)));return fract(sin(p)*43758.5453)*2.-1.;}
 float gn(vec2 p){vec2 i=floor(p),f=fract(p);vec2 u=f*f*(3.-2.*f);
@@ -304,7 +309,7 @@ void main(){
    oL=vec4(clamp(cl,0.,1.)*a,a);
   }
   o=mix(oL,oD,uDark);
- } else {
+ } else if(uMode<3.5){
   // Snow (Round 44): big soft flakes far behind the glass, in three depths, drifting down and
   // swaying, blown sideways by the wind; the nearest are the biggest and softest. Each layer
   // is a grid of cells moving down, a flake in some of them. The grid repeats every 64 cells
@@ -345,6 +350,100 @@ void main(){
    oL=vec4(vec3(1.)*al+cw*aw*(1.-al),al+aw*(1.-al));
   }
   o=mix(oL,oD,uDark);
+ } else if(uMode<4.5){
+  // Starry sky (Round 45): night on black, turning slowly about a pole above the window's top
+  // left. The Milky Way across it (a soft band, dark lanes of dust through its middle; uOpt.x),
+  // faint nebulae in the colour, by choice an aurora low in the sky (uOpt.y), and stars in three
+  // layers: the bright ones rare, with a soft halo that still shows through the glass's blur,
+  // more of them in the Milky Way; they twinkle as much as uOpt.z. Night by day too.
+  float t=uTime;
+  vec2 pole=vec2(-.2*asp.x,1.3);
+  float an=t*.0035;
+  float cs=cos(an),sn=sin(an);
+  vec2 sp=pole+mat2(cs,-sn,sn,cs)*(p-pole);
+  vec2 bn=normalize(vec2(-.55,1.));
+  float ac=dot(sp-vec2(.55*asp.x,.5),bn);
+  float band=exp(-ac*ac*9.)*uOpt.x;
+  float lane=smoothstep(-.05,.3,fbm(sp*2.4/uSize+vec2(3.1,1.7)));
+  float mw=band*clamp(.35+.9*fbm(sp*1.6/uSize+vec2(9.,4.)),0.,1.3)*(1.-.8*lane*exp(-ac*ac*30.));
+  float nb=smoothstep(.05,.6,fbm3(sp*.7/uSize+vec2(7.,2.)));
+  float nb2=smoothstep(.1,.65,fbm3(sp*.9/uSize+vec2(-4.,5.)));
+  vec3 night=mix(vec3(.03,.04,.12),vec3(.004,.005,.012),uDark);
+  vec3 col=night+vec3(.012,.016,.04)*(1.-v.y);
+  col+=uTint*nb*.14+mix(uTint,vec3(.62,.36,.95),.5)*nb2*.08+mix(uTint,vec3(.86,.88,1.),.45)*mw*.85+vec3(.9,.86,.8)*band*band*.08;
+  if(uOpt.y>0.){
+   float x=p.x*1.6/uSize;
+   float y0=.22+fbm3(vec2(x*.7+t*.015,t*.02))*.45;
+   float h=v.y-y0;
+   float cur=smoothstep(-.03,.04,h)*exp(-max(h,0.)*4.2);
+   float rays=.5+.5*sin(x*34.+fbm3(vec2(x*2.6,t*.12))*7.);
+   float au=cur*(.45+.55*rays)*uOpt.y*(.7+.3*sin(t*.17+x*1.3));
+   vec3 lo=mix(uTint,vec3(.22,1.,.66),.68),hi=mix(uTint,vec3(.72,.42,1.),.5);
+   col+=mix(lo,hi,clamp(h*2.6,0.,1.))*au*.7;
+  }
+  float tw=uOpt.z;
+  for(int i=0;i<3;i++){
+   float fi=float(i);
+   float n=(18.+fi*16.)/uSize;
+   vec2 g=sp*n+fi*17.3;
+   vec2 id=floor(g),f=fract(g);
+   vec2 h=hsh(mod(id,256.)+fi*3.1);
+   if(h.x*.5+.5<uDens*(.28+.1*fi)*(1.+2.*band)){
+    vec2 h2=hsh(id.yx*1.37+fi*5.3);
+    // (Centred far enough from its cell's sides that its halo fades out inside the cell: no
+    // square edges.)
+    vec2 c=.5+.24*h2;
+    float b=pow(fract(h.y*13.7+.31),5.);
+    float r=(.035+.05*b)*(1.-.2*fi);
+    float dd=dot(f-c,f-c);
+    float ts=1.-tw*.35*(.5+.5*sin(t*(1.5+3.*fract(h2.x*9.1))+h2.y*30.));
+    float st=(exp(-dd/(r*r))*(.7+2.*b)+exp(-dd/(r*r*10.))*b*.6*(1.-smoothstep(.02,.064,dd)))*ts*(1.-fi*.22);
+    // (By day quieter: through white glass bright stars read as snow.)
+    col+=mix(vec3(.72,.8,1.),vec3(1.,.88,.72),fract(h2.x*5.3))*st*mix(.42,1.,uDark);
+   }
+  }
+  float a=clamp(uStr*1.15,0.,.97);
+  o=vec4(clamp(col,0.,1.)*a,a);
+ } else {
+  // Noir (Round 45): the dark, and light falling through blinds onto it: bars of light in a
+  // skewed, window-shaped patch (tilted by uOpt.x, slats as wide as uSize), soft at their
+  // edges, smoke drifting through it that shows only where it is lit (uOpt.w); now and then a
+  // car's headlights sweep a second patch across (uOpt.y: how far, below 0 none); an old film's
+  // flicker (uOpt.z). By day the same in pale greys.
+  float t=uTime;
+  float sk=.35+.35*uOpt.x;
+  vec2 q=p-vec2(.62*asp.x,.56);
+  q.x+=q.y*sk;
+  float pat=smoothstep(.36*asp.x,.28*asp.x,abs(q.x))*smoothstep(.44,.34,abs(q.y));
+  float sl=fract((q.y+(p.x-.62*asp.x)*(.16+.22*uOpt.x))*9./uSize+.25);
+  float bars=smoothstep(.1,.2,sl)*smoothstep(.66,.56,sl);
+  float car=0.;
+  if(uOpt.y>=0.){
+   vec2 cq=p-vec2(mix(-.35,1.35,uOpt.y)*asp.x,.5);
+   cq.x-=cq.y*(.6+.3*sin(uOpt.y*3.));
+   float cp=smoothstep(.22*asp.x,.12*asp.x,abs(cq.x))*smoothstep(.5,.3,abs(cq.y));
+   float cs2=fract((cq.y+cq.x*.3)*9./uSize+.6);
+   car=cp*smoothstep(.1,.2,cs2)*smoothstep(.66,.56,cs2)*sin(3.1416*clamp(uOpt.y,0.,1.));
+  }
+  vec2 w=p*1.5/uSize+vec2(t*.016,-t*.009);
+  float sm=smoothstep(-.25,.55,fbm(w+.7*vec2(fbm3(w*.8+t*.01),fbm3(w*.8-vec2(3.,t*.01)))));
+  float sd=uOpt.w;
+  float lit=(pat*bars+car*.8)*(.5+.7*sm*sd);
+  float halo=(pat+car*.6)*.1*(.4+sm*sd)+sm*sd*.035;
+  float tot=(lit+halo)*(1.+uOpt.z)*uFlash.x;
+  float vg=smoothstep(1.25,.3,length((v-.5)*vec2(1.25,1.)));
+  vec4 oD=vec4(0.),oL=vec4(0.);
+  if(uDark>0.){
+   vec3 c=vec3(.012,.012,.014)*vg+mix(uTint,vec3(1.),.25)*tot*.95*(.55+.45*vg);
+   float a=clamp(uStr*1.12,0.,.96);
+   oD=vec4(clamp(c,0.,1.)*a,a);
+  }
+  if(uDark<1.){
+   vec3 c=mix(vec3(.36,.36,.39),vec3(.56,.56,.59),vg)+mix(uTint,vec3(1.),.4)*tot*.75;
+   float a=clamp(uStr*.95,0.,.9);
+   oL=vec4(clamp(c,0.,1.)*a,a);
+  }
+  o=mix(oL,oD,uDark);
  }
  gl_FragColor=o;
 }`;
@@ -378,7 +477,7 @@ void main(){
     gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), gl.STATIC_DRAW);
     gl.enableVertexAttribArray(0);
     gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
-    for (const n of ['uRes', 'uTime', 'uMode', 'uStr', 'uSize', 'uDark', 'uCell', 'uDens', 'uWind', 'uTint', 'uFlash', 'uFlash2']) U[n] = gl.getUniformLocation(prog, n);
+    for (const n of ['uRes', 'uTime', 'uMode', 'uStr', 'uSize', 'uDark', 'uCell', 'uDens', 'uWind', 'uTint', 'uFlash', 'uFlash2', 'uOpt']) U[n] = gl.getUniformLocation(prog, n);
     U.uRip = gl.getUniformLocation(prog, 'uRip[0]');
     gl.viewport(0, 0, field.width, field.height);
     gl.clearColor(0, 0, 0, 0);
@@ -494,21 +593,30 @@ void main(){
       gl.clear(gl.COLOR_BUFFER_BIT);
       gl.uniform2f(U.uRes, field.width, field.height);
       gl.uniform1f(U.uTime, T % 3600);
-      gl.uniform1f(U.uMode, kind === 'water' ? 0 : kind === 'magic' ? 1 : kind === 'storm' ? 2 : 3);
+      gl.uniform1f(U.uMode, kind === 'water' ? 0 : kind === 'magic' ? 1 : kind === 'storm' ? 2 : kind === 'snow' ? 3 : kind === 'stars' ? 4 : 5);
       gl.uniform1f(U.uStr, K.str * K.back);
       gl.uniform1f(U.uSize, K.size);
       // (Round 26: between 0 and 1 while a theme switch glides; see `glide`.)
       gl.uniform1f(U.uDark, xf && xf.fu ? xf.fu[0] + (xf.fu[1] - xf.fu[0]) * xf.k : dark ? 1 : 0);
       // (Round 44: snow's far flakes follow the Particles slider.)
       // (Round 45: the storm's clouds are as thick as its Clouds slider, and drift with its wind.)
-      gl.uniform1f(U.uDens, kind === 'magic' || kind === 'storm' ? K.smoke : kind === 'snow' ? Math.max(0.15, K.dens0) : 1);
+      gl.uniform1f(U.uDens, kind === 'magic' || kind === 'storm' ? K.smoke : kind === 'snow' || kind === 'stars' ? Math.max(0.15, K.dens0) : 1);
+      // (Round 45: the starry sky's Milky Way, aurora and twinkle; noir's tilt, passing car,
+      // flicker and smoke.)
+      if (U.uOpt) {
+        if (kind === 'stars') gl.uniform4f(U.uOpt, cfg.milky === false ? 0 : 1, cfg.aurora ? 1 : 0, K.tw, 0);
+        else if (kind === 'noir') gl.uniform4f(U.uOpt, K.wind, noir.car ? noir.car.k : -1, noir.flick, K.smoke);
+        else gl.uniform4f(U.uOpt, 0, 0, 0, 0);
+      }
       gl.uniform1f(U.uWind, kind === 'snow' || kind === 'storm' ? K.wind : 0);
       // The water's light web: cells of about 140 pixels, whatever the window's size.
       gl.uniform1f(U.uCell, Math.max(2.2, H / 140));
       gl.uniform3f(U.uTint, tint[0] / 255, tint[1] / 255, tint[2] / 255);
       // (Round 45: the storm's lightning, as `flashTick` left it this frame.)
       const fk = kind === 'storm' ? K.str * K.back : 0;
-      gl.uniform3f(U.uFlash, FL.x, 1 - FL.y, FL.L * fk);
+      // (Noir: how bright the light through the blinds is, in its first.)
+      if (kind === 'noir') gl.uniform3f(U.uFlash, K.fp, 0, 0);
+      else gl.uniform3f(U.uFlash, FL.x, 1 - FL.y, FL.L * fk);
       if (U.uFlash2) gl.uniform3f(U.uFlash2, FL.x2, 1 - FL.y2, FL.L2 * fk);
       ripU.fill(0);
       if (kind === 'water') {
@@ -539,6 +647,30 @@ void main(){
         const r = p.r * fh * K.size * 2.4;
         f2d.drawImage(sprites.flake, x * fw - r, y * fh - r, r * 2, r * 2);
       }
+      f2d.globalAlpha = 1;
+      return true;
+    }
+    // (Round 45: the starry sky without WebGL: night and still stars; noir: the dark and a few
+    // bars of light.)
+    if (kind === 'stars' || kind === 'noir') {
+      const a = clamp(K.str * K.back, 0, 0.97);
+      f2d.globalAlpha = a;
+      f2d.fillStyle = kind === 'stars' ? (dark ? '#030409' : '#0b1030') : dark ? '#0b0b0d' : '#77777d';
+      f2d.fillRect(0, 0, fw, fh);
+      f2d.globalCompositeOperation = dark || kind === 'stars' ? 'lighter' : 'source-over';
+      if (kind === 'stars' && sprites.star) {
+        if (!fallbackPuffs.length) for (let i = 0; i < 160; i++) fallbackPuffs.push({ x: Math.random(), y: Math.random(), r: rnd(0.6, 1.8), a: rnd(0.3, 1) });
+        for (const p of fallbackPuffs) { f2d.globalAlpha = p.a * a; const r = p.r * 2; f2d.drawImage(sprites.star, p.x * fw - r, p.y * fh - r, r * 2, r * 2); }
+      } else if (kind === 'noir') {
+        f2d.save();
+        f2d.translate(fw * 0.62, fh * 0.44);
+        f2d.rotate(0.3 + 0.12 * K.wind);
+        f2d.fillStyle = rgba(C.core, dark ? 0.22 : 0.5);
+        const bh = (fh / 18) * K.size;
+        for (let i = -4; i <= 4; i++) f2d.fillRect(-fw * 0.3, i * bh * 2, fw * 0.6, bh);
+        f2d.restore();
+      }
+      f2d.globalCompositeOperation = 'source-over';
       f2d.globalAlpha = 1;
       return true;
     }
@@ -755,13 +887,60 @@ void main(){
     g.beginPath(); g.moveTo(m - (m - e) * 0.45, 3); g.lineTo(m - (m - e) * 0.12, h * 0.62); g.stroke();
     return c;
   }
+  // Round 45 — a star's glint: a bright core, a soft halo and four thin rays (two of them
+  // longer), for the stardust on the rims and a press's flare.
+  function glintSprite(col, dk) {
+    const n = 64, c = mk(n), g = c.getContext('2d'), m = n / 2;
+    const core = dk ? mix(col, WHITE, 0.7) : col;
+    let gr = g.createRadialGradient(m, m, 0, m, m, m * 0.42);
+    gr.addColorStop(0, rgba(core, 1)); gr.addColorStop(0.18, rgba(col, dk ? 0.6 : 0.75)); gr.addColorStop(1, rgba(col, 0));
+    g.fillStyle = gr; g.fillRect(0, 0, n, n);
+    for (const [a, L, w] of [[0, 1, 2.6], [Math.PI / 2, 0.8, 2.3]]) {
+      g.save(); g.translate(m, m); g.rotate(a);
+      gr = g.createLinearGradient(-m * L, 0, m * L, 0);
+      gr.addColorStop(0, rgba(col, 0)); gr.addColorStop(0.5, rgba(core, 0.95)); gr.addColorStop(1, rgba(col, 0));
+      g.fillStyle = gr;
+      g.beginPath(); g.moveTo(-m * L, 0); g.lineTo(0, -w); g.lineTo(m * L, 0); g.lineTo(0, w); g.closePath(); g.fill();
+      g.restore();
+    }
+    return c;
+  }
+  // Round 45 — noir's vignette: clear in the middle, `col` towards the edges and corners.
+  function vigSprite(col, a) {
+    const v = mk(160, 100), g = v.getContext('2d');
+    g.setTransform(1.6, 0, 0, 1, 0, 0);
+    const gr = g.createRadialGradient(50, 50, 26, 50, 50, 80);
+    gr.addColorStop(0, rgba(col, 0));
+    gr.addColorStop(0.5, rgba(col, a * 0.3));
+    gr.addColorStop(1, rgba(col, a));
+    g.fillStyle = gr; g.fillRect(0, 0, 100, 100);
+    return v;
+  }
+  // Round 45 — film grain: four tiles of noise, light and dark specks, one shown a frame at a
+  // random offset (the grain dances as on film). Made once a palette.
+  function grainTiles(dk) {
+    const out = [], n = 128;
+    for (let k = 0; k < 4; k++) {
+      const c = mk(n), g = c.getContext('2d'), im = g.createImageData(n, n), d = im.data;
+      for (let i = 0; i < n * n; i++) {
+        const v = Math.random(), lt = v > 0.5, a = Math.abs(v - 0.5) * 2;
+        const e = lt ? (dk ? 255 : 250) : (dk ? 0 : 20);
+        d[i * 4] = d[i * 4 + 1] = d[i * 4 + 2] = e;
+        d[i * 4 + 3] = Math.round(Math.pow(a, 2.2) * (lt ? (dk ? 70 : 90) : (dk ? 120 : 70)));
+      }
+      g.putImageData(im, 0, 0);
+      out.push(c);
+    }
+    return out;
+  }
   // The garland's lights: in many colours (red, amber, blue, green, yellow) or warm white.
   const BULBS = [[255, 98, 84], [255, 190, 84], [104, 160, 255], [112, 214, 132], [255, 226, 118]];
   const WARM = [[255, 214, 150], [255, 226, 178], [255, 204, 134], [255, 232, 196], [255, 218, 160]];
   function buildPalette() {
     const t = tint;
     // (A new set: a theme switch's crossfade keeps drawing with the old one meanwhile.)
-    sprites = { glow: null, smoke: [], drop: null, spec: null, ink: [], fringe: null, violet: null, ember: null, vig: null, flake: null, crystal: null, frost: [], bulbs: [], warm: [], bokeh: null, icicle: null, twinkle: null };
+    sprites = { glow: null, smoke: [], drop: null, spec: null, ink: [], fringe: null, violet: null, ember: null, vig: null, flake: null, crystal: null, frost: [], bulbs: [], warm: [], bokeh: null, icicle: null, twinkle: null, star: null, glint: null, dust: null, grain: [] };
+    grainPat = [];
     if (kind === 'water') {
       C = dark ? {
         body: mix(t, WHITE, 0.35), bodyA: 0.13, edge: [3, 8, 14], edgeA: 0.42, hi: mix(t, WHITE, 0.82),
@@ -793,6 +972,18 @@ void main(){
         frost: WHITE, wire: [40, 56, 46], wireA: 0.8,
       };
       C.glow = mix(t, WHITE, 0.5); C.core = WHITE;
+    } else if (kind === 'stars') {
+      // Round 45 — the starry sky: star, the stars in front and the stardust; meteor, a shooting
+      // star's head and tail; rim, the glass's faint starlit rim. By day the same in deep
+      // indigo, so they show on white glass.
+      C = dark ? { star: mix(t, WHITE, 0.82), glow: mix(t, WHITE, 0.3), rim: mix(t, WHITE, 0.45), meteor: mix(t, WHITE, 0.88) }
+        : { star: mix(t, [26, 30, 78], 0.62), glow: mix(t, [44, 48, 120], 0.45), rim: mix(t, [30, 34, 80], 0.5), meteor: mix(t, [26, 30, 78], 0.55) };
+      C.core = C.star;
+    } else if (kind === 'noir') {
+      // Round 45 — noir: core, the light on the glass; dust, the motes in the light; scratch, the
+      // film's; rain and drop, for rain on the window. By day in greys.
+      C = dark ? { core: mix(t, WHITE, 0.55), glow: mix(t, WHITE, 0.4), dust: mix(t, WHITE, 0.65), scratch: [236, 236, 236], rain: mix(t, [200, 204, 214], 0.78), drop: mix(t, [220, 224, 232], 0.8), shade: BLACK, smoke: mix(t, [170, 170, 176], 0.8) }
+        : { core: WHITE, glow: mix(t, WHITE, 0.3), dust: [92, 94, 102], scratch: [40, 40, 44], rain: [74, 78, 90], drop: [70, 74, 86], shade: [52, 54, 62], smoke: [84, 84, 92] };
     } else {
       // Round 45 — the storm: core, the glass catching the lightning; rim, the wet rim; rain and
       // drop, the streaks and the splashes (grey-blue in the dark, slate by day).
@@ -817,6 +1008,15 @@ void main(){
       sprites.icicle = icicleSprite();
       sprites.bokeh = dark ? dot(C.snow, C.snow, 32) : flakeLight();
       sprites.twinkle = dot(WHITE, WHITE, 16);
+    }
+    if (kind === 'stars') {
+      sprites.star = dot(C.star, dark ? WHITE : C.star, 16);
+      sprites.glint = glintSprite(C.star, dark);
+    }
+    if (kind === 'noir') {
+      sprites.dust = dot(C.dust, dark ? mix(C.dust, WHITE, 0.6) : C.dust, 16);
+      sprites.vig = vigSprite(dark ? [0, 0, 0] : [22, 22, 26], dark ? 0.92 : 0.5);
+      sprites.grain = grainTiles(dark);
     }
     if (kind === 'magic') {
       sprites.ink = [inkSprite(C.ink, 0.62), inkSprite(C.ink, 0.62), inkSprite(C.ink, 0.62)];
@@ -1798,6 +1998,263 @@ void main(){
     }
   }
 
+  // ---- the starry sky and noir (Round 45) ----
+  // What both draw in front of the glass, over the whole window (quieter under a sheet, none
+  // under Settings) and on Settings' little stage, clipped to it: `inFront(draw)` calls
+  // draw(state, x0, y0, w, h, A) once for each, each with its own state.
+  const frontState = new WeakMap();
+  const winState = {};
+  function inFront(draw) {
+    const me = ms * ms * (3 - 2 * ms), under = 1 - (mSet ? 1 : 0.65) * me;
+    const A = K.str * (mz >= 0 ? under : 1);
+    if (A > 0.003) draw(winState, 0, 0, W, H, A, 1);
+    const seen = new Set();
+    for (const p of panels) {
+      const box = p.box;
+      if (!box || seen.has(box) || !box.isConnected) continue;
+      seen.add(box);
+      const b = box.getBoundingClientRect();
+      if (b.width < 40 || b.height < 40) continue;
+      const v = p.sc && p.sc.isConnected ? p.sc.getBoundingClientRect() : null;
+      if (v && (b.bottom <= v.top || b.top >= v.bottom)) continue;
+      let st = frontState.get(box);
+      if (!st) frontState.set(box, (st = {}));
+      ctx.save();
+      if (v) { ctx.beginPath(); ctx.rect(v.left, v.top, v.width, v.height); ctx.clip(); }
+      rrect(b.left, b.top, b.width, b.height, Math.min(p.br, b.width / 2, b.height / 2));
+      ctx.clip();
+      draw(st, b.left, b.top, b.width, b.height, K.str, 1.6);
+      ctx.restore();
+    }
+  }
+
+  // The starry sky along a panel: its rim faintly starlit, a slow light running round it (in the
+  // dark), and stardust: glints that appear here and there on the rim, sparkle and go out.
+  function starsEdge(p, s, dt, A) {
+    ctx.globalCompositeOperation = C.comp;
+    ctx.lineWidth = 1;
+    ctx.strokeStyle = rgba(C.rim, (dark ? 0.07 : 0.1) * A);
+    rrPath(p, 0.5);
+    ctx.stroke();
+    if (dark) rimShimmer(p, C.rim, 0.01 * A, 0.12 * A, 0.012, 1);
+    if (!sprites.glint) return;
+    s.acc += dt * K.spd * (p.P / 700) * (0.3 + 0.7 * K.dens) * (0.6 + 0.4 * K.tw);
+    const cap = Math.round(16 * Math.min(1.6, p.P / 2400) * (0.3 + 0.7 * K.dens)) + 2;
+    while (s.acc > 1) {
+      s.acc -= 1;
+      if (s.parts.length >= cap) continue;
+      at(p, Math.random() * p.P, PT);
+      const o = rnd(-1, 3);
+      s.parts.push({ x: PT.x + PT.nx * o, y: PT.y + PT.ny * o, t: 0, life: rnd(0.9, 2.2), r: rnd(6, 11) * Math.sqrt(K.size) * (Math.random() < 0.15 ? 1.6 : 1), rot: rnd(-0.3, 0.3) });
+    }
+    for (let i = s.parts.length - 1; i >= 0; i--) {
+      const q = s.parts[i];
+      q.t += dt * K.spd;
+      if (q.t > q.life) { s.parts.splice(i, 1); continue; }
+      const k = q.t / q.life, e = Math.pow(Math.sin(Math.PI * k), 1.6);
+      const tw = 1 - 0.45 * K.tw * (0.5 + 0.5 * Math.sin(q.t * 17 + q.rot * 40));
+      ctx.globalAlpha = clamp(e * tw * A * (dark ? 0.9 : 0.8), 0, 1);
+      const r = q.r * (0.6 + 0.4 * e);
+      blit(sprites.glint, q.x, q.y, r, r, q.rot + k * 0.4);
+    }
+    ctx.globalAlpha = 1;
+  }
+  // Stars in front of the glass: a few tiny ones, twinkling, drifting very slowly; a shooting
+  // star now and then (with "Meteor shower", many, all out of one point above the window's top
+  // right).
+  function starsFront(dt) {
+    inFront((st, X0, Y0, w, h, A, share) => {
+      if (cfg.front !== false && sprites.star) {
+        const want = Math.min(140, Math.round(((w * h) / 16000) * K.dens * share));
+        const L = st.stars || (st.stars = []);
+        while (L.length < want) L.push({ x: Math.random() * w, y: Math.random() * h, r: rnd(0.5, 1.3) * (Math.random() < 0.12 ? 1.8 : 1), ph: Math.random() * TAU, f: rnd(0.6, 2.2), a: rnd(0.35, 0.9) });
+        if (L.length > want) L.length = want;
+        ctx.globalCompositeOperation = C.comp;
+        const sz = Math.sqrt(K.size);
+        for (const q of L) {
+          q.x += dt * 1.2 * K.spd; if (q.x > w + 4) q.x -= w + 8;
+          q.ph += dt * q.f * (0.6 + K.tw);
+          const tw = 1 - 0.55 * K.tw * (0.5 + 0.5 * Math.sin(q.ph)) * (0.5 + 0.5 * Math.sin(q.ph * 0.37 + 1));
+          ctx.globalAlpha = clamp(q.a * tw * A * (dark ? 1 : 0.75), 0, 1);
+          const r = q.r * 3 * sz;
+          ctx.drawImage(sprites.star, X0 + q.x - r, Y0 + q.y - r, r * 2, r * 2);
+        }
+        ctx.globalAlpha = 1;
+      } else if (st.stars) st.stars.length = 0;
+      if (cfg.meteors !== false) meteors(st, dt, X0, Y0, w, h, A, share);
+      else if (st.met) st.met.length = 0;
+    });
+  }
+  function meteors(st, dt, X0, Y0, w, h, A, share) {
+    const M = st.met || (st.met = []);
+    if (st.next === undefined) st.next = rt + rnd(1, 4);
+    const shower = !!cfg.shower;
+    if (rt > st.next && napGoal && M.length < (shower ? 6 : 2)) {
+      const sz = Math.sqrt(K.size);
+      let x, y, a;
+      if (shower) {
+        // Out of the radiant: from wherever they start, away from it.
+        const rx = w * 0.82, ry = -h * 0.25;
+        x = rnd(0.05, 0.95) * w; y = rnd(0.02, 0.6) * h;
+        a = Math.atan2(y - ry, x - rx) + rnd(-0.05, 0.05);
+      } else {
+        const right = Math.random() < 0.5;
+        x = rnd(0.12, 0.88) * w; y = rnd(0.03, 0.4) * h;
+        a = (right ? 0 : Math.PI) + (right ? 1 : -1) * rnd(0.3, 0.75);
+      }
+      const v = rnd(700, 1250) * (0.6 + 0.4 * K.spd) * Math.sqrt(Math.min(1.5, Math.max(w, h) / 1200));
+      M.push({ x, y, vx: Math.cos(a) * v, vy: Math.sin(a) * v, t: 0, life: rnd(0.45, 0.9) * (shower ? 0.75 : 1), len: rnd(130, 260) * sz * (shower ? 0.7 : 1) * Math.min(1, Math.max(w, h) / 900), w: rnd(1.5, 2.3) * sz });
+      st.next = rt + (shower ? rnd(0.25, 1.3) : rnd(4.5, 14)) / K.fl / share;
+    }
+    if (!M.length) return;
+    ctx.globalCompositeOperation = C.comp;
+    ctx.lineCap = 'round';
+    for (let i = M.length - 1; i >= 0; i--) {
+      const m = M[i];
+      m.t += dt;
+      if (m.t > m.life) { M.splice(i, 1); continue; }
+      m.x += m.vx * dt; m.y += m.vy * dt;
+      const k = m.t / m.life, e = Math.min(1, k * 6) * Math.pow(1 - k, 0.7);
+      const sp = Math.hypot(m.vx, m.vy) || 1, L = m.len * Math.min(1, k * 4);
+      const hx = X0 + m.x, hy = Y0 + m.y, tx = hx - (m.vx / sp) * L, ty = hy - (m.vy / sp) * L;
+      const g = ctx.createLinearGradient(hx, hy, tx, ty);
+      g.addColorStop(0, rgba(C.meteor, clamp(0.95 * e * A, 0, 1)));
+      g.addColorStop(0.3, rgba(C.meteor, clamp(0.5 * e * A, 0, 1)));
+      g.addColorStop(1, rgba(C.meteor, 0));
+      ctx.strokeStyle = g;
+      ctx.lineWidth = m.w;
+      ctx.beginPath(); ctx.moveTo(hx, hy); ctx.lineTo(tx, ty); ctx.stroke();
+      if (sprites.glint) {
+        ctx.globalAlpha = clamp(e * A * (dark ? 0.85 : 0.7), 0, 1);
+        const r = 8 * m.w;
+        ctx.drawImage(sprites.glint, hx - r, hy - r, r * 2, r * 2);
+        ctx.globalAlpha = 1;
+      }
+    }
+  }
+
+  // Noir: the light through the blinds, as the field draws it (in window coordinates over
+  // w × h), for the dust and the glass: 0 in the dark, about 1 in a bar of light.
+  function noirLit(x, y, w, h) {
+    const asp = w / Math.max(1, h), px = x / Math.max(1, h), py = 1 - y / Math.max(1, h);
+    const sk = 0.35 + 0.35 * K.wind;
+    const qy = py - 0.56, qx = px - 0.62 * asp + qy * sk;
+    const ss = (a, b, v) => { const t = clamp((v - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); };
+    const pat = ss(0.36 * asp, 0.28 * asp, Math.abs(qx)) * ss(0.44, 0.34, Math.abs(qy));
+    if (pat <= 0) return 0;
+    const sl = ((((qy + (px - 0.62 * asp) * (0.16 + 0.22 * K.wind)) * 9) / K.size + 0.25) % 1 + 1) % 1;
+    return pat * ss(0.1, 0.2, sl) * ss(0.66, 0.56, sl);
+  }
+  // Noir along a panel: its glass lit from the side the light comes from (high on the right),
+  // dark on the far side; the rim brightest where a bar of light crosses it.
+  function noirEdge(p, s, dt, A) {
+    ctx.globalCompositeOperation = C.comp;
+    const cx = p.x + p.w / 2, cy = p.y + p.h / 2, R = Math.max(p.w, p.h) * 0.6;
+    const lx = 0.72, ly = -0.69;
+    const g = ctx.createLinearGradient(cx - lx * R, cy - ly * R, cx + lx * R, cy + ly * R);
+    const pw = clamp(K.fp, 0.25, 2);
+    if (dark) {
+      g.addColorStop(0, rgba(C.core, 0.02 * A)); g.addColorStop(0.6, rgba(C.core, 0.1 * A * pw)); g.addColorStop(1, rgba(C.core, clamp(0.42 * A * pw, 0, 1)));
+    } else {
+      g.addColorStop(0, rgba(C.shade, 0.2 * A)); g.addColorStop(0.5, rgba(C.shade, 0.05 * A)); g.addColorStop(1, rgba(C.core, clamp(0.9 * A, 0, 1)));
+    }
+    ctx.strokeStyle = g;
+    ctx.lineWidth = 1.1;
+    rrPath(p, 0.5);
+    ctx.stroke();
+    if (dark) {
+      ctx.globalAlpha = 0.18;
+      ctx.lineWidth = 5 * Math.sqrt(K.edge);
+      ctx.stroke();
+      ctx.globalAlpha = 1;
+    }
+  }
+  // Noir in front: dust floating in the light (with the edges), rain on the window, an old
+  // film's scratches and specks, the vignette and the grain, over everything.
+  const noir = { car: null, nextCar: 0, flick: 0, gAt: 0, gi: 0, gx: 0, gy: 0 };
+  let grainPat = [];
+  function noirFront(dt, now) {
+    if (cfg.wet && K.rain > 0) rainfall(dt);
+    // The grain moves on about 24 times a second, as film does.
+    if (now - noir.gAt > 41) { noir.gAt = now; noir.gi = (Math.random() * 4) | 0; noir.gx = Math.random() * 128; noir.gy = Math.random() * 128; }
+    inFront((st, X0, Y0, w, h, A, share) => {
+      if (cfg.edges && sprites.dust) {
+        const want = Math.min(110, Math.round(((w * h) / 12000) * K.dens * share));
+        const L = st.dust || (st.dust = []);
+        while (L.length < want) L.push({ x: Math.random() * w, y: Math.random() * h, vx: rnd(-6, 6), vy: rnd(-4, 3), r: rnd(0.5, 1.5), ph: Math.random() * TAU });
+        if (L.length > want) L.length = want;
+        ctx.globalCompositeOperation = C.comp;
+        const car = noir.car ? Math.sin(Math.PI * clamp(noir.car.k, 0, 1)) * 0.5 : 0;
+        for (const q of L) {
+          q.ph += dt * 0.7;
+          q.vx += (Math.random() - 0.5) * 8 * dt; q.vy += (Math.random() - 0.5) * 8 * dt;
+          q.vx *= 0.995; q.vy *= 0.995;
+          q.x += (q.vx + Math.sin(q.ph) * 3) * dt * K.spd; q.y += (q.vy - 1.5) * dt * K.spd;
+          if (q.x < -6) q.x += w + 12; else if (q.x > w + 6) q.x -= w + 12;
+          if (q.y < -6) q.y += h + 12; else if (q.y > h + 6) q.y -= h + 12;
+          const lit = noirLit(q.x, q.y, w, h) * clamp(K.fp, 0.25, 2) + car;
+          const a = (dark ? 0.06 + 0.85 * lit : 0.05 + 0.3 * lit) * A;
+          if (a < 0.01) continue;
+          ctx.globalAlpha = clamp(a, 0, 1);
+          const r = q.r * 3 * Math.sqrt(K.size) * (1 + 0.6 * lit);
+          ctx.drawImage(sprites.dust, X0 + q.x - r, Y0 + q.y - r, r * 2, r * 2);
+        }
+        ctx.globalAlpha = 1;
+      }
+      ctx.globalCompositeOperation = 'source-over';
+      if (cfg.film) {
+        // A scratch or two down the film, jittering, for a moment; specks of dust for a frame.
+        const S = st.scr || (st.scr = []);
+        if (Math.random() < dt * 0.9 && S.length < 2) S.push({ x: Math.random() * w, t: 0, life: rnd(0.15, 0.9), a: rnd(0.08, 0.22), y0: rnd(-0.2, 0.4) * h, y1: rnd(0.6, 1.2) * h });
+        ctx.lineWidth = 1;
+        for (let i = S.length - 1; i >= 0; i--) {
+          const q = S[i];
+          q.t += dt;
+          if (q.t > q.life) { S.splice(i, 1); continue; }
+          q.x += rnd(-1.2, 1.2);
+          ctx.strokeStyle = rgba(C.scratch, q.a * A);
+          ctx.beginPath(); ctx.moveTo(X0 + q.x, Y0 + q.y0); ctx.lineTo(X0 + q.x + rnd(-1, 1), Y0 + q.y1); ctx.stroke();
+        }
+        if (Math.random() < 0.3) {
+          const x = X0 + Math.random() * w, y = Y0 + Math.random() * h, r = rnd(0.8, 2.6);
+          ctx.fillStyle = rgba(Math.random() < 0.7 ? C.shade : C.scratch, rnd(0.25, 0.55) * A);
+          ctx.beginPath(); ctx.ellipse(x, y, r, r * rnd(0.5, 1), Math.random() * 3, 0, TAU); ctx.fill();
+        }
+      }
+      if (K.vig > 0 && sprites.vig) {
+        ctx.globalAlpha = clamp((dark ? 0.62 : 0.4) * K.vig * A * (1 + noir.flick * 1.5), 0, 1);
+        ctx.drawImage(sprites.vig, X0, Y0, w, h);
+        ctx.globalAlpha = 1;
+      }
+      if (K.grain > 0 && sprites.grain.length) {
+        if (!grainPat.length) grainPat = sprites.grain.map((c) => ctx.createPattern(c, 'repeat'));
+        const pt = grainPat[noir.gi];
+        if (pt) {
+          ctx.globalAlpha = clamp(0.34 * K.grain * A, 0, 1);
+          ctx.save();
+          ctx.translate(X0 - noir.gx, Y0 - noir.gy);
+          ctx.fillStyle = pt;
+          ctx.fillRect(noir.gx, noir.gy, w, h);
+          ctx.restore();
+          ctx.globalAlpha = 1;
+        }
+      }
+    });
+  }
+  // Once a frame: noir's passing car and the film's flicker.
+  function noirTick() {
+    noir.flick = 0;
+    if (kind !== 'noir') { noir.car = null; return; }
+    if (cfg.film) noir.flick = (Math.random() - 0.5) * 0.09 + (Math.random() < 0.025 ? -0.22 : 0);
+    if (noir.car) {
+      noir.car.k = (rt - noir.car.t0) / noir.car.d;
+      if (noir.car.k > 1) noir.car = null;
+    } else if (cfg.headlights && cfg.back && napGoal && rt > noir.nextCar) {
+      if (noir.nextCar === 0) noir.nextCar = rt + rnd(3, 8);
+      else { noir.car = { t0: rt, d: rnd(2.6, 4) / Math.sqrt(K.spd), k: 0 }; noir.nextCar = rt + rnd(14, 34) / K.fl; }
+    }
+  }
+
   // ---- snow (Round 44) ----
   // On each panel's top lies snow: a height every DS px along its top edge, growing slowly
   // towards a lumpy shape of its own (knots about 40 px apart, eased between), smoothed and fed
@@ -2334,6 +2791,27 @@ void main(){
         bursts.push({ k: 'rdrop', x, y, vx: Math.cos(a) * v, vy: Math.sin(a) * v, t: 0, life: rnd(0.45, 0.85) });
       }
     }
+    else if (kind === 'stars') {
+      // Round 45 — a star born where it was pressed: a flare that turns as it fades, stardust
+      // thrown out that slows, twinkles and goes out, and a shooting star or two off it.
+      bursts.push({ k: 'sflare', x, y, t: 0, life: 0.9, r: 30 * L, rot: Math.random() });
+      for (let i = 0, m = n(16); i < m; i++) {
+        const a = Math.random() * TAU, v = rnd(40, 170) * Math.sqrt(S) * C;
+        bursts.push({ k: 'sdust', x, y, vx: Math.cos(a) * v, vy: Math.sin(a) * v, t: 0, life: rnd(0.7, 1.5), r: rnd(1.2, 2.6) * Math.sqrt(S) * rC, ph: Math.random() * TAU });
+      }
+      for (let i = 0, m = Math.random() < 0.5 ? 1 : 2; i < m; i++) {
+        const a = rnd(0, TAU), v = rnd(380, 560) * rC;
+        bursts.push({ k: 'smet', x, y, vx: Math.cos(a) * v, vy: Math.sin(a) * v, t: 0, life: rnd(0.35, 0.55), len: rnd(50, 90) * L });
+      }
+    } else if (kind === 'noir') {
+      // Round 45 — a press: a flash bulb's pop (a white burst, gone at once), and a curl of
+      // smoke from where it was that rises and spreads.
+      bursts.push({ k: 'nflash', x, y, t: 0, life: 0.6, r: 150 * L });
+      bursts.push({ k: 'glint', x, y, t: 0, life: 0.3, r: 40 * L });
+      for (let i = 0, m = Math.max(2, Math.round(4 * nC)); i < m; i++) {
+        bursts.push({ k: 'npuff', x: x + rnd(-5, 5) * C, y: y + rnd(-4, 4) * C, vx: rnd(-12, 12) * C, vy: -rnd(26, 52) * C, t: -(0.05 + i * 0.08), life: rnd(1.8, 2.6), r: rnd(30, 46) * L, rot: Math.random() * TAU, s: i % 3 });
+      }
+    }
     else if (kind === 'snow') {
       // Round 44 — a puff of snow: a soft cloud (in the dark), powder thrown up and floating
       // down, a crystal or two spinning away.
@@ -2470,6 +2948,60 @@ void main(){
           ctx.strokeStyle = rgba(C.drop, Math.min(1, (1 - k) * 1.6) * 0.8 * Math.min(1.3, A));
           ctx.lineWidth = 1.2; ctx.lineCap = 'round';
           ctx.beginPath(); ctx.moveTo(b.x, b.y); ctx.lineTo(b.x - b.vx * 0.022, b.y - b.vy * 0.022); ctx.stroke();
+          break;
+        }
+        case 'sflare': {
+          ctx.globalCompositeOperation = C.comp;
+          const e = Math.min(1, k * 10) * Math.pow(1 - k, 1.5);
+          ctx.globalAlpha = clamp(e * 0.6 * A, 0, 1);
+          const g = b.r * 1.6 * (0.7 + 0.3 * k);
+          ctx.drawImage(sprites.glow, b.x - g, b.y - g, g * 2, g * 2);
+          ctx.globalAlpha = clamp(e * A, 0, 1);
+          const r = b.r * (0.6 + 0.6 * Math.sqrt(k));
+          blit(sprites.glint, b.x, b.y, r, r, b.rot + k * 1.2);
+          ctx.globalAlpha = 1;
+          break;
+        }
+        case 'sdust': {
+          ctx.globalCompositeOperation = C.comp;
+          const drag = Math.exp(-2.8 * dt);
+          b.vx *= drag; b.vy = b.vy * drag + 14 * dt;
+          b.x += b.vx * dt; b.y += b.vy * dt;
+          const tw = 0.55 + 0.45 * Math.sin(b.t * 22 + b.ph);
+          ctx.globalAlpha = clamp(Math.min(1, (1 - k) * 2) * tw * A, 0, 1);
+          const r = b.r * 3;
+          ctx.drawImage(b.r > 2.2 ? sprites.glint : sprites.star, b.x - r, b.y - r, r * 2, r * 2);
+          ctx.globalAlpha = 1;
+          break;
+        }
+        case 'smet': {
+          ctx.globalCompositeOperation = C.comp;
+          b.x += b.vx * dt; b.y += b.vy * dt;
+          const e = Math.min(1, k * 8) * (1 - k), sp = Math.hypot(b.vx, b.vy) || 1, Lm = b.len * Math.min(1, k * 3);
+          const g = ctx.createLinearGradient(b.x, b.y, b.x - (b.vx / sp) * Lm, b.y - (b.vy / sp) * Lm);
+          g.addColorStop(0, rgba(C.meteor, clamp(0.9 * e * A, 0, 1))); g.addColorStop(1, rgba(C.meteor, 0));
+          ctx.strokeStyle = g; ctx.lineWidth = 1.3; ctx.lineCap = 'round';
+          ctx.beginPath(); ctx.moveTo(b.x, b.y); ctx.lineTo(b.x - (b.vx / sp) * Lm, b.y - (b.vy / sp) * Lm); ctx.stroke();
+          break;
+        }
+        case 'nflash': {
+          // A flash bulb: a white light that fills the space around at once and dies away.
+          ctx.globalCompositeOperation = C.comp;
+          const r = b.r * (0.75 + 0.25 * k);
+          ctx.globalAlpha = clamp(Math.pow(1 - k, 2.2) * (dark ? 0.75 : 0.9) * Math.min(1.3, A), 0, 1);
+          ctx.drawImage(sprites.glow, b.x - r, b.y - r, r * 2, r * 2);
+          ctx.globalAlpha = 1;
+          break;
+        }
+        case 'npuff': {
+          ctx.globalCompositeOperation = 'source-over';
+          const drag = Math.exp(-1.2 * dt);
+          b.vx *= drag; b.vy *= drag;
+          b.x += b.vx * dt; b.y += b.vy * dt;
+          const r = b.r * (0.5 + 1.6 * Math.sqrt(k));
+          ctx.globalAlpha = clamp(Math.min(1, k * 5) * Math.pow(1 - k, 1.2) * (dark ? 1 : 0.8) * A, 0, 1);
+          blit(sprites.smoke[b.s], b.x, b.y, r, r * 0.85, b.rot + k * 0.6);
+          ctx.globalAlpha = 1;
           break;
         }
         case 'poof': {
@@ -2706,7 +3238,9 @@ void main(){
   const resting = () => document.hidden || root.classList.contains('idle') || root.classList.contains('ob-cover');
   // (Round 44: snow's flakes in front and its garland count too.)
   // (Round 45: and the storm's rain in front.)
-  const ambient = () => cfg.edges || cfg.back || (kind === 'snow' && (K.dens0 > 0 || cfg.garland)) || (kind === 'storm' && K.rain > 0);
+  // (Round 45: the stars in front and the shooting stars; noir's grain, vignette, film and rain.)
+  const ambient = () => cfg.edges || cfg.back || (kind === 'snow' && (K.dens0 > 0 || cfg.garland)) || (kind === 'storm' && K.rain > 0)
+    || (kind === 'stars' && (cfg.front !== false || cfg.meteors !== false)) || (kind === 'noir' && (K.grain > 0 || K.vig > 0 || !!cfg.film || !!cfg.wet));
   // Round 19 — the sidebar slides in or out (style.css, "sb-main-*"): the panels move on the
   // compositor at the display's own rate, which this canvas (about 30 frames a second) would
   // trail behind, a step at a time. What lives along the edges fades out for the move
@@ -2810,6 +3344,7 @@ void main(){
     rt += dt;
     T += dt * K.spd;
     flashTick();
+    noirTick();
     if (overlaysMoved(now) || now > refreshAt || now < fastUntil) { refreshAt = now + 300; refreshPanels(); }
     // Round 39 — the open sheet's share, eased (see `ms`).
     if (modalZ >= 0) { mz = modalZ; mSet = modalSet; }
@@ -2825,7 +3360,10 @@ void main(){
     // (Round 26: during a theme switch's glide, the field every frame, blended as far as it has come.)
     if (xf) xf.k = kOf(xf);
     if (cfg.back) {
-      let gap = xf && xf.fu ? 0 : kind === 'magic' ? Math.max(60, QL.field) : kind === 'water' && Q === 'balanced' && ripples.length ? 0 : QL.field;
+      // (Round 45: the starry sky turns very slowly and shows blurred through the glass: about
+      // 10 a second is plenty, and every redraw has the glass blurred again; noir's light and
+      // smoke move slowly too, about 15 a second, a film's pace for its flicker.)
+      let gap = xf && xf.fu ? 0 : kind === 'magic' ? Math.max(60, QL.field) : kind === 'stars' ? Math.max(100, QL.field) : kind === 'noir' ? Math.max(66, QL.field) : kind === 'water' && Q === 'balanced' && ripples.length ? 0 : QL.field;
       if (gap < 64 && mSet && ms === 1 && !(xf && xf.fu) && !document.querySelector('canvas.fx-prev-bg')) gap = 64;
       if (now - fieldAt > gap || !fieldOk) { fieldOk = drawField(); fieldAt = now; fresh = fieldOk; }
       if (fieldOk && !field.classList.contains('on')) field.classList.add('on');
@@ -2952,6 +3490,8 @@ void main(){
         if (kind === 'water') water(p, s, dt, A);
         else if (kind === 'magic') magic(p, s, dt, A);
         else if (kind === 'snow') snow(p, s, dt, A, tops);
+        else if (kind === 'stars') starsEdge(p, s, dt, A);
+        else if (kind === 'noir') noirEdge(p, s, dt, A);
         else storm(p, s, dt, A);
         if (clipped) ctx.restore();
         ctx.globalCompositeOperation = 'source-over';
@@ -3000,6 +3540,8 @@ void main(){
     }
     if (kind === 'snow') snowfall(dt, now, tops);
     else if (kind === 'storm' && K.rain > 0) rainfall(dt);
+    else if (kind === 'stars') starsFront(dt);
+    else if (kind === 'noir') noirFront(dt, now);
     drawBursts(rdt);
   }
 
@@ -3027,6 +3569,7 @@ void main(){
       flakes.length = 0;
       rain.length = 0;
       strike = null; farF = null; FL.L = FL.L2 = FL.glass = 0;
+      noir.car = null; for (const k in winState) delete winState[k];
       pcache = new WeakMap();
       return;
     }
@@ -3196,6 +3739,7 @@ void main(){
         edge: pc(c.edge_width, 100, 0.5, 2), rain: pc(c.rain, 100, 0, 2), smoke: pc(c.smoke, 100, 0.25, 2), tend: pc(c.tendrils, 100, 0.25, 2),
         fl: pc(c.flash_rate, 100, 0.25, 2.5), wind: pc(c.wind, 100, 0, 2), fp: pc(c.flash_power, 100, 0.25, 2),
         dh: pc(c.drift, 100, 0.25, 2), dr: pc(c.drift_rate, 100, 0.25, 2.5), lump: pc(c.lumps, 100, 0, 2), frost: pc(c.frost, 100, 0, 2), vol: pc(c.volume, 100, 0.1, 2),
+        tw: pc(c.twinkle, 100, 0, 2), grain: pc(c.grain, 100, 0, 2), vig: pc(c.vignette, 100, 0, 2),
       };
       applyQuality();
       // More lightning asked for: the next flash comes soon, not after the old long wait.
@@ -3212,6 +3756,7 @@ void main(){
         flakes.length = 0;
         rain.length = 0;
         strike = null; farF = null;
+        noir.car = null; noir.nextCar = 0; for (const k in winState) delete winState[k];
         refreshAt = 0;
         fieldAt = 0;
         pcache = new WeakMap();

@@ -1,8 +1,10 @@
 //! Settings → Effects: living effects across the app — water on the glass, black ink smoke,
-//! a dark storm (Round 45: clouds lit by lightning, rain), snow (Round 44) — each with its own
-//! tuning, kept per look. The page side (effects.js) draws them: a soft field under the glass,
-//! what lives along the panels' edges (a film of water and drops, pooled ink, snow and frost,
-//! the rain's splashes) and small bursts where you press a button.
+//! a dark storm (Round 45: clouds lit by lightning, rain), snow (Round 44), a starry sky and
+//! noir (Round 45) — each with its own tuning, kept per look. The page side (effects.js) draws
+//! them: a soft field under the glass, what lives along the panels' edges (a film of water and
+//! drops, pooled ink, snow and frost, the rain's splashes, stardust, the glass lit from one side),
+//! what falls or floats in front (snow, rain, stars, shooting stars, dust, a film's grain) and
+//! small bursts where you press a button.
 //!
 //! How finely they are drawn (Quality) is one setting for every effect; "Auto" follows the
 //! power source, which the page learns as `html.on-battery` (desktop: asked from the system
@@ -26,6 +28,12 @@ pub fn colours(k: FxKind) -> &'static [&'static str] {
         // Round 44 — snow: white, ice, gold, lilac, rose (it tints the flakes, drifts and frost;
         // the garland keeps its own warm lights).
         FxKind::Snow => &["#eef4ff", "#a9d8f5", "#f2cf86", "#d6c8f5", "#f7c9d6"],
+        // Round 45 — the starry sky: it tints the Milky Way, the nebulae and the aurora (the stars
+        // keep their own whites): indigo, Mono's blue, violet, a cold teal, paper white.
+        FxKind::Stars => &["#7b84ff", "#4c9bff", "#9b6bf2", "#5ccfc0", "#eef0f4"],
+        // Round 45 — noir: the light's colour: paper white, a warm lamp, moonlight blue, violet
+        // neon, Mono's indigo.
+        FxKind::Noir => &["#eef0f4", "#f0c890", "#9cc4ff", "#b48cf5", "#7b79f0"],
         _ => &["#7fc8dc", "#5fb8b0", "#6d9fd6", "#cfe4ec", "#86c4a0"],
     }
 }
@@ -42,7 +50,7 @@ fn colour_of(k: FxKind, t: &FxTune) -> String {
 pub fn config_json(fx: &Effects, quality: FxQuality) -> String {
     let k = fx.kind;
     let t = fx.tune(k);
-    serde_json::json!({
+    let mut v = serde_json::json!({
         "kind": k.attr(),
         "strength": t.strength,
         "speed": t.speed,
@@ -76,8 +84,26 @@ pub fn config_json(fx: &Effects, quality: FxQuality) -> String {
         "flash_power": t.flash_power,
         "far_flash": t.far_flash,
         "quality": quality.attr(),
-    })
-    .to_string()
+    });
+    // Round 45 — the starry sky's and noir's (a second object: one json! of them all is past
+    // the macro's depth).
+    let more = serde_json::json!({
+        "twinkle": t.twinkle,
+        "front": t.front,
+        "milky": t.milky,
+        "aurora": t.aurora,
+        "meteors": t.meteors,
+        "shower": t.shower,
+        "grain": t.grain,
+        "vignette": t.vignette,
+        "film": t.film,
+        "headlights": t.headlights,
+        "wet": t.wet,
+    });
+    if let (Some(o), serde_json::Value::Object(m)) = (v.as_object_mut(), more) {
+        o.extend(m);
+    }
+    v.to_string()
 }
 
 /// Run the active look's effect (called once from `Root`).
@@ -154,6 +180,8 @@ pub fn EffectsTab() -> Element {
             FxKind::Magic => t.fx_magic,
             FxKind::Storm => t.fx_storm,
             FxKind::Snow => t.fx_snow,
+            FxKind::Stars => t.fx_stars,
+            FxKind::Noir => t.fx_noir,
         })
     });
     let about = match k {
@@ -161,17 +189,27 @@ pub fn EffectsTab() -> Element {
         FxKind::Magic => t.fx_magic_desc,
         FxKind::Storm => t.tap(t.fx_storm_desc, t.fx_storm_desc_tap),
         FxKind::Snow => t.fx_snow_desc,
+        FxKind::Stars => t.fx_stars_desc,
+        FxKind::Noir => t.fx_noir_desc,
         FxKind::Off => "",
     };
     // Round 44 — snow's edges are drifts and frost, its back the far flakes. Round 45 — the
     // storm's edges are the rain's splashes and the glass catching the lightning, its back the
     // clouds.
+    // The starry sky's edges are stardust, its back the night sky; noir's edges the glass lit from
+    // one side with dust in the light, its back the light through the blinds.
     let snow = k == FxKind::Snow;
     let storm = k == FxKind::Storm;
+    let stars = k == FxKind::Stars;
+    let noir = k == FxKind::Noir;
     let (edges_label, edges_desc, back_desc) = if snow {
         (t.fx_snow_edges, t.fx_snow_edges_desc, t.fx_snow_back_desc)
     } else if storm {
         (t.fx_edges, t.fx_storm_edges_desc, t.fx_storm_back_desc)
+    } else if stars {
+        (t.fx_edges, t.fx_stars_edges_desc, t.fx_stars_back_desc)
+    } else if noir {
+        (t.fx_edges, t.fx_noir_edges_desc, t.fx_noir_back_desc)
     } else {
         (t.fx_edges, t.fx_edges_desc, t.fx_back_desc)
     };
@@ -246,9 +284,9 @@ pub fn EffectsTab() -> Element {
 
             div { class: "set-section-title", "{t.fx_where}" }
             div { class: "set-card",
-                FxSwitch { sid: "fx_edges", icon: if snow { I::Snowflake } else if storm { I::Drop } else { I::Sidebar }, tint: "t-blue", label: edges_label.to_string(), desc: edges_desc.to_string(), on: tune.edges,
+                FxSwitch { sid: "fx_edges", icon: if snow { I::Snowflake } else if storm { I::Drop } else if stars { I::Sparkle } else if noir { I::Sun } else { I::Sidebar }, tint: "t-blue", label: edges_label.to_string(), desc: edges_desc.to_string(), on: tune.edges,
                     onflip: move |v: bool| edit_tune(app, k, move |x| x.edges = v) }
-                FxSwitch { sid: "fx_back", icon: if storm { I::Storm } else { I::Sun }, tint: "t-indigo", label: t.fx_back.to_string(), desc: back_desc.to_string(), on: tune.back,
+                FxSwitch { sid: "fx_back", icon: if storm { I::Storm } else if stars || noir { I::Moon } else { I::Sun }, tint: "t-indigo", label: t.fx_back.to_string(), desc: back_desc.to_string(), on: tune.back,
                     onflip: move |v: bool| edit_tune(app, k, move |x| x.back = v) }
                 // Round 44 — the garland along the top panel.
                 if snow {
@@ -330,6 +368,112 @@ pub fn EffectsTab() -> Element {
                 }
             }
 
+            // Round 45 — the starry sky's own sections: the stars, and the sky (the night itself,
+            // the Milky Way, the aurora, the shooting stars).
+            if stars {
+                div { class: "set-section-title", "{t.fx_stars_sec}" }
+                div { class: "set-card",
+                    FxSlider { sid: "fx_strength", icon: I::Eye, tint: "t-orange", label: t.fx_strength.to_string(), min: 10, max: 200, value: tune.strength, shown: pct(tune.strength),
+                        onchange: move |v: u8| edit_tune(app, k, move |x| x.strength = v) }
+                    FxSlider { sid: "fx_density", icon: I::Star, tint: "t-yellow", label: t.fx_star_count.to_string(), desc: t.fx_star_count_desc.to_string(),
+                        min: 0, max: 200, value: tune.density, shown: pct(tune.density),
+                        onchange: move |v: u8| edit_tune(app, k, move |x| x.density = v) }
+                    FxSlider { sid: "fx_size", icon: I::Circle, tint: "t-teal", label: t.fx_star_size.to_string(), min: 50, max: 200, value: tune.size, shown: pct(tune.size),
+                        onchange: move |v: u8| edit_tune(app, k, move |x| x.size = v) }
+                    FxSlider { sid: "fx_twinkle", home: "0,100", icon: I::Sparkle, tint: "t-purple", label: t.fx_twinkle.to_string(), desc: t.fx_twinkle_desc.to_string(),
+                        min: 0, max: 200, value: tune.twinkle, shown: pct(tune.twinkle),
+                        onchange: move |v: u8| edit_tune(app, k, move |x| x.twinkle = v) }
+                    FxSwitch { sid: "fx_front_stars", icon: I::Star, tint: "t-blue", label: t.fx_front_stars.to_string(), desc: t.fx_front_stars_desc.to_string(), on: tune.front,
+                        onflip: move |v: bool| edit_tune(app, k, move |x| x.front = v) }
+                    // (The colour tints the Milky Way, the nebulae and the aurora; the stars keep
+                    // their own whites.)
+                    FxColours { kind: k, colour: colour.clone(), own: !tune.colour.is_empty() && !colours(k).iter().any(|c| c.eq_ignore_ascii_case(&colour)) }
+                }
+                div { class: "set-section-title", "{t.fx_sky_sec}" }
+                div { class: "set-card",
+                    if tune.back {
+                        FxSlider { sid: "fx_back_str", icon: I::Moon, tint: "t-indigo", label: t.fx_sky.to_string(), desc: t.fx_sky_desc.to_string(),
+                            min: 10, max: 200, value: tune.back_strength, shown: pct(tune.back_strength),
+                            onchange: move |v: u8| edit_tune(app, k, move |x| x.back_strength = v) }
+                        FxSwitch { sid: "fx_milky", icon: I::Waves, tint: "t-purple", label: t.fx_milky.to_string(), desc: t.fx_milky_desc.to_string(), on: tune.milky,
+                            onflip: move |v: bool| edit_tune(app, k, move |x| x.milky = v) }
+                        FxSwitch { sid: "fx_aurora", icon: I::Wind, tint: "t-green", label: t.fx_aurora.to_string(), desc: t.fx_aurora_desc.to_string(), on: tune.aurora,
+                            onflip: move |v: bool| edit_tune(app, k, move |x| x.aurora = v) }
+                        FxSlider { sid: "fx_speed", home: "50,100,150", icon: I::Clock, tint: "t-red", label: t.fx_sky_speed.to_string(), desc: t.fx_sky_speed_desc.to_string(),
+                            min: 25, max: 200, value: tune.speed, shown: pct(tune.speed),
+                            onchange: move |v: u8| edit_tune(app, k, move |x| x.speed = v) }
+                    }
+                    FxSwitch { sid: "fx_meteors", icon: I::Bolt, tint: "t-yellow", label: t.fx_meteors.to_string(), desc: t.fx_meteors_desc.to_string(), on: tune.meteors,
+                        onflip: move |v: bool| edit_tune(app, k, move |x| x.meteors = v) }
+                    if tune.meteors {
+                        FxSlider { sid: "fx_flash_rate", icon: I::Clock, tint: "t-yellow", label: t.fx_meteor_rate.to_string(),
+                            min: 25, max: 250, value: tune.flash_rate, shown: pct(tune.flash_rate),
+                            onchange: move |v: u8| edit_tune(app, k, move |x| x.flash_rate = v) }
+                        FxSwitch { sid: "fx_shower", icon: I::Sparkle, tint: "t-orange", label: t.fx_shower.to_string(), desc: t.fx_shower_desc.to_string(), on: tune.shower,
+                            onflip: move |v: bool| edit_tune(app, k, move |x| x.shower = v) }
+                    }
+                }
+            }
+
+            // Round 45 — noir's own sections: the light (through the blinds, the smoke in it, the
+            // passing cars) and the film (grain, vignette, an old film's wear, rain on the window).
+            if noir {
+                div { class: "set-section-title", "{t.fx_light_sec}" }
+                div { class: "set-card",
+                    FxSlider { sid: "fx_strength", icon: I::Eye, tint: "t-orange", label: t.fx_strength.to_string(), min: 10, max: 200, value: tune.strength, shown: pct(tune.strength),
+                        onchange: move |v: u8| edit_tune(app, k, move |x| x.strength = v) }
+                    if tune.back {
+                        FxSlider { sid: "fx_blinds", icon: I::Sun, tint: "t-yellow", label: t.fx_blinds.to_string(), desc: t.fx_blinds_desc.to_string(),
+                            min: 25, max: 200, value: tune.flash_power, shown: pct(tune.flash_power),
+                            onchange: move |v: u8| edit_tune(app, k, move |x| x.flash_power = v) }
+                        FxSlider { sid: "fx_back_str", icon: I::Moon, tint: "t-indigo", label: t.fx_back_str.to_string(), desc: t.fx_back_str_desc.to_string(),
+                            min: 10, max: 200, value: tune.back_strength, shown: pct(tune.back_strength),
+                            onchange: move |v: u8| edit_tune(app, k, move |x| x.back_strength = v) }
+                        FxSlider { sid: "fx_size", icon: I::Widget, tint: "t-teal", label: t.fx_slats.to_string(), min: 50, max: 200, value: tune.size, shown: pct(tune.size),
+                            onchange: move |v: u8| edit_tune(app, k, move |x| x.size = v) }
+                        FxSlider { sid: "fx_angle", home: "0,100", icon: I::Wind, tint: "t-teal", label: t.fx_angle.to_string(), desc: t.fx_angle_desc.to_string(),
+                            min: 0, max: 200, value: tune.wind, shown: pct(tune.wind),
+                            onchange: move |v: u8| edit_tune(app, k, move |x| x.wind = v) }
+                        FxSlider { sid: "fx_smoke", icon: I::Moon, tint: "t-grey", label: t.fx_noir_smoke.to_string(), desc: t.fx_noir_smoke_desc.to_string(),
+                            min: 25, max: 200, value: tune.smoke, shown: pct(tune.smoke),
+                            onchange: move |v: u8| edit_tune(app, k, move |x| x.smoke = v) }
+                        FxSwitch { sid: "fx_headlights", icon: I::Bolt, tint: "t-yellow", label: t.fx_headlights.to_string(), desc: t.fx_headlights_desc.to_string(), on: tune.headlights,
+                            onflip: move |v: bool| edit_tune(app, k, move |x| x.headlights = v) }
+                        if tune.headlights {
+                            FxSlider { sid: "fx_flash_rate", icon: I::Clock, tint: "t-yellow", label: t.fx_meteor_rate.to_string(),
+                                min: 25, max: 250, value: tune.flash_rate, shown: pct(tune.flash_rate),
+                                onchange: move |v: u8| edit_tune(app, k, move |x| x.flash_rate = v) }
+                        }
+                    }
+                    FxSlider { sid: "fx_speed", home: "50,100,150", icon: I::Clock, tint: "t-red", label: t.speed.to_string(), min: 25, max: 200, value: tune.speed, shown: pct(tune.speed),
+                        onchange: move |v: u8| edit_tune(app, k, move |x| x.speed = v) }
+                    if tune.edges {
+                        FxSlider { sid: "fx_density", icon: I::Star, tint: "t-yellow", label: t.fx_density.to_string(), min: 0, max: 200, value: tune.density, shown: pct(tune.density),
+                            onchange: move |v: u8| edit_tune(app, k, move |x| x.density = v) }
+                    }
+                    // (The colour of the light: paper white, a warm lamp, moonlight, neon.)
+                    FxColours { kind: k, colour: colour.clone(), own: !tune.colour.is_empty() && !colours(k).iter().any(|c| c.eq_ignore_ascii_case(&colour)) }
+                }
+                div { class: "set-section-title", "{t.fx_film_sec}" }
+                div { class: "set-card",
+                    FxSlider { sid: "fx_grain", home: "0,100", icon: I::Noise, tint: "t-grey", label: t.fx_grain.to_string(), desc: t.fx_grain_desc.to_string(),
+                        min: 0, max: 200, value: tune.grain, shown: pct(tune.grain),
+                        onchange: move |v: u8| edit_tune(app, k, move |x| x.grain = v) }
+                    FxSlider { sid: "fx_vignette", home: "0,100", icon: I::Circle, tint: "t-indigo", label: t.fx_vignette.to_string(), desc: t.fx_vignette_desc.to_string(),
+                        min: 0, max: 200, value: tune.vignette, shown: pct(tune.vignette),
+                        onchange: move |v: u8| edit_tune(app, k, move |x| x.vignette = v) }
+                    FxSwitch { sid: "fx_film", icon: I::Sparkle, tint: "t-orange", label: t.fx_film.to_string(), desc: t.fx_film_desc.to_string(), on: tune.film,
+                        onflip: move |v: bool| edit_tune(app, k, move |x| x.film = v) }
+                    FxSwitch { sid: "fx_wet", icon: I::Rain, tint: "t-blue", label: t.fx_wet.to_string(), desc: t.fx_wet_desc.to_string(), on: tune.wet,
+                        onflip: move |v: bool| edit_tune(app, k, move |x| x.wet = v) }
+                    if tune.wet {
+                        FxSlider { sid: "fx_storm_rain", icon: I::Rain, tint: "t-blue", label: t.fx_storm_rain.to_string(),
+                            min: 0, max: 200, value: tune.rain, shown: pct(tune.rain),
+                            onchange: move |v: u8| edit_tune(app, k, move |x| x.rain = v) }
+                    }
+                }
+            }
+
             // Round 44 — snow has its own clear sections: the snowfall, the drifts, the garland
             // and its sound.
             if snow {
@@ -397,7 +541,7 @@ pub fn EffectsTab() -> Element {
                             onchange: move |v: u8| edit_tune(app, k, move |x| x.volume = v) }
                     }
                 }
-            } else if !storm {
+            } else if !storm && !stars && !noir {
                 div { class: "set-section-title", "{t.fx_tune}" }
                 div { class: "set-card",
                     FxSlider { sid: "fx_strength", icon: I::Sparkle, tint: "t-orange", label: t.fx_strength.to_string(), min: 10, max: 200, value: tune.strength, shown: pct(tune.strength),
@@ -794,7 +938,7 @@ mod tests {
         for gone in ["case 'bolt'", "case 'spark'", "s.arcs.push({ s: Math.random() * p.P", "function sparks("] {
             assert!(!FX_JS.contains(gone), "{gone}");
         }
-        assert!(FX_JS.contains("uniform vec3 uTint, uFlash, uFlash2;") && FX_JS.contains("'uFlash2']) U[n]"), "two lights in the clouds");
+        assert!(FX_JS.contains("uniform vec3 uTint, uFlash, uFlash2;") && FX_JS.contains("'uFlash2', 'uOpt']) U[n]"), "two lights in the clouds");
         assert!(FX_JS.contains("function flashTick()") && FX_JS.contains("    flashTick();\n"), "the lightning read once a frame");
         assert!(FX_JS.contains("else if (kind === 'storm' && K.rain > 0) rainfall(dt);"), "rain in front, none at 0");
         assert!(FX_JS.contains("if (cfg.spill && K.rain > 0) splashes(p, s, dt, A);"), "splashes can be turned off");
@@ -805,6 +949,39 @@ mod tests {
         assert_eq!((d.flash_power, d.far_flash, d.sound), (100, true, false));
         let v: serde_json::Value = serde_json::from_str(&config_json(&l.fx, FxQuality::Auto)).unwrap();
         assert_eq!((v["kind"].as_str(), v["flash_power"].as_u64(), v["far_flash"].as_bool(), v["rain"].as_u64()), (Some("storm"), Some(200), Some(false), Some(0)));
+    }
+
+    /// Round 45 — the starry sky and noir: their own field (modes 4 and 5), what they draw in
+    /// front (over the window and on Settings' little stage), their own options read leniently.
+    #[test]
+    fn the_starry_sky_and_noir_have_their_own_looks() {
+        assert!(FX_JS.contains("kind === 'stars' ? 4 : 5"), "each its own field");
+        assert!(FX_JS.contains("uniform vec4 uOpt;") && FX_JS.contains("'uOpt']) U[n]"), "the field gets their options");
+        assert!(FX_JS.contains("else if (kind === 'stars') starsFront(dt);") && FX_JS.contains("else if (kind === 'noir') noirFront(dt, now);"));
+        assert!(FX_JS.contains("else if (kind === 'stars') starsEdge(p, s, dt, A);") && FX_JS.contains("else if (kind === 'noir') noirEdge(p, s, dt, A);"));
+        assert!(FX_JS.contains("    noirTick();\n"), "the passing car and the flicker read once a frame");
+        assert!(FX_JS.contains("if (cfg.meteors !== false) meteors(st, dt, X0, Y0, w, h, A, share);"), "shooting stars can be turned off");
+        assert!(FX_JS.contains("if (cfg.wet && K.rain > 0) rainfall(dt);"), "noir's rain only by choice");
+        // (No shader text with a backtick: the shader is a template string.)
+        let fs = &FX_JS[FX_JS.find("const FS = `").unwrap() + 12..];
+        assert!(!fs[..fs.find("}`;").unwrap()].contains('`'));
+        let l = crate::model::Look::from_value(&serde_json::json!({ "fx": { "kind": "Stars", "stars": { "twinkle": 500, "aurora": true, "front": false }, "noir": { "grain": 0, "film": true, "vignette": 250 } } }));
+        assert_eq!(l.fx.kind, FxKind::Stars);
+        assert_eq!((l.fx.stars.twinkle, l.fx.stars.aurora, l.fx.stars.front), (200, true, false));
+        assert_eq!((l.fx.noir.grain, l.fx.noir.film, l.fx.noir.vignette), (0, true, 200));
+        let d = FxTune::default();
+        assert_eq!((d.twinkle, d.front, d.milky, d.aurora, d.meteors, d.shower), (100, true, true, false, true, false));
+        assert_eq!((d.grain, d.vignette, d.film, d.headlights, d.wet), (100, 100, false, true, false));
+        let v: serde_json::Value = serde_json::from_str(&config_json(&l.fx, FxQuality::Auto)).unwrap();
+        assert_eq!((v["kind"].as_str(), v["twinkle"].as_u64(), v["aurora"].as_bool(), v["front"].as_bool(), v["quality"].as_str()), (Some("stars"), Some(200), Some(true), Some(false), Some("auto")));
+        let mut fx = l.fx.clone();
+        fx.kind = FxKind::Noir;
+        let v: serde_json::Value = serde_json::from_str(&config_json(&fx, FxQuality::Saver)).unwrap();
+        assert_eq!((v["kind"].as_str(), v["grain"].as_u64(), v["film"].as_bool(), v["vignette"].as_u64()), (Some("noir"), Some(0), Some(true), Some(200)));
+        for k in [FxKind::Stars, FxKind::Noir] {
+            assert_eq!(colours(k).len(), 5);
+            assert!(FX_JS.contains(&format!("kind === '{}'", k.attr())));
+        }
     }
 
     /// Round 39 — a sheet, a card or the editor coming or going never changes the effects in one
