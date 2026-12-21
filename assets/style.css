@@ -3401,7 +3401,7 @@ html[data-events="outline"] .ev, html[data-events="outline"] .ad-chip, html[data
 .summary-greet { font-size: calc(12.5px * var(--ts, 1)); color: var(--fg-3); }
 .summary-date { font-family: var(--font-display); font-size: calc(19px * var(--ts, 1)); font-weight: 700; letter-spacing: -.015em; }
 .summary-kicker { display: flex; align-items: baseline; gap: 8px; margin: 10px 0 8px; font-size: calc(12px * var(--ts, 1)); }
-.summary-kicker > span:first-child { font-weight: 700; color: var(--primary); text-transform: uppercase; letter-spacing: .05em; font-size: calc(11px * var(--ts, 1)); }
+.summary-kicker > span:first-child { flex: none; white-space: nowrap; font-weight: 700; color: var(--primary); text-transform: uppercase; letter-spacing: .05em; font-size: calc(11px * var(--ts, 1)); }
 .summary-line { color: var(--fg-2); }
 .summary-list { display: flex; flex-direction: column; gap: 2px; }
 .summary-item {
@@ -6554,7 +6554,7 @@ html { -webkit-tap-highlight-color: transparent; }
     bottom: calc(16px + env(safe-area-inset-bottom, 0px));
     left: max(16px, env(safe-area-inset-left, 0px)); right: max(16px, env(safe-area-inset-right, 0px));
   }
-  .summary { top: calc(var(--tb-bottom, 102px) + 8px); }
+  .summary { top: calc(var(--tb-bottom, 102px) + 8px); bottom: auto; }
   /* While a card is open the toast comes in at the top: under the toolbar, not over it. */
   html:has(.event-card) .toast { top: calc(var(--tb-bottom, calc(env(safe-area-inset-top, 0px) + 102px)) + 8px); }
 }
@@ -8210,6 +8210,14 @@ html[data-palette="night"] .hero-date { font-size: calc(20px * var(--ts, 1)); }
 html[data-palette="night"] .mini-title { font-size: calc(15px * var(--ts, 1)); }
 html[data-palette="night"] .tg-hd .wd, html[data-palette="night"] .mv-wd { font-size: calc(10.5px * var(--ts, 1)); letter-spacing: .09em; }
 html[data-palette="night"] .sb-h { font-size: calc(10.5px * var(--ts, 1)); letter-spacing: .09em; }
+@container main (min-width: 761px) and (max-width: 860px) { html[data-palette="night"] .tb-title h1 { font-size: calc(18px * var(--ts, 1)); } }
+/* (The narrowest one-row toolbar, about a 1080 px window: the date whole before the air round it.) */
+@container main (min-width: 761px) and (max-width: 860px) {
+  .toolbar { column-gap: 6px; }
+  .tb-left { gap: 4px; }
+  .toolbar .tb-right .pill-btn { padding-inline: 8px; }
+}
+@container main (min-width: 761px) and (max-width: 800px) { html[data-palette="night"] .tb-title h1 { font-size: calc(16.5px * var(--ts, 1)); } }
 @media (max-width: 640px) {
   html[data-palette="night"] .tg-hd .num { font-size: calc(18px * var(--ts, 1)); }
   html[data-palette="night"] .tb-title h1 { font-size: calc(21px * var(--ts, 1)); }
