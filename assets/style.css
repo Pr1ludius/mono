@@ -7901,6 +7901,8 @@ html.rz-ne, html.rz-ne * { cursor: nesw-resize !important; }
 .onboard.duet .ob-fx .fx-card:hover { background: var(--ob-s2); }
 .onboard.duet .ob-fx .fx-card.on { background: rgba(76, 155, 255, .10); box-shadow: inset 0 0 0 1.5px var(--ob-blue); }
 .onboard.duet .ob-fx .fx-name { font-size: calc(13px * var(--ts, 1)); }
+/* Round 45 — seven effects, four to a row: a longer name ("Звёздное небо") takes two lines, whole words. */
+.onboard.duet .ob-fx .fx-name { white-space: normal; text-align: center; text-wrap: balance; line-height: 1.2; overflow-wrap: normal; hyphens: manual; }
 
 /* --- the buttons: one paper pill, a ringed Back, a quiet Skip --- */
 .onboard.duet .ob-foot { gap: 10px; }

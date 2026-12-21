@@ -107,7 +107,7 @@ fn OnboardingBody() -> Element {
             go(cur + 1);
         } else {
             need.set(true);
-            nudge(if s == Step::Name { ".onboard .ob-input" } else { ".onboard .ob-uses" });
+            nudge(if s == Step::Name { ".onboard .ob-field" } else { ".onboard .ob-uses" });
         }
     };
     let show_need = need() && !answered;
@@ -645,7 +645,8 @@ const OB_DUET_JS: &str = r#"(() => {
 fn nudge(sel: &str) {
     document::eval(&format!(
         "requestAnimationFrame(() => {{ const e = document.querySelector('{sel}'); if (!e) return; \
-           if (e.tagName === 'INPUT' && !matchMedia('(hover: none) and (pointer: coarse)').matches) e.focus({{ preventScroll: true }}); \
+           const f = e.querySelector(':scope > input'); \
+           if (f && !matchMedia('(hover: none) and (pointer: coarse)').matches) f.focus({{ preventScroll: true }}); \
            const h = document.documentElement; \
            if (matchMedia('(prefers-reduced-motion: reduce)').matches || h.classList.contains('low-power') || h.classList.contains('idle') || !e.animate) return; \
            e.animate([{{ transform: 'translateX(0)' }}, {{ transform: 'translateX(-7px)', offset: .18 }}, {{ transform: 'translateX(6px)', offset: .38 }}, \
@@ -716,6 +717,9 @@ fn NameStep(need: bool, on_next: EventHandler<()>) -> Element {
         div { class: "ob-q",
             h2 { Words { text: t.ob_name_q.to_string() } }
             p { class: "ob-lead", "{t.ob_name_hint}" }
+            // Round 45 — the shake (`nudge`) moves this box, not the field: WebKit drew a
+            // focused field's placeholder lower and lower while the field itself was shaken.
+            div { class: "ob-field",
             input {
                 class: if need { "ob-input need" } else { "ob-input" },
                 r#type: "text",
@@ -737,6 +741,7 @@ fn NameStep(need: bool, on_next: EventHandler<()>) -> Element {
                         on_next.call(());
                     }
                 },
+            }
             }
             NeedHint { on: need, text: t.ob_name_need }
         }
