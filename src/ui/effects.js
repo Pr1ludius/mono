@@ -41,15 +41,17 @@
     kind: 'off', strength: 100, speed: 100, size: 100, density: 100, colour: '#7fc8dc', edges: true, back: true, clicks: false, flash: true,
     click_size: 70, click_any: false, back_strength: 100, edge_width: 100, rain: 100, smoke: 100, tendrils: 100, flash_rate: 100, wind: 100, garland: false,
     drift: 100, drift_rate: 100, lumps: 100, frost: 100, icicles: false, spill: true, blink: true, warm: false, sound: false, volume: 100, quality: 'auto',
+    flash_power: 100, far_flash: true,
   };
   let kind = 'off';
   // dens: the particles actually drawn (the slider × the quality's share); dens0: the slider.
   // click: a burst's reach; back: the field's share of the strength; edge: how far the edge
   // effects reach; rain, smoke, tend, fl: Water's drops, the smoke's density, the tendrils'
-  // reach, the storm's lightning rate; wind: how hard it blows the snow; dh, dr, lump, frost:
+  // reach, the storm's lightning rate (fp: how bright, Round 45); wind: how hard it blows the
+  // snow (the storm's rain and clouds); dh, dr, lump, frost:
   // the snow's drifts (depth, how fast they build, how lumpy) and its frost; vol: its sound's
   // volume. 1 = as designed.
-  let K = { str: 1, spd: 1, size: 1, dens: 1, dens0: 1, click: 0.7, back: 1, edge: 1, rain: 1, smoke: 1, tend: 1, fl: 1, wind: 1, dh: 1, dr: 1, lump: 1, frost: 1, vol: 1 };
+  let K = { str: 1, spd: 1, size: 1, dens: 1, dens0: 1, click: 0.7, back: 1, edge: 1, rain: 1, smoke: 1, tend: 1, fl: 1, fp: 1, wind: 1, dh: 1, dr: 1, lump: 1, frost: 1, vol: 1 };
 
   // ---- quality ----
   // dpr: the top canvas's pixel ratio at most; frame / burst: the shortest gap between frames
@@ -144,7 +146,7 @@ precision mediump float;
 varying vec2 v;
 uniform vec2 uRes;
 uniform float uTime, uMode, uStr, uSize, uDark, uCell, uDens, uWind;
-uniform vec3 uTint, uFlash;
+uniform vec3 uTint, uFlash, uFlash2;
 uniform vec4 uRip[4];
 vec2 hsh(vec2 p){p=vec2(dot(p,vec2(127.1,311.7)),dot(p,vec2(269.5,183.3)));return fract(sin(p)*43758.5453)*2.-1.;}
 float gn(vec2 p){vec2 i=floor(p),f=fract(p);vec2 u=f*f*(3.-2.*f);
@@ -246,28 +248,62 @@ void main(){
   }
   o=mix(oL,o,uDark);
  } else if(uMode<2.5){
-  // Dark storm: violet-black clouds swirling around a wandering eye; lightning inside.
-  vec2 ce=vec2(.5*asp.x+.22*asp.x*sin(uTime*.045),.5+.18*cos(uTime*.037));
-  vec2 d0=p-ce;
-  float r=length(d0);
-  float ang=uTime*.09+1.1/(r+.45);
-  float cs=cos(ang),sn=sin(ang);
-  vec2 q=(ce+mat2(cs,-sn,sn,cs)*d0)*1.8/uSize;
-  float t=uTime*.12;
-  vec2 a1=vec2(fbm(q+vec2(t,0.)),fbm(q+vec2(3.1,7.4)-vec2(0.,t)));
-  vec2 a2=vec2(fbm(q+3.*a1+vec2(1.3,4.1)+t*1.3),fbm(q+3.*a1+vec2(6.2,.7)-t*1.1));
-  float f=fbm(q+3.*a2);
-  float dens=smoothstep(-.3,.45,f);
-  float glow=smoothstep(.15,.85,length(a2));
-  vec3 base=mix(vec3(.012,0.,.03),uTint*.22,dens);
-  vec3 hi=uTint*(.6+.7*glow);
-  vec2 fp=uFlash.xy*asp;
-  float fl=uFlash.z*exp(-dot(p-fp,p-fp)*3.2)*(.35+dens);
-  vec3 fc=mix(uTint,vec3(1.),.55)*fl;
-  float a0=clamp(dens*.72+.16,0.,1.)*uStr*(.75+.35*edge);
-  vec3 cD=mix(base,hi,glow*dens*.8)+fc,cL=mix(base,hi,glow*dens*.6)+fc;
-  float aD=clamp(a0*.8+fl*.5,0.,1.),aL=clamp(a0*.5+fl*.5,0.,1.);
-  o=mix(vec4(cL*aL,aL),vec4(cD*aD,aD),uDark);
+  // Dark storm (Round 45): heavy clouds rolling slowly with the wind, thicker towards the top,
+  // their undersides faintly lit from below. Lightning is never drawn as a bolt: only the clouds
+  // it lights from inside (uFlash: where, and how bright now), brightest where the cloud is
+  // thin; uFlash2 a far flicker or a press's. Far behind, a fine slanted rain shows in the gaps.
+  // By day the same as a grey overcast that the flashes bleach.
+  float t=uTime*.03;
+  float s=min(uStr,1.6);
+  vec2 q=p*1.3/uSize+vec2(t*(.45+.6*uWind),-t*.08);
+  vec2 a1=vec2(fbm(q*.6+vec2(0.,t)),fbm(q*.6+vec2(5.2,1.3)-vec2(t*.7,0.)));
+  vec2 w=q+1.5*a1;
+  float f=fbm(w);
+  float fu=fbm(w+vec2(.03,.11));
+  float th=(uDens-1.)*.24;
+  float hy=v.y-.5;
+  float dens=smoothstep(-.3-th,.3-th*.5,f+.42*hy);
+  float densU=smoothstep(-.3-th,.3-th*.5,fu+.42*(hy+.06));
+  // The underside of a cloud: more of it just above.
+  float under=clamp((densU-dens)*3.,0.,1.);
+  float det=fbm3(w*2.6+vec2(t*2.,0.));
+  float S2=uSize*uSize;
+  vec2 dd=(p-uFlash.xy*asp)*vec2(1.,1.35);
+  float d2=dot(dd,dd);
+  float L=uFlash.z;
+  float lit=L*exp(-d2*5.5/S2)*(.22+dens*(.85+.6*det)+2.2*dens*(1.-dens));
+  float core=L*exp(-d2*38./S2)*dens*.9;
+  vec2 de=(p-uFlash2.xy*asp)*vec2(1.,1.5);
+  float lit2=uFlash2.z*exp(-dot(de,de)*13./S2)*(.3+dens*(.8+.5*det));
+  float fl=lit+core+lit2;
+  // The far rain: one layer of fine streaks, slanted with the wind, falling along their slant.
+  float sl=.12+.22*uWind;
+  vec2 rp=vec2((p.x+p.y*sl)*80./uSize,p.y*3.6+uTime*2.6);
+  vec2 rh=hsh(mod(floor(rp),64.));
+  float rain=smoothstep(.07,0.,abs(fract(rp.x)-.5-rh.x*.3))*smoothstep(.32,.05,abs(fract(rp.y)-.5-rh.y*.15))*step(.15,rh.y);
+  vec4 oD=vec4(0.),oL=vec4(0.);
+  if(uDark>0.){
+   vec3 ink=vec3(.012,.010,.024)+uTint*.015;
+   vec3 body=mix(vec3(.035,.03,.055),uTint*.13+vec3(.02),.55);
+   vec3 cl=mix(ink,body,dens);
+   cl+=(uTint*.08+vec3(.02,.02,.03))*under*dens;
+   cl*=.85+.3*det;
+   vec3 fc=mix(uTint,vec3(1.),.62);
+   vec3 c=cl+fc*fl*1.15+mix(uTint,vec3(.8,.85,1.),.5)*rain*(.045+fl*.5);
+   float a=clamp((.3+.62*dens)*s*(.8+.25*edge)+fl*.55,0.,.97);
+   oD=vec4(clamp(c,0.,1.)*a,a);
+  }
+  if(uDark<1.){
+   vec3 sky=vec3(.80,.82,.87);
+   vec3 body=mix(vec3(.50,.51,.58),uTint*.5+vec3(.3),.18);
+   vec3 cl=mix(sky,body,dens)-vec3(.06)*under*dens;
+   cl*=.92+.16*det;
+   cl=mix(cl,vec3(1.,1.,1.02),clamp(fl*.9,0.,1.));
+   cl=mix(cl,vec3(.42,.45,.52),rain*.3);
+   float a=clamp((.22+.42*dens)*s*(.8+.25*edge)+fl*.25,0.,.9);
+   oL=vec4(clamp(cl,0.,1.)*a,a);
+  }
+  o=mix(oL,oD,uDark);
  } else {
   // Snow (Round 44): big soft flakes far behind the glass, in three depths, drifting down and
   // swaying, blown sideways by the wind; the nearest are the biggest and softest. Each layer
@@ -342,7 +378,7 @@ void main(){
     gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), gl.STATIC_DRAW);
     gl.enableVertexAttribArray(0);
     gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
-    for (const n of ['uRes', 'uTime', 'uMode', 'uStr', 'uSize', 'uDark', 'uCell', 'uDens', 'uWind', 'uTint', 'uFlash']) U[n] = gl.getUniformLocation(prog, n);
+    for (const n of ['uRes', 'uTime', 'uMode', 'uStr', 'uSize', 'uDark', 'uCell', 'uDens', 'uWind', 'uTint', 'uFlash', 'uFlash2']) U[n] = gl.getUniformLocation(prog, n);
     U.uRip = gl.getUniformLocation(prog, 'uRip[0]');
     gl.viewport(0, 0, field.width, field.height);
     gl.clearColor(0, 0, 0, 0);
@@ -382,21 +418,68 @@ void main(){
   field.addEventListener('webglcontextlost', (e) => { e.preventDefault(); gl = null; holdField(); });
   field.addEventListener('webglcontextrestored', () => { initGL(); fieldAt = 0; fieldOk = false; force = true; refreshAt = 0; if (gl && heldCv) requestAnimationFrame(() => requestAnimationFrame(unholdField)); kick(); });
 
-  // Storm lightning: a quick double pulse now and then.
-  let flashAt = 0, nextFlash = 0, flashPos = [0.5, 0.5];
-  const flashLevel = () => {
-    if (kind !== 'storm' || !cfg.flash) return 0;
+  // Round 45 — the storm's lightning, never drawn as a bolt: a strike now and then somewhere in
+  // the clouds, a faint leader and then two to four quick strokes, each a little off the last
+  // (another branch lighting another part of the cloud), the cloud's glow dying away after; now
+  // and then a second strike close by soon after. Between strikes, with "Far-off flashes", a
+  // dim flicker elsewhere in the sky (the storm is all around). A press lights the clouds where
+  // it was, in that second slot. `FL` holds what shows now: the field lights its clouds with it
+  // (L, L2), the rain and the glass catch it (`glass`). Read once a frame (`flashTick`).
+  let nextFlash = 0, nextFar = 0, strike = null, farF = null;
+  const FL = { x: 0.5, y: 0.3, L: 0, x2: 0.5, y2: 0.6, L2: 0, glass: 0 };
+  // One stroke: up in 15 ms, then dying away quickly.
+  const pulse = (x, k) => (x < 0 ? 0 : x < 0.015 ? x / 0.015 : Math.exp(-(x - 0.015) * k));
+  function newStrike(x, y) {
+    const st = [{ t: 0, a: 0.22, k: 30 }];
+    let at = rnd(0.05, 0.09);
+    st.push({ t: at, a: 1, k: 16 });
+    for (let i = 0, n = (Math.random() * 3) | 0; i < n; i++) { at += rnd(0.07, 0.16); st.push({ t: at, a: rnd(0.4, 0.8), k: rnd(14, 22) }); }
+    return { t0: rt, x, y, st, end: at + 1.6, dx: 0, dy: 0, heard: false };
+  }
+  function flashTick() {
+    FL.L = 0; FL.L2 = 0; FL.glass = 0;
+    if (kind !== 'storm') return;
+    const on = !!cfg.flash, pw = K.fp;
     // (Round 37: none starts while the storm comes to rest; see `napAt`.)
-    if (rt > nextFlash && napGoal) {
-      nextFlash = rt + rnd(5, 13) / Math.sqrt(K.spd) / K.fl;
-      flashAt = rt;
-      flashPos = [rnd(0.12, 0.88), rnd(0.15, 0.85)];
+    if (on && rt > nextFlash && napGoal) {
+      const near = strike && rt - strike.t0 < 3 && Math.random() < 0.3;
+      strike = near ? newStrike(clamp(strike.x + rnd(-0.12, 0.12), 0.08, 0.92), clamp(strike.y + rnd(-0.08, 0.1), 0.06, 0.7)) : newStrike(rnd(0.1, 0.9), rnd(0.06, 0.62));
+      nextFlash = rt + (Math.random() < 0.25 ? rnd(0.7, 2.2) : rnd(4.5, 12)) / Math.sqrt(K.spd) / K.fl;
+      if (cfg.sound) thunder(1);
     }
-    const t = rt - flashAt;
-    if (t > 1.2) return 0;
-    const pulse = (x) => (x < 0 ? 0 : x < 0.05 ? x / 0.05 : Math.exp(-(x - 0.05) * 10));
-    return (pulse(t) + 0.65 * pulse(t - 0.19)) * 0.9;
-  };
+    if (strike) {
+      const x = rt - strike.t0;
+      if (x > strike.end) strike = null;
+      else {
+        let L = 0, last = 0;
+        for (const q of strike.st) { const v = q.a * pulse(x - q.t, q.k); if (v > L) L = v; if (x >= q.t) last = q.t; }
+        // Each stroke lights the cloud a little elsewhere.
+        if (last !== strike.lt) { strike.lt = last; strike.dx = last ? rnd(-0.035, 0.035) : 0; strike.dy = last ? rnd(-0.03, 0.03) : 0; }
+        // The glow dies away after the first real stroke.
+        const main = strike.st[1].t;
+        if (x > main) L = Math.max(L, 0.16 * Math.exp(-(x - main) * 2.4));
+        FL.x = strike.x + strike.dx; FL.y = strike.y + strike.dy; FL.L = L * pw;
+      }
+    }
+    if (on && cfg.far_flash !== false && rt > nextFar && napGoal) {
+      if (!farF || farF.press === false) farF = { t0: rt, x: rnd(0.05, 0.95), y: rnd(0.15, 0.85), a: rnd(0.22, 0.45), two: Math.random() < 0.4, press: false };
+      nextFar = rt + rnd(1.6, 5.5) / Math.sqrt(K.spd) / K.fl;
+      if (cfg.sound && Math.random() < 0.3) thunder(0.35);
+    }
+    if (farF) {
+      const x = rt - farF.t0;
+      if (x > 1.4) farF = null;
+      else {
+        let L = farF.a * (pulse(x, farF.press ? 9 : 13) + (farF.two ? 0.7 * pulse(x - 0.11, 16) : 0));
+        FL.x2 = farF.x; FL.y2 = farF.y; FL.L2 = L * (farF.press ? 1 : pw);
+      }
+    }
+    FL.glass = Math.min(1.4, FL.L + 0.35 * FL.L2);
+  }
+  // A press in the storm: the clouds light up where it was.
+  function pressFlash(x, y) {
+    farF = { t0: rt, x: clamp(x / Math.max(1, W), 0, 1), y: clamp(y / Math.max(1, H), 0, 1), a: 0.75 * Math.min(1.4, K.click / 0.7), two: false, press: true };
+  }
 
   // Water: rings from the latest presses, which the field bends its light with.
   const ripples = [];
@@ -417,12 +500,16 @@ void main(){
       // (Round 26: between 0 and 1 while a theme switch glides; see `glide`.)
       gl.uniform1f(U.uDark, xf && xf.fu ? xf.fu[0] + (xf.fu[1] - xf.fu[0]) * xf.k : dark ? 1 : 0);
       // (Round 44: snow's far flakes follow the Particles slider.)
-      gl.uniform1f(U.uDens, kind === 'magic' ? K.smoke : kind === 'snow' ? Math.max(0.15, K.dens0) : 1);
-      gl.uniform1f(U.uWind, kind === 'snow' ? K.wind : 0);
+      // (Round 45: the storm's clouds are as thick as its Clouds slider, and drift with its wind.)
+      gl.uniform1f(U.uDens, kind === 'magic' || kind === 'storm' ? K.smoke : kind === 'snow' ? Math.max(0.15, K.dens0) : 1);
+      gl.uniform1f(U.uWind, kind === 'snow' || kind === 'storm' ? K.wind : 0);
       // The water's light web: cells of about 140 pixels, whatever the window's size.
       gl.uniform1f(U.uCell, Math.max(2.2, H / 140));
       gl.uniform3f(U.uTint, tint[0] / 255, tint[1] / 255, tint[2] / 255);
-      gl.uniform3f(U.uFlash, flashPos[0], 1 - flashPos[1], flashLevel() * K.str * K.back);
+      // (Round 45: the storm's lightning, as `flashTick` left it this frame.)
+      const fk = kind === 'storm' ? K.str * K.back : 0;
+      gl.uniform3f(U.uFlash, FL.x, 1 - FL.y, FL.L * fk);
+      if (U.uFlash2) gl.uniform3f(U.uFlash2, FL.x2, 1 - FL.y2, FL.L2 * fk);
       ripU.fill(0);
       if (kind === 'water') {
         let j = 0;
@@ -464,6 +551,18 @@ void main(){
     }
     f2d.globalAlpha = 1;
     if (kind === 'magic' && sprites.vig) { f2d.globalAlpha = 0.8; f2d.drawImage(sprites.vig, 0, 0, fw, fh); f2d.globalAlpha = 1; }
+    // (Round 45: the storm's lightning, a soft light in the puffs.)
+    if (kind === 'storm' && sprites.glow) {
+      for (const [x, y, L, r] of [[FL.x, FL.y, FL.L, 0.45], [FL.x2, FL.y2, FL.L2, 0.25]]) {
+        if (!(L > 0.01)) continue;
+        const R = r * Math.max(fw, fh) * K.size;
+        f2d.globalCompositeOperation = dark ? 'lighter' : 'source-over';
+        f2d.globalAlpha = clamp(L * 0.6 * K.str * K.back, 0, 1);
+        f2d.drawImage(sprites.glow, x * fw - R, y * fh - R, R * 2, R * 2);
+      }
+      f2d.globalCompositeOperation = 'source-over';
+      f2d.globalAlpha = 1;
+    }
     return true;
   }
 
@@ -695,7 +794,10 @@ void main(){
       };
       C.glow = mix(t, WHITE, 0.5); C.core = WHITE;
     } else {
-      C = { core: dark ? mix(t, WHITE, 0.55) : mix(t, BLACK, 0.25), glow: t, rim: dark ? mix(t, WHITE, 0.3) : mix(t, BLACK, 0.15) };
+      // Round 45 — the storm: core, the glass catching the lightning; rim, the wet rim; rain and
+      // drop, the streaks and the splashes (grey-blue in the dark, slate by day).
+      C = dark ? { core: mix(t, WHITE, 0.6), glow: t, rim: mix(t, WHITE, 0.3), rain: mix(t, [206, 214, 236], 0.72), drop: mix(t, [222, 230, 246], 0.78) }
+        : { core: mix(t, WHITE, 0.35), glow: mix(t, WHITE, 0.2), rim: mix(t, BLACK, 0.15), rain: [74, 84, 106], drop: [70, 82, 104] };
     }
     C.comp = dark ? 'lighter' : 'source-over';
     // The pools' caches hold sprites of the old colours (Round 15 — perf).
@@ -1552,70 +1654,147 @@ void main(){
     ctx.globalCompositeOperation = 'source-over';
   }
 
+  // Round 45 — the storm along a panel. No sparks and no arcs any more: the glass's rim, wet, a
+  // faint cold line, lit on the side towards the lightning while it flashes (and more the
+  // nearer it is); the rain splashing on its top edge (Splashes).
   function storm(p, s, dt, A) {
     ctx.globalCompositeOperation = C.comp;
-    ctx.lineCap = 'round'; ctx.lineJoin = 'round';
-    const fl = 0.75 + 0.25 * Math.sin(rt * 23 + p.seed * 9) * Math.sin(rt * 7.3);
-    rimShimmer(p, C.rim, 0.07 * A * fl, 0.32 * A, 0.06, 1.1 * Math.sqrt(K.edge));
-    // Arcs crawling along the border: jagged, re-drawn every few frames, with sparks.
-    s.acc += dt * K.spd * (p.P / 1500) * (0.35 + 0.65 * K.dens) * 1.4;
-    while (s.acc > 1) {
-      s.acc -= 1;
-      if (s.arcs.length < 8 * K.dens + 1) {
-        s.arcs.push({ s: Math.random() * p.P, v: rnd(70, 190) * (Math.random() < 0.5 ? -1 : 1), len: rnd(34, 110) * K.size, t: 0, life: rnd(0.3, 1.1), jit: [], next: 0, flick: 1 });
+    ctx.lineWidth = 1;
+    ctx.strokeStyle = rgba(C.rim, (dark ? 0.06 : 0.08) * A);
+    rrPath(p, 0.5);
+    ctx.stroke();
+    const g = FL.glass;
+    if (g > 0.01) {
+      const fx = (FL.L >= 0.35 * FL.L2 ? FL.x : FL.x2) * W, fy = (FL.L >= 0.35 * FL.L2 ? FL.y : FL.y2) * H;
+      const cx = p.x + p.w / 2, cy = p.y + p.h / 2;
+      let dx = fx - cx, dy = fy - cy;
+      const dist = Math.hypot(dx, dy) || 1;
+      dx /= dist; dy /= dist;
+      const R = Math.max(p.w, p.h) * 0.6;
+      const peak = clamp(g * clamp(1.25 - dist / Math.max(W, H), 0.35, 1) * A * 0.65, 0, 1);
+      const gr = ctx.createLinearGradient(cx - dx * R, cy - dy * R, cx + dx * R, cy + dy * R);
+      gr.addColorStop(0, rgba(C.core, peak * 0.06));
+      gr.addColorStop(0.55, rgba(C.core, peak * 0.3));
+      gr.addColorStop(1, rgba(C.core, peak));
+      ctx.strokeStyle = gr;
+      ctx.lineWidth = 1.2;
+      rrPath(p, 0.5);
+      ctx.stroke();
+      ctx.globalAlpha = 0.2;
+      ctx.lineWidth = 5 * Math.sqrt(K.edge);
+      ctx.stroke();
+      ctx.globalAlpha = 1;
+    }
+    if (cfg.spill && K.rain > 0) splashes(p, s, dt, A);
+    else if (s.parts.length) s.parts.length = 0;
+  }
+  // Drops striking the top edge: a short bright tick where each lands, two or three droplets
+  // thrown up that fall back. Along the straight part only (not the rounded corners).
+  function splashes(p, s, dt, A) {
+    const x0 = p.x + p.rr + 2, x1 = p.x + p.w - p.rr - 2;
+    if (x1 - x0 > 20) {
+      s.acc += dt * (x1 - x0) * 0.032 * K.rain * K.spd * QL.parts;
+      while (s.acc > 1) {
+        s.acc -= 1;
+        if (s.parts.length > 110) continue;
+        const x = rnd(x0, x1), m = Math.random() < 0.4 ? 3 : 2, hard = 0.7 + 0.5 * Math.random();
+        s.parts.push({ k: 0, x, y: p.y, t: 0, life: 0.13, w: rnd(2.5, 5) });
+        for (let j = 0; j < m; j++) s.parts.push({ k: 1, x, y: p.y - 0.5, vx: rnd(-85, 85), vy: -rnd(55, 130) * hard, t: 0, life: rnd(0.2, 0.36) });
       }
     }
-    for (let i = s.arcs.length - 1; i >= 0; i--) {
-      const a = s.arcs[i];
-      a.t += dt * K.spd;
-      if (a.t > a.life) { s.arcs.splice(i, 1); continue; }
-      a.s += a.v * dt * K.spd;
-      if (rt > a.next) {
-        a.next = rt + rnd(0.04, 0.09);
-        a.flick = rnd(0.55, 1);
-        const m = Math.ceil(a.len / 6) + 1;
-        a.jit.length = 0;
-        for (let j = 0; j <= m; j++) a.jit.push(rnd(-1, 1));
-        if (Math.random() < 0.35 * K.dens) {
-          at(p, a.s, PT);
-          const sp = rnd(50, 140);
-          s.parts.push({ x: PT.x, y: PT.y, vx: PT.nx * sp + rnd(-40, 40), vy: PT.ny * sp + rnd(-40, 40), t: 0, life: rnd(0.25, 0.55) });
-        }
+    if (!s.parts.length) return;
+    ctx.lineCap = 'round';
+    ctx.lineWidth = 1;
+    ctx.strokeStyle = rgba(C.drop, (dark ? 0.55 : 0.5) * Math.min(1.3, A) * (1 + 0.8 * FL.glass));
+    ctx.beginPath();
+    for (let i = s.parts.length - 1; i >= 0; i--) {
+      const q = s.parts[i];
+      q.t += dt;
+      if (q.t > q.life || q.k === undefined) { s.parts.splice(i, 1); continue; }
+      if (q.k === 0) {
+        const w = q.w * (0.5 + q.t / q.life);
+        ctx.moveTo(q.x - w, q.y); ctx.lineTo(q.x + w, q.y);
+      } else {
+        q.vy += 900 * dt;
+        q.x += q.vx * dt; q.y += q.vy * dt;
+        ctx.moveTo(q.x, q.y); ctx.lineTo(q.x - q.vx * 0.018, q.y - q.vy * 0.018);
       }
-      const env = Math.sin(Math.PI * (a.t / a.life));
-      const amp = 4.5 * K.size * K.edge;
-      const n = trace(p, a.s - a.len / 2, a.s + a.len / 2, 6, (j, nn) => {
-        const k = j / nn;
-        const jj = a.jit[Math.min(a.jit.length - 1, j)] || 0;
-        return 1.5 + jj * amp * Math.sin(Math.PI * k);
-      });
-      const al = env * a.flick * A;
-      ctx.strokeStyle = rgba(C.glow, 0.18 * al); ctx.lineWidth = 7 * K.size * K.edge;
-      strokeRange(n, 0, n);
-      ctx.strokeStyle = rgba(C.glow, 0.55 * al); ctx.lineWidth = 2.2;
-      strokeRange(n, 0, n);
-      ctx.strokeStyle = rgba(C.core, 0.95 * al); ctx.lineWidth = 1;
-      strokeRange(n, 0, n);
     }
-    sparks(s.parts, dt, A);
+    ctx.stroke();
   }
 
-  function sparks(list, dt, A) {
-    ctx.lineCap = 'round';
-    for (let i = list.length - 1; i >= 0; i--) {
-      const q = list[i];
-      q.t += dt;
-      if (q.t > q.life) { list.splice(i, 1); continue; }
-      const drag = Math.exp(-3.2 * dt);
-      q.vx *= drag; q.vy = q.vy * drag + 120 * dt;
-      q.x += q.vx * dt; q.y += q.vy * dt;
-      const k = 1 - q.t / q.life;
-      ctx.strokeStyle = rgba(C.core, k * A);
-      ctx.lineWidth = 1.3;
+  // ---- the storm's rain (Round 45) ----
+  // In front of everything, as the snow's near flakes: thin streaks slanted by the wind, in
+  // three depths (the nearest longer, faster and brighter), lit up for a moment by the
+  // lightning. The window's (quieter under an open sheet, none under Settings), then each
+  // little stage's, clipped to it. Three paths a frame, one per depth.
+  const rain = [], boxRain = new WeakMap();
+  const RB = [[], [], []];
+  function newDrop(d, w, h, anywhere) {
+    const z = Math.pow(Math.random(), 1.4);
+    d.z = z; d.b = z < 0.45 ? 0 : z < 0.8 ? 1 : 2;
+    d.v = (720 + 880 * z) * rnd(0.9, 1.1);
+    d.len = 9 + 28 * z;
+    // (Slanted: they come in from the left too.)
+    d.x = Math.random() * (w + 260) - 200;
+    d.y = anywhere ? Math.random() * (h + 40) - 40 : -rnd(10, 160);
+    return d;
+  }
+  function moveRain(list, dt, X0, Y0, w, h, A, share) {
+    const want = Math.min(420, Math.round(((w * h) / 10000) * 1.25 * K.rain * QL.parts * share));
+    const empty = list.length === 0;
+    while (list.length < want) list.push(newDrop({}, w, h, empty || list.length > want * 0.6));
+    if (list.length > want) list.length = want;
+    if (!list.length) return;
+    const ang = 0.05 + 0.17 * K.wind, sx = Math.sin(ang), sy = Math.cos(ang), v = K.spd, ln = 0.55 + 0.45 * K.spd;
+    for (const b of RB) b.length = 0;
+    for (const d of list) {
+      if (dt > 0) {
+        d.x += sx * d.v * v * dt; d.y += sy * d.v * v * dt;
+        if (d.y - d.len > h || d.x - 40 > w) newDrop(d, w, h, false);
+      }
+      RB[d.b].push(d);
+    }
+    const g = FL.glass;
+    ctx.globalCompositeOperation = C.comp;
+    ctx.lineCap = 'butt';
+    for (let i = 0; i < 3; i++) {
+      const L = RB[i];
+      if (!L.length) continue;
+      const al = clamp(((dark ? [0.095, 0.15, 0.24] : [0.085, 0.13, 0.19])[i] + g * [0.16, 0.28, 0.42][i]) * A, 0, 1);
+      if (al < 0.004) continue;
+      ctx.strokeStyle = rgba(C.rain, al);
+      ctx.lineWidth = [0.6, 0.85, 1.15][i];
       ctx.beginPath();
-      ctx.moveTo(q.x - q.vx * 0.035, q.y - q.vy * 0.035);
-      ctx.lineTo(q.x, q.y);
+      for (const d of L) {
+        const x = d.x + X0, y = d.y + Y0, l = d.len * ln;
+        ctx.moveTo(x, y); ctx.lineTo(x - sx * l, y - sy * l);
+      }
       ctx.stroke();
+    }
+    ctx.globalCompositeOperation = 'source-over';
+  }
+  function rainfall(dt) {
+    const me = ms * ms * (3 - 2 * ms), under = 1 - (mSet ? 1 : 0.65) * me;
+    const A = K.str * (mz >= 0 ? under : 1);
+    if (A > 0.003) moveRain(rain, dt, 0, 0, W, H, A, 1);
+    const seen = new Set();
+    for (const p of panels) {
+      const box = p.box;
+      if (!box || seen.has(box) || !box.isConnected) continue;
+      seen.add(box);
+      const b = box.getBoundingClientRect();
+      if (b.width < 40 || b.height < 40) continue;
+      const v = p.sc && p.sc.isConnected ? p.sc.getBoundingClientRect() : null;
+      if (v && (b.bottom <= v.top || b.top >= v.bottom)) continue;
+      let list = boxRain.get(box);
+      if (!list) boxRain.set(box, (list = []));
+      ctx.save();
+      if (v) { ctx.beginPath(); ctx.rect(v.left, v.top, v.width, v.height); ctx.clip(); }
+      rrect(b.left, b.top, b.width, b.height, Math.min(p.br, b.width / 2, b.height / 2));
+      ctx.clip();
+      moveRain(list, dt, b.left, b.top, b.width, b.height, K.str, 1.6);
+      ctx.restore();
     }
   }
 
@@ -2144,14 +2323,15 @@ void main(){
         bursts.push({ k: 'ember', x: x + rnd(-6, 6) * C, y: y + rnd(-6, 6) * C, vx: rnd(-20, 20) * C, vy: rnd(-40, -18) * C, t: 0, life: rnd(0.9, 1.5), e: Math.random() < 0.4, r: rnd(1, 1.6) * rC, ph: Math.random() * TAU });
       }
     } else if (kind === 'storm') {
-      bursts.push({ k: 'glint', x, y, t: 0, life: 0.2, r: 30 * L });
-      for (let i = 0, m = Math.max(2, Math.round((3 + ((Math.random() * 2) | 0)) * nC)); i < m; i++) {
-        bursts.push({ k: 'bolt', x, y, a: Math.random() * TAU, len: rnd(18, 46) * L, t: 0, life: rnd(0.1, 0.2), pts: null, next: 0, wk: rC });
-      }
-      for (let i = 0, m = n(20); i < m; i++) {
-        // Drag only (gravity hardly counts in their short life): reach goes with speed.
-        const a = Math.random() * TAU, v = rnd(140, 380) * Math.sqrt(S) * C;
-        bursts.push({ k: 'spark', x, y, vx: Math.cos(a) * v, vy: Math.sin(a) * v, t: 0, life: rnd(0.3, 0.65) });
+      // Round 45 — a press: the clouds light up where it was (`pressFlash`), a soft glow on the
+      // glass, two rings as of a drop striking water, a spray of drops thrown up that fall away.
+      pressFlash(x, y);
+      bursts.push({ k: 'glint', x, y, t: 0, life: 0.4, r: 26 * L });
+      bursts.push({ k: 'rring', x, y, t: 0, life: 0.75, r: 34 * L, a: 1 });
+      bursts.push({ k: 'rring', x, y, t: -0.13, life: 0.7, r: 22 * L, a: 0.6 });
+      for (let i = 0, m = n(12); i < m; i++) {
+        const a = -Math.PI / 2 + rnd(-1.25, 1.25), v = rnd(120, 300) * Math.sqrt(S) * rC;
+        bursts.push({ k: 'rdrop', x, y, vx: Math.cos(a) * v, vy: Math.sin(a) * v, t: 0, life: rnd(0.45, 0.85) });
       }
     }
     else if (kind === 'snow') {
@@ -2275,24 +2455,21 @@ void main(){
           ctx.globalAlpha = 1;
           break;
         }
-        case 'bolt': {
+        case 'rring': {
           ctx.globalCompositeOperation = C.comp;
-          if (!b.pts || rt > b.next) {
-            b.next = rt + 0.04;
-            b.pts = [];
-            const m = 6;
-            for (let j = 0; j <= m; j++) {
-              const d = (b.len * j) / m, side = j && j < m ? rnd(-1, 1) * b.len * 0.16 : 0;
-              b.pts.push(b.x + Math.cos(b.a) * d - Math.sin(b.a) * side, b.y + Math.sin(b.a) * d + Math.cos(b.a) * side);
-            }
-          }
-          const al = (1 - k) * A;
-          for (const [w, c, a] of [[5 * b.wk, C.glow, 0.22], [1.2 * Math.max(0.75, b.wk), C.core, 1]]) {
-            ctx.strokeStyle = rgba(c, a * al); ctx.lineWidth = w;
-            ctx.beginPath(); ctx.moveTo(b.pts[0], b.pts[1]);
-            for (let j = 2; j < b.pts.length; j += 2) ctx.lineTo(b.pts[j], b.pts[j + 1]);
-            ctx.stroke();
-          }
+          const r = 2 + (b.r - 2) * (1 - Math.pow(1 - k, 2.2));
+          ctx.strokeStyle = rgba(C.drop, Math.pow(1 - k, 1.4) * 0.75 * b.a * Math.min(1.3, A));
+          ctx.lineWidth = 1.3 * (1 - 0.5 * k);
+          ctx.beginPath(); ctx.arc(b.x, b.y, r, 0, TAU); ctx.stroke();
+          break;
+        }
+        case 'rdrop': {
+          ctx.globalCompositeOperation = C.comp;
+          b.vy += 900 * dt;
+          b.x += b.vx * dt; b.y += b.vy * dt;
+          ctx.strokeStyle = rgba(C.drop, Math.min(1, (1 - k) * 1.6) * 0.8 * Math.min(1.3, A));
+          ctx.lineWidth = 1.2; ctx.lineCap = 'round';
+          ctx.beginPath(); ctx.moveTo(b.x, b.y); ctx.lineTo(b.x - b.vx * 0.022, b.y - b.vy * 0.022); ctx.stroke();
           break;
         }
         case 'poof': {
@@ -2312,16 +2489,6 @@ void main(){
           if (b.cr) { b.rot += b.vr * dt; const R = b.r * 3; blit(sprites.crystal, b.x, b.y, R, R, b.rot); }
           else { const R = b.r * 2.6; ctx.drawImage(sprites.flake, b.x - R, b.y - R, R * 2, R * 2); }
           ctx.globalAlpha = 1;
-          break;
-        }
-        case 'spark': {
-          ctx.globalCompositeOperation = C.comp;
-          const drag = Math.exp(-3.5 * dt);
-          b.vx *= drag; b.vy = b.vy * drag + 140 * dt;
-          b.x += b.vx * dt; b.y += b.vy * dt;
-          ctx.strokeStyle = rgba(C.core, (1 - k) * A);
-          ctx.lineWidth = 1.4; ctx.lineCap = 'round';
-          ctx.beginPath(); ctx.moveTo(b.x - b.vx * 0.03, b.y - b.vy * 0.03); ctx.lineTo(b.x, b.y); ctx.stroke();
           break;
         }
       }
@@ -2388,21 +2555,24 @@ void main(){
   // minutes untouched), in Battery saver or with reduced motion, or the sound is turned off,
   // and is closed after three minutes unused. A browser lets sound start only after a press:
   // the next press anywhere starts it then.
-  const snd = { c: null, g: null, lp: null, wg: null, hg: null, t: 0, off: 0, end: 0 };
+  // Round 45 — the storm's sound, the same way: rain (the pink noise above 250 Hz, a band of it
+  // for its patter) and, after each strike, thunder: brown noise through a low-pass, silent
+  // until then, rising a moment after the flash (later and softer for a far one), cracking
+  // brighter at first when near, then rolling in a few swells and dying away over seconds.
+  const snd = { c: null, k: '', g: null, lp: null, wg: null, hg: null, tg: null, tl: null, t: 0, off: 0, end: 0 };
   let gest = false;
-  const sndWant = () => kind === 'snow' && !!cfg.sound && !blocked() && !resting() && napGoal === 1;
-  function sndMake() {
-    const AC = window.AudioContext || window.webkitAudioContext;
-    if (!AC) return false;
-    let c;
-    try { c = new AC({ latencyHint: 'playback' }); } catch (e) { return false; }
+  const sndKinds = { snow: 1, storm: 1 };
+  const sndWant = () => !!sndKinds[kind] && !!cfg.sound && !blocked() && !resting() && napGoal === 1;
+  // Five seconds of noise, each ear its own, its last half second faded into its first (no
+  // seam): pink (Paul Kellet's filter) or brown.
+  function noiseBuf(c, brown) {
     const sr = c.sampleRate, n = Math.round(sr * 5), x = Math.round(sr * 0.5), buf = c.createBuffer(2, n, sr);
     for (let ch = 0; ch < 2; ch++) {
-      // Pink noise (Paul Kellet's filter), its last half second faded into its first: no seam.
       const d = new Float32Array(n + x);
       let b0 = 0, b1 = 0, b2 = 0, b3 = 0, b4 = 0, b5 = 0, b6 = 0;
       for (let i = 0; i < n + x; i++) {
         const w = Math.random() * 2 - 1;
+        if (brown) { b0 = (b0 + 0.02 * w) / 1.02; d[i] = b0 * 3.5; continue; }
         b0 = 0.99886 * b0 + w * 0.0555179; b1 = 0.99332 * b1 + w * 0.0750759; b2 = 0.969 * b2 + w * 0.153852;
         b3 = 0.8665 * b3 + w * 0.3104856; b4 = 0.55 * b4 + w * 0.5329522; b5 = -0.7616 * b5 - w * 0.016898;
         d[i] = (b0 + b1 + b2 + b3 + b4 + b5 + b6 + w * 0.5362) * 0.11;
@@ -2412,23 +2582,58 @@ void main(){
       o.set(d.subarray(0, n));
       for (let i = 0; i < x; i++) { const a = ((i + 0.5) / x) * (Math.PI / 2); o[i] = d[i] * Math.sin(a) + d[n + i] * Math.cos(a); }
     }
+    return buf;
+  }
+  function sndMake() {
+    const AC = window.AudioContext || window.webkitAudioContext;
+    if (!AC) return false;
+    let c;
+    try { c = new AC({ latencyHint: 'playback' }); } catch (e) { return false; }
     const src = c.createBufferSource();
-    src.buffer = buf; src.loop = true;
-    const hp = c.createBiquadFilter(); hp.type = 'highpass'; hp.frequency.value = 110;
-    const lp = c.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 600; lp.Q.value = 0.3;
-    const wg = c.createGain(); wg.gain.value = 0.6;
-    const hi = c.createBiquadFilter(); hi.type = 'bandpass'; hi.frequency.value = 5200; hi.Q.value = 0.7;
-    const hg = c.createGain(); hg.gain.value = 0.08;
+    src.buffer = noiseBuf(c, false); src.loop = true;
     const g = c.createGain(); g.gain.value = 0;
-    src.connect(hp); hp.connect(lp); lp.connect(wg); wg.connect(g);
-    src.connect(hi); hi.connect(hg); hg.connect(g);
+    const f = (type, hz, q) => { const b = c.createBiquadFilter(); b.type = type; b.frequency.value = hz; if (q != null) b.Q.value = q; return b; };
+    const gain = (v) => { const x = c.createGain(); x.gain.value = v; return x; };
+    let lp, wg, hg, tg = null, tl = null;
+    if (kind === 'storm') {
+      const hp = f('highpass', 250);
+      lp = f('lowpass', 5200, 0.4);
+      wg = gain(0.5);
+      const bp = f('bandpass', 2600, 0.8);
+      hg = gain(0.12);
+      src.connect(hp); hp.connect(lp); lp.connect(wg); wg.connect(g);
+      src.connect(bp); bp.connect(hg); hg.connect(g);
+      const br = c.createBufferSource();
+      br.buffer = noiseBuf(c, true); br.loop = true;
+      tl = f('lowpass', 160, 0.7);
+      tg = gain(0);
+      br.connect(tl); tl.connect(tg); tg.connect(g);
+      br.start();
+    } else {
+      const hp = f('highpass', 110);
+      lp = f('lowpass', 600, 0.3);
+      wg = gain(0.6);
+      const hi = f('bandpass', 5200, 0.7);
+      hg = gain(0.08);
+      src.connect(hp); hp.connect(lp); lp.connect(wg); wg.connect(g);
+      src.connect(hi); hi.connect(hg); hg.connect(g);
+    }
     g.connect(c.destination);
     src.start();
-    Object.assign(snd, { c, g, lp, wg, hg });
+    Object.assign(snd, { c, k: kind, g, lp, wg, hg, tg, tl });
     return true;
+  }
+  function sndClose() {
+    if (!snd.c) return;
+    if (snd.off) { clearTimeout(snd.off); snd.off = 0; }
+    if (snd.end) { clearTimeout(snd.end); snd.end = 0; }
+    snd.c.close().catch(() => {});
+    Object.assign(snd, { c: null, k: '', g: null, lp: null, wg: null, hg: null, tg: null, tl: null });
   }
   function sndTick(now, force) {
     const want = sndWant();
+    // (Another effect's sound: made anew for this one.)
+    if (snd.c && want && snd.k !== kind) sndClose();
     if (!snd.c) {
       if (!want || !gest || !sndMake()) return;
       force = true;
@@ -2440,11 +2645,20 @@ void main(){
       if (snd.off) { clearTimeout(snd.off); snd.off = 0; }
       if (snd.end) { clearTimeout(snd.end); snd.end = 0; }
       if (c.state === 'suspended') c.resume().catch(() => {});
-      const gu = gustAt(rt), w = Math.min(2, K.wind);
-      snd.g.gain.setTargetAtTime(0.45 * K.vol, at, 0.8);
-      snd.wg.gain.setTargetAtTime((0.3 + 0.7 * gu) * (0.45 + 0.3 * w), at, 0.5);
-      snd.lp.frequency.setTargetAtTime(340 + 700 * gu * (0.55 + 0.25 * w), at, 0.6);
-      snd.hg.gain.setTargetAtTime(0.09 * (0.4 + 0.6 * Math.min(1.5, K.dens0)), at, 0.8);
+      if (snd.k === 'storm') {
+        // (No rain in front: a softer, farther rain.)
+        const r = Math.min(2, K.rain);
+        snd.g.gain.setTargetAtTime(0.42 * K.vol, at, 0.8);
+        snd.wg.gain.setTargetAtTime(0.18 + 0.3 * r, at, 0.6);
+        snd.lp.frequency.setTargetAtTime(2600 + 1600 * Math.min(1.5, r), at, 0.6);
+        snd.hg.gain.setTargetAtTime(0.05 + 0.06 * r, at, 0.8);
+      } else {
+        const gu = gustAt(rt), w = Math.min(2, K.wind);
+        snd.g.gain.setTargetAtTime(0.45 * K.vol, at, 0.8);
+        snd.wg.gain.setTargetAtTime((0.3 + 0.7 * gu) * (0.45 + 0.3 * w), at, 0.5);
+        snd.lp.frequency.setTargetAtTime(340 + 700 * gu * (0.55 + 0.25 * w), at, 0.6);
+        snd.hg.gain.setTargetAtTime(0.09 * (0.4 + 0.6 * Math.min(1.5, K.dens0)), at, 0.8);
+      }
     } else if (c.state === 'running' && !snd.off) {
       snd.g.gain.setTargetAtTime(0, at, 0.25);
       snd.off = setTimeout(() => {
@@ -2454,11 +2668,28 @@ void main(){
         snd.end = setTimeout(() => {
           snd.end = 0;
           if (sndWant() || !snd.c) return;
-          snd.c.close().catch(() => {});
-          Object.assign(snd, { c: null, g: null, lp: null, wg: null, hg: null });
+          sndClose();
         }, 180000);
       }, 1500);
     }
+  }
+  // Thunder after a strike: pw 1 for one in the clouds, less for a far flicker.
+  function thunder(pw) {
+    if (!snd.c || snd.k !== 'storm' || snd.c.state !== 'running' || !sndWant()) return;
+    const c = snd.c, now = c.currentTime, near = clamp(pw * K.fp * rnd(0.55, 1), 0.1, 1.2);
+    const at = now + rnd(0.5, 1.2) + (1.2 - near) * rnd(1.2, 3.5);
+    const peak = (0.3 + 0.6 * near) * 0.9;
+    const tg = snd.tg.gain, tl = snd.tl.frequency;
+    tg.cancelScheduledValues(at); tl.cancelScheduledValues(at);
+    tl.setTargetAtTime(200 + 600 * Math.min(1, near), at, 0.02);
+    tl.setTargetAtTime(105 + 55 * Math.min(1, near), at + 0.18, 0.7);
+    tg.setTargetAtTime(peak, at, 0.03 + (1.2 - near) * 0.18);
+    let x = at + 0.25;
+    for (let i = 0, m = 3 + ((Math.random() * 3) | 0); i < m; i++) {
+      x += rnd(0.25, 0.7);
+      tg.setTargetAtTime(peak * rnd(0.35, 0.9) * Math.pow(0.8, i), x, rnd(0.08, 0.25));
+    }
+    tg.setTargetAtTime(0, x + 0.3, rnd(0.8, 1.6));
   }
   const sndGesture = () => {
     gest = true;
@@ -2474,7 +2705,8 @@ void main(){
   // (Round 45: and while the first run's dark stage covers the whole window, html.ob-cover.)
   const resting = () => document.hidden || root.classList.contains('idle') || root.classList.contains('ob-cover');
   // (Round 44: snow's flakes in front and its garland count too.)
-  const ambient = () => cfg.edges || cfg.back || (kind === 'snow' && (K.dens0 > 0 || cfg.garland));
+  // (Round 45: and the storm's rain in front.)
+  const ambient = () => cfg.edges || cfg.back || (kind === 'snow' && (K.dens0 > 0 || cfg.garland)) || (kind === 'storm' && K.rain > 0);
   // Round 19 — the sidebar slides in or out (style.css, "sb-main-*"): the panels move on the
   // compositor at the display's own rate, which this canvas (about 30 frames a second) would
   // trail behind, a step at a time. What lives along the edges fades out for the move
@@ -2577,6 +2809,7 @@ void main(){
     const nap = napAt(now), dt = rdt * nap;
     rt += dt;
     T += dt * K.spd;
+    flashTick();
     if (overlaysMoved(now) || now > refreshAt || now < fastUntil) { refreshAt = now + 300; refreshPanels(); }
     // Round 39 — the open sheet's share, eased (see `ms`).
     if (modalZ >= 0) { mz = modalZ; mSet = modalSet; }
@@ -2598,7 +2831,7 @@ void main(){
       if (fieldOk && !field.classList.contains('on')) field.classList.add('on');
     } else if (field.classList.contains('on')) field.classList.remove('on');
     paint(dt, now, rdt);
-    if (kind === 'snow' || snd.c) sndTick(now, false);
+    if (sndKinds[kind] || snd.c) sndTick(now, false);
     // Round 26 — during a theme switch's crossfade, the same again in the old colours, onto the
     // ghost (dt 0: nothing moves on twice; see `glide`).
     if (xf && xf.live) {
@@ -2711,10 +2944,8 @@ void main(){
           if (v && (b.bottom <= v.top || b.top >= v.bottom)) { ctx.globalCompositeOperation = 'source-over'; continue; }
           ctx.save();
           if (v) { ctx.beginPath(); ctx.rect(v.left, v.top, v.width, v.height); ctx.clip(); }
-          if (kind !== 'storm') {
-            rrect(b.left, b.top, b.width, b.height, Math.min(p.br, b.width / 2, b.height / 2));
-            ctx.clip();
-          }
+          rrect(b.left, b.top, b.width, b.height, Math.min(p.br, b.width / 2, b.height / 2));
+          ctx.clip();
           clipped = true;
         }
         ctx.globalCompositeOperation = C.comp;
@@ -2768,6 +2999,7 @@ void main(){
       }
     }
     if (kind === 'snow') snowfall(dt, now, tops);
+    else if (kind === 'storm' && K.rain > 0) rainfall(dt);
     drawBursts(rdt);
   }
 
@@ -2793,6 +3025,8 @@ void main(){
       bursts.length = 0;
       ripples.length = 0;
       flakes.length = 0;
+      rain.length = 0;
+      strike = null; farF = null; FL.L = FL.L2 = FL.glass = 0;
       pcache = new WeakMap();
       return;
     }
@@ -2960,7 +3194,7 @@ void main(){
         str: clamp((c.strength || 100) / 100, 0.1, 2), spd: clamp((c.speed || 100) / 100, 0.25, 2), size: clamp((c.size || 100) / 100, 0.5, 2),
         dens0: pc(c.density, 100, 0, 2), dens: 1, click: pc(c.click_size, 70, 0.25, 2), back: pc(c.back_strength, 100, 0.1, 2),
         edge: pc(c.edge_width, 100, 0.5, 2), rain: pc(c.rain, 100, 0, 2), smoke: pc(c.smoke, 100, 0.25, 2), tend: pc(c.tendrils, 100, 0.25, 2),
-        fl: pc(c.flash_rate, 100, 0.25, 2.5), wind: pc(c.wind, 100, 0, 2),
+        fl: pc(c.flash_rate, 100, 0.25, 2.5), wind: pc(c.wind, 100, 0, 2), fp: pc(c.flash_power, 100, 0.25, 2),
         dh: pc(c.drift, 100, 0.25, 2), dr: pc(c.drift_rate, 100, 0.25, 2.5), lump: pc(c.lumps, 100, 0, 2), frost: pc(c.frost, 100, 0, 2), vol: pc(c.volume, 100, 0.1, 2),
       };
       applyQuality();
@@ -2976,6 +3210,8 @@ void main(){
         ripples.length = 0;
         fallbackPuffs.length = 0;
         flakes.length = 0;
+        rain.length = 0;
+        strike = null; farF = null;
         refreshAt = 0;
         fieldAt = 0;
         pcache = new WeakMap();

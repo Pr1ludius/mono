@@ -2586,7 +2586,8 @@ pub enum FxKind {
     Water,
     /// Calm black smoke behind and around the glass.
     Magic,
-    /// Swirling violet-black clouds, sparks along the edges.
+    /// Heavy clouds the lightning lights from inside, rain in front, splashes on the panels'
+    /// tops (Round 45; swirling clouds and sparks along the edges before).
     Storm,
     /// Round 44 — snow: far flakes behind the glass, near ones in front, drifts on the panels'
     /// tops, frost in their corners, and (by choice) a garland along the top panel. A version
@@ -2628,7 +2629,7 @@ pub struct FxTune {
     pub back: bool,
     /// A small burst where you press a button. Round 39: off unless chosen (it was on).
     pub clicks: bool,
-    /// The storm's rare soft lightning inside the clouds.
+    /// The storm's lightning inside the clouds.
     pub flash: bool,
     // ---- Round 15: more options per effect (all optional in saved files) ----
     /// How far a click's burst reaches, percent (25–200). 70: the first size felt too big.
@@ -2639,16 +2640,19 @@ pub struct FxTune {
     pub back_strength: u8,
     /// How far what lives along the panels' edges reaches, percent (50–200).
     pub edge_width: u8,
-    /// Water: how many drops form on the glass, percent (0–200).
+    /// Water: how many drops form on the glass, percent (0–200). Round 45 — Dark storm: how
+    /// heavily it rains in front of the panels (0: none).
     pub rain: u8,
-    /// Black magic: how thick the smoke behind the glass is, percent (25–200).
+    /// Black magic: how thick the smoke behind the glass is, percent (25–200). Round 45 — Dark
+    /// storm: how thick its clouds are.
     pub smoke: u8,
     /// Black magic: how far the tendrils of ink reach, percent (25–200).
     pub tendrils: u8,
     /// Dark storm: how often lightning flashes in the clouds, percent (25–250).
     pub flash_rate: u8,
     // ---- Round 44: snow (optional in saved files; older versions leave them alone) ----
-    /// Snow: how hard the wind blows the flakes sideways, percent (0–200).
+    /// Snow: how hard the wind blows the flakes sideways, percent (0–200). Round 45 — Dark storm:
+    /// how slanted its rain falls and how fast its clouds drift.
     pub wind: u8,
     /// Snow: a garland of warm lights along the top panel.
     pub garland: bool,
@@ -2662,16 +2666,23 @@ pub struct FxTune {
     pub frost: u8,
     /// Snow: icicles hanging from the drifts.
     pub icicles: bool,
-    /// Snow: a panel that moves or changes size shakes its snow off.
+    /// Snow: a panel that moves or changes size shakes its snow off. Round 45 — Dark storm: the
+    /// rain splashes on the panels' tops.
     pub spill: bool,
     /// Snow: the garland's lights blink in turns like a real one's (else they glow steadily).
     pub blink: bool,
     /// Snow: the garland in warm white (else in many colours).
     pub warm: bool,
-    /// Snow: the quiet sound of falling snow and winter wind. Off unless chosen.
+    /// Snow: the quiet sound of falling snow and winter wind. Off unless chosen. Round 45 — Dark
+    /// storm: rain and thunder.
     pub sound: bool,
     /// Snow: how loud that is, percent (10–200).
     pub volume: u8,
+    // ---- Round 45: the storm (optional in saved files; older versions leave them alone) ----
+    /// Dark storm: how bright its lightning is, percent (25–200).
+    pub flash_power: u8,
+    /// Dark storm: dim far-off flashes between the strikes.
+    pub far_flash: bool,
 }
 
 /// Round 43 — an effect's intensity when nothing was chosen (was 100).
@@ -2712,6 +2723,8 @@ impl Default for FxTune {
             warm: false,
             sound: false,
             volume: 100,
+            flash_power: 100,
+            far_flash: true,
         }
     }
 }
@@ -2767,6 +2780,8 @@ impl FxTune {
             ("lumps", 0.0, 200.0, &mut t.lumps),
             ("frost", 0.0, 200.0, &mut t.frost),
             ("volume", 10.0, 200.0, &mut t.volume),
+            // Round 45.
+            ("flash_power", 25.0, 200.0, &mut t.flash_power),
         ] {
             if let Some(x) = number(v, k, lo, hi) {
                 *slot = x as u8;
@@ -2782,6 +2797,7 @@ impl FxTune {
             ("blink", &mut t.blink),
             ("warm", &mut t.warm),
             ("sound", &mut t.sound),
+            ("far_flash", &mut t.far_flash),
         ] {
             if let Some(x) = field(v, k) {
                 *slot = x;
