@@ -1,416 +1,143 @@
 <!doctype html>
-<html lang="en" data-page="home">
+<html lang="en">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
   <!-- This page loads nothing from other servers and makes no network requests of its own. -->
   <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'self'; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'">
   <meta name="referrer" content="strict-origin-when-cross-origin">
-  <title>Mono — a quiet place for your days</title>
+  <title>Mono — make your calendar your own</title>
   <meta name="description" content="Mono is a free, open-source calendar and to-do list for Mac, Windows, iPhone and the web. No account, no ads, no tracking: your plans stay on your device.">
-  <!-- The colour of the page's top edge (--top in style.css); main.js sets the dark one before first paint. -->
-  <meta name="theme-color" content="#B9D8FF">
-  <meta name="color-scheme" content="light dark">
+  <meta name="theme-color" content="#0B0B0D">
+  <meta name="color-scheme" content="dark">
   <link rel="icon" href="assets/favicon.svg" type="image/svg+xml">
   <link rel="icon" href="assets/favicon-192.png" sizes="192x192" type="image/png">
   <link rel="apple-touch-icon" href="assets/apple-touch-icon.png">
   <meta property="og:type" content="website">
-  <meta property="og:title" content="Mono — a quiet place for your days">
+  <meta property="og:title" content="Mono — make your calendar your own">
   <meta property="og:description" content="A free, open-source calendar. No account, no ads, no tracking: your plans stay on your device.">
   <meta property="og:url" content="https://monocalendar.app/">
   <meta property="og:image" content="https://monocalendar.app/assets/icon-1024.png">
   <meta name="twitter:card" content="summary">
-  <link rel="stylesheet" href="style.css?v=e8a3475229">
-  <script src="main.js?v=9120896535"></script>
+  <link rel="preload" href="assets/fonts/lora-500-latin.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="style.css?v=b63010d179">
+  <script src="main.js?v=65e6dc6b95" defer></script>
 </head>
-<body id="top">
+<body>
+<div class="d" data-ref="root">
+  <svg class="thread" data-ref="th" aria-hidden="true"><defs><linearGradient id="thg" gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="0" y2="3000" spreadMethod="reflect"><stop offset="0" stop-color="#4C9BFF"></stop><stop offset=".4" stop-color="#1570D1"></stop><stop offset=".7" stop-color="#5E5CE6"></stop><stop offset="1" stop-color="#9B6BF2"></stop></linearGradient><linearGradient id="rg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#4C9BFF"></stop><stop offset="1" stop-color="#9B6BF2"></stop></linearGradient><symbol id="i-dl" viewBox="0 0 24 24"><path d="M12 4v11M7 10.5l5 5 5-5M5 20h14" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"></path></symbol><symbol id="i-globe" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><circle cx="12" cy="12" r="8.5"></circle><path d="M3.5 12h17M12 3.5c2.5 2.6 3.6 5.4 3.6 8.5s-1.1 5.9-3.6 8.5c-2.5-2.6-3.6-5.4-3.6-8.5s1.1-5.9 3.6-8.5z"></path></g></symbol><symbol id="i-lock" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="5" y="10.5" width="14" height="10" rx="2.8"></rect><path d="M8.5 10.5V8a3.5 3.5 0 017 0v2.5"></path></g></symbol><symbol id="i-apple" viewBox="0 0 24 24"><path d="M12.152 6.896c-.948 0-2.415-1.078-3.96-1.04-2.04.027-3.91 1.183-4.961 3.014-2.117 3.675-.546 9.103 1.519 12.09 1.013 1.454 2.208 3.09 3.792 3.039 1.52-.065 2.09-.987 3.935-.987 1.831 0 2.35.987 3.96.948 1.637-.026 2.676-1.48 3.676-2.948 1.156-1.688 1.636-3.325 1.662-3.415-.039-.013-3.182-1.221-3.22-4.857-.026-3.04 2.48-4.494 2.597-4.559-1.429-2.09-3.623-2.324-4.39-2.376-2-.156-3.675 1.09-4.61 1.09zM15.53 3.83c.843-1.012 1.4-2.427 1.245-3.83-1.207.052-2.662.805-3.532 1.818-.78.896-1.454 2.338-1.273 3.714 1.338.104 2.715-.688 3.559-1.701"></path></symbol><symbol id="i-windows" viewBox="0 0 24 24"><path d="M3 3h8.5v8.5H3zM12.5 3H21v8.5h-8.5zM3 12.5h8.5V21H3zM12.5 12.5H21V21h-8.5z"></path></symbol><symbol id="i-android" viewBox="0 0 24 24"><path d="M17.523 15.341a1 1 0 110-2 1 1 0 010 2m-11.046 0a1 1 0 110-2 1 1 0 010 2m11.405-6.02l1.997-3.459a.416.416 0 00-.152-.568.416.416 0 00-.568.152l-2.022 3.503C15.59 8.244 13.853 7.851 12 7.851s-3.59.393-5.137 1.099L4.841 5.447a.416.416 0 00-.568-.152.416.416 0 00-.152.568l1.997 3.459C2.689 11.187.343 14.659 0 18.761h24c-.344-4.102-2.689-7.574-6.118-9.44"></path></symbol><symbol id="i-linux" viewBox="0 0 24 24"><path fill-rule="evenodd" d="M12 1.2c-2.9 0-4.5 2.1-4.5 5 0 2 .1 3.1-1.2 5-1.4 2-2.5 4-2.5 6.3 0 .5 0 .9.1 1.3-1 .3-1.7.8-1.7 1.5 0 1.2 2.2 2.5 4.4 2.5 1.3 0 2.2-.4 2.7-1 .8.2 1.7.3 2.7.3s1.9-.1 2.7-.3c.5.6 1.4 1 2.7 1 2.2 0 4.4-1.3 4.4-2.5 0-.7-.7-1.2-1.7-1.5.1-.4.1-.8.1-1.3 0-2.3-1.1-4.3-2.5-6.3-1.3-1.9-1.2-3-1.2-5 0-2.9-1.6-5-4.5-5zM10.2 5c.7 0 1.2.6 1.2 1.4s-.5 1.4-1.2 1.4S9 7.2 9 6.4 9.5 5 10.2 5zm3.6 0c.7 0 1.2.6 1.2 1.4s-.5 1.4-1.2 1.4-1.2-.6-1.2-1.4S13.1 5 13.8 5zM12 8.3c1 0 2 .6 2 1.1s-1.1 1.3-2 1.3-2-.8-2-1.3 1-1.1 2-1.1zm0 3.4c2.5 0 4.3 2.8 4.3 5.7 0 2.2-1.7 3.5-4.3 3.5s-4.3-1.3-4.3-3.5c0-2.9 1.8-5.7 4.3-5.7z"></path></symbol></defs><g data-ch></g></svg><span class="tip" data-ref="tip" aria-hidden="true"></span>
 
-<!-- The opening (style.css, "The opening"; main.js, initIntro). Two acts on an empty window:
-     Mono's mark is put together out of small digits; then a handful of "agents", each a pointer
-     with a name, build the first screen piece by piece. It only runs when main.js asks for it
-     (.intro-on on <html>): not for visitors who want less motion, who come from another page of
-     this site or who follow a link to a section. While it runs the page cannot be scrolled; a
-     click, a tap or a key makes the rest run four times as fast. -->
-<div class="intro" aria-hidden="true"><div class="intro-veil"></div></div>
+  <header id="top"><div class="in bar">
+    <a id="z1" href="#top" data-act="replay" aria-label="Mono, back to top">
+      <svg data-logo viewBox="112 112 800 800" width="34" height="34" aria-hidden="true"><defs><linearGradient id="lga" gradientUnits="userSpaceOnUse" x1="436" y1="436" x2="920" y2="920"><stop offset="0" stop-color="#2E8BFF"></stop><stop offset=".35" stop-color="#1570D1"></stop><stop offset=".62" stop-color="#5E5CE6"></stop><stop offset=".9" stop-color="#9B6BF2"></stop></linearGradient><linearGradient id="lgh" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#4C9BFF"></stop><stop offset="1" stop-color="#1570D1"></stop></linearGradient><linearGradient id="lgf" gradientUnits="userSpaceOnUse" x1="684" y1="684" x2="531" y2="531"><stop offset="0" stop-color="#C3C7D0"></stop><stop offset="1" stop-color="#FAFBFC"></stop></linearGradient></defs><path d="M912 432V794A118 118 0 0 1 794 912H432Z" fill="url(#lga)"></path><path d="M230 112H794A118 118 0 0 1 912 230V456L456 912H230A118 118 0 0 1 112 794V230A118 118 0 0 1 230 112Z" fill="#fff"></path><path d="M230 112H794A118 118 0 0 1 912 230V316H112V230A118 118 0 0 1 230 112Z" fill="url(#lgh)"></path><path d="M912 456Q720.5 450 531 531Q450 720.5 456 912Z" fill="url(#lgf)"></path></svg>
+      <span id="z2" class="lo wm">Mono</span>
+    </a>
+    <a class="nl" href="#yours">Your look</a><a class="nl" href="#glass">Effects</a><a class="nl" href="#day">A day</a><a class="nl" href="#safe">Privacy</a><a class="nl" href="#faq">Questions</a>
+    <a id="z3" class="btn" href="#get">Get Mono</a>
+  </div></header>
 
-<svg class="sprite" aria-hidden="true" focusable="false" xmlns="http://www.w3.org/2000/svg">
-  <symbol id="i-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2.5v2M12 19.5v2M21.5 12h-2M4.5 12h-2M18.7 5.3l-1.4 1.4M6.7 17.3l-1.4 1.4M18.7 18.7l-1.4-1.4M6.7 6.7L5.3 5.3"/></symbol>
-  <symbol id="i-moon" viewBox="0 0 24 24"><path d="M20 14.5A8 8 0 019.5 4a8 8 0 1010.5 10.5z"/></symbol>
-  <symbol id="i-download" viewBox="0 0 24 24"><path d="M12 4v11M7 10.5l5 5 5-5M5 20h14"/></symbol>
-  <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
-  <symbol id="i-sparkle" viewBox="0 0 24 24"><path d="M12 3.5l1.9 5.2 5.1 1.9-5.1 1.9L12 17.7l-1.9-5.2L5 10.6l5.1-1.9z"/></symbol>
-  <symbol id="i-rain" viewBox="0 0 24 24"><path d="M7 15.5a4 4 0 01-.6-7.96A5.5 5.5 0 0117 8.6a3.5 3.5 0 01.5 6.9"/><path d="M8.6 18.5l-.8 2M12.4 18.5l-.8 2M16.2 18.5l-.8 2"/></symbol>
-  <symbol id="i-flame" viewBox="0 0 24 24"><path d="M12 3c.5 3 2.5 4.5 4 6.5 1.2 1.6 2 3.3 2 5.3a6 6 0 01-12 0c0-1.7.7-3.2 1.8-4.5.3 1.3 1 2.2 2 2.7C9.5 9.5 10.5 6 12 3z"/></symbol>
-  <symbol id="i-tree" viewBox="0 0 24 24"><path d="M12 3l4.5 6.5h-2.2l4.2 6.5h-13l4.2-6.5H7.5z"/><path d="M12 16v5"/></symbol>
-  <symbol id="i-lock" viewBox="0 0 24 24"><rect x="5" y="10.5" width="14" height="10" rx="2.8"/><path d="M8.5 10.5V8a3.5 3.5 0 017 0v2.5"/></symbol>
-  <symbol id="i-globe" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M3.5 12h17M12 3.5c2.5 2.6 3.6 5.4 3.6 8.5s-1.1 5.9-3.6 8.5c-2.5-2.6-3.6-5.4-3.6-8.5S9.5 6.1 12 3.5z"/></symbol>
-  <symbol id="i-phone" viewBox="0 0 24 24"><rect x="7" y="3" width="10" height="18" rx="2.6"/><path d="M11 18h2"/></symbol>
-  <symbol id="i-chev-l" viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></symbol>
-  <symbol id="i-chev-r" viewBox="0 0 24 24"><path d="M9 5l7 7-7 7"/></symbol>
-  <symbol id="i-chev-d" viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></symbol>
-  <symbol id="i-apple" viewBox="0 0 24 24"><path d="M12.152 6.896c-.948 0-2.415-1.078-3.96-1.04-2.04.027-3.91 1.183-4.961 3.014-2.117 3.675-.546 9.103 1.519 12.09 1.013 1.454 2.208 3.09 3.792 3.039 1.52-.065 2.09-.987 3.935-.987 1.831 0 2.35.987 3.96.948 1.637-.026 2.676-1.48 3.676-2.948 1.156-1.688 1.636-3.325 1.662-3.415-.039-.013-3.182-1.221-3.22-4.857-.026-3.04 2.48-4.494 2.597-4.559-1.429-2.09-3.623-2.324-4.39-2.376-2-.156-3.675 1.09-4.61 1.09zM15.53 3.83c.843-1.012 1.4-2.427 1.245-3.83-1.207.052-2.662.805-3.532 1.818-.78.896-1.454 2.338-1.273 3.714 1.338.104 2.715-.688 3.559-1.701"/></symbol>
-  <symbol id="i-windows" viewBox="0 0 24 24"><path d="M3 3h8.5v8.5H3zM12.5 3H21v8.5h-8.5zM3 12.5h8.5V21H3zM12.5 12.5H21V21h-8.5z"/></symbol>
-</svg>
+  <main>
+    <section class="in hero" aria-labelledby="h1">
+      <div class="ht">
+        <h1 id="h1" class="wd">Make your calendar your own.</h1>
+        <div><p id="z4" class="mu fd">Free and private. Your photo, your colours.</p>
+        <div id="z5" class="fd cta"><a class="btn b" data-dl href="#get"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-dl"></use></svg>Download</a><a class="btn q" data-web href="web/"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-globe"></use></svg>Open in browser</a></div></div>
+        <i id="z6" class="dk" data-th="start"></i><i id="z7" class="dk" data-th="run"></i><i id="z8" class="dk" data-th="peak"></i>
+        <i id="z9" class="mt" data-th="start"></i><i id="z10" class="mt" data-th="" data-sk></i>
+      </div>
+    </section>
 
-<a class="skip" href="#main">Skip to content</a>
+    <section class="in sec" id="yours" aria-labelledby="h7">
+      <i id="z11" data-th=""></i>
+      <div class="hd"><div><h2 id="h7" class="wd">Put anything behind your calendar.</h2></div></div>
+      <div class="vw dk" data-rise><video class="win" data-v muted loop playsinline preload="metadata" poster="assets/duet/cur.jpg" src="assets/duet/cur.mp4" aria-label="Mono on a computer over a moving picture: a girl peeks out from behind a black curtain, seen through the glass of the week"></video></div>
+      <div class="phone mm" data-rise><video data-v muted loop playsinline preload="metadata" poster="assets/duet/cur-ph.jpg" src="assets/duet/cur-ph.mp4" aria-label="Mono on a phone over a moving picture: a girl peeks out from behind a black curtain, behind the day's plans"></video></div>
+      <div class="fa"><div id="z12" class="st"><span class="lo">Photo, GIF or video</span></div><div id="z13" class="st"><span class="lo">Blurred or sharp</span></div><div id="z14" class="st"><span class="lo">With sound or silent</span></div><div id="z15" class="st"><span class="lo">Or just a gradient</span></div></div>
+      <i id="z16" data-th=""></i>
+    </section>
 
-<div class="fields" aria-hidden="true">
-  <div class="field f1"></div><div class="field f2"></div><div class="field f3"></div>
-  <div class="field f4"></div><div class="field f5"></div><div class="field f6"></div>
+    <section class="in sec" id="glass" aria-labelledby="h3">
+      <i id="z17" data-th=""></i>
+      <div class="hd"><div><h2 id="h3" class="wd">Then bring it to life.</h2><p id="z18" class="mu fd" aria-live="polite" data-text="fxText">Dark ink curls around the glass.</p></div>
+        <div id="z19" class="tabs fd" role="group" aria-label="Choose an effect"><span class="th" aria-hidden="true"></span><button type="button" class="tab" aria-pressed="true" data-pick="fx:0">Black magic</button><button type="button" class="tab" aria-pressed="false" data-pick="fx:1">Snow</button><button type="button" class="tab" aria-pressed="false" data-pick="fx:2">Water</button></div></div>
+      <div class="phone mm" data-rise><div class="lk" data-ref="fxm" role="img" aria-label="Mono with a living effect. Dark ink curls around the glass." data-label="fxAlt"></div></div><div class="lk dk" data-rise data-ref="fx" role="img" aria-label="Mono with a living effect. Dark ink curls around the glass." data-label="fxAlt"></div>
+      <i id="z20" class="dk" data-th="loop"></i><i id="z21" class="mt" data-th=""></i>
+    </section>
+
+    <section class="in day" id="day" aria-label="A day with Mono">
+      <div>
+        <article class="mo"><span class="dot" data-th="rail"></span><span class="t">08:00</span><h3>Wake up to a plan.</h3><p class="mu">The morning summary tells you what is on, when it starts and what is due.</p><div class="phone mm" data-rise><img src="assets/duet/ph-morning-a.jpg" alt="Morning summary in Mono: seven events, the first at 08:30" loading="lazy"></div><img class="pw" src="assets/duet/desk-morning.jpg" alt="Morning summary in Mono over the week: seven events, the first at 08:30" loading="lazy"></article>
+        <article class="mo"><span class="dot" data-th="rail"></span><span class="t">09:10</span><h3>Say it the way you think it.</h3><p class="mu">Lunch with Alex tomorrow 1pm. Type that, and Mono finds the day and the hour.</p><div class="phone mm" data-rise><video data-v muted loop playsinline preload="none" poster="assets/duet/ph-add.jpg" src="assets/duet/ph-add.mp4" aria-label="Typing an event into Mono"></video></div><img class="pw" src="assets/duet/desk-quick.jpg" alt="Typing an event into Mono and seeing it land on Friday" loading="lazy"></article>
+        <article class="mo"><span class="dot" data-th="rail"></span><span class="t">10:40</span><h3>Do one thing at a time.</h3><p class="mu">Now mode shows what is on and how long is left. Start the timer, add some rain.</p><div class="phone mm" data-rise><video data-v muted loop playsinline preload="none" poster="assets/duet/ph-now.jpg" src="assets/duet/ph-now.mp4" aria-label="Now mode with the focus timer running"></video></div><img class="pw" src="assets/duet/desk-now.jpg" alt="Now mode in Mono: Deep work, 50 minutes left, the timer running, rain playing" loading="lazy"></article>
+        <article class="mo"><span class="dot" data-th="rail"></span><span class="t">15:05</span><h3>Find the hour you forgot.</h3><p class="mu">Ask for one free hour this week. Mono shows every place it still fits.</p><div class="phone mm" data-rise><img src="assets/duet/ph-free-a.jpg" alt="Find free time in Mono: free windows today and tomorrow" loading="lazy"></div><img class="pw" src="assets/duet/desk-free.jpg" alt="Find free time in Mono: free windows today and tomorrow" loading="lazy"></article>
+        <article class="mo"><span class="dot" data-th="rail"></span><span class="t">21:30</span><h3>Look back, then let go.</h3><p class="mu">The whole day on one screen. Close it and leave the rest for tomorrow.</p><div class="phone mm" data-rise><img src="assets/duet/ph-evening-a.jpg" alt="The whole day in Mono, in the evening" loading="lazy"></div><img class="pw" src="assets/duet/desk-evening.jpg" alt="The whole day in Mono, in the evening" loading="lazy"></article>
+      </div>
+      <div class="ds"><div class="pc" data-ref="stage"><div class="pl on"><video data-v muted loop playsinline preload="metadata" poster="assets/duet/desk-morning.jpg" src="assets/duet/desk-morning.mp4" aria-label="Morning summary in Mono over the week: seven events, the first at 08:30"></video></div><div class="pl"><video data-v muted loop playsinline preload="metadata" poster="assets/duet/desk-quick.jpg" src="assets/duet/desk-quick.mp4" aria-label="Typing an event into Mono and seeing it land on Friday"></video></div><div class="pl"><video data-v muted loop playsinline preload="metadata" poster="assets/duet/desk-now.jpg" src="assets/duet/desk-now.mp4" aria-label="Now mode in Mono: Deep work, 50 minutes left, the timer running, rain playing"></video></div><div class="pl"><video data-v muted loop playsinline preload="metadata" poster="assets/duet/desk-free.jpg" src="assets/duet/desk-free.mp4" aria-label="Find free time in Mono: free windows today and tomorrow"></video></div><div class="pl"><video data-v muted loop playsinline preload="metadata" poster="assets/duet/desk-evening.jpg" src="assets/duet/desk-evening.mp4" aria-label="The whole day in Mono, in the evening"></video></div></div></div>
+    </section>
+
+    <section class="in sec" id="views" aria-labelledby="h2">
+      <i id="z22" class="lp" data-th="loop"></i>
+      <div class="hd"><h2 id="h2" class="wd">See a day or a whole year.</h2>
+        <div id="z23" class="tabs fd" role="group" aria-label="Choose a view"><span class="th" aria-hidden="true"></span><button type="button" class="tab" aria-pressed="true" data-pick="tabs:0">Week</button><button type="button" class="tab" aria-pressed="false" data-pick="tabs:1">Day</button><button type="button" class="tab" aria-pressed="false" data-pick="tabs:2">Month</button><button type="button" class="tab" aria-pressed="false" data-pick="tabs:3">Year</button></div></div>
+      <div class="phone mm" data-rise><div class="lk" data-ref="viewsm" role="img" aria-label="Mono in its week view. Seven days side by side." data-label="vwAlt"></div></div>
+      <div class="lk dk" data-rise data-ref="views" role="img" aria-label="Mono in its week view. Seven days side by side." data-label="vwAlt"></div>
+      <i id="z24" data-th=""></i>
+    </section>
+
+    <section class="in sec" id="safe" aria-labelledby="h4">
+      <h2 id="h4" class="wd">What you plan stays with you.</h2>
+      <div class="safe fd">
+        <div class="sides"><span>You see</span><span>Our server sees</span></div>
+        <div class="tw"><canvas class="tape" data-ref="seal" role="img" aria-label="Your plans in plain words on the left. Past the lock, on the right, the same plans are scrambled letters nobody can read."></canvas><span class="lck" aria-hidden="true"><svg viewBox="0 0 24 24"><use href="#i-lock"></use></svg></span></div>
+        <p class="cap">And only if you turn on sync. Without it, nothing leaves your device.</p>
+      </div>
+      <hr class="rule">
+      <div class="oath">
+        <div id="z25" class="st"><svg class="dr" viewBox="0 0 96 96" aria-hidden="true"><path pathLength="1" d="M47 17c9-1 16 6 16 15s-7 16-15 16-16-7-15-16 8-16 18-14"></path><path pathLength="1" d="M19 81c1-17 12-26 29-26s28 8 29 25"></path><path pathLength="1" class="no" d="M14 19c21 19 44 41 68 61"></path></svg><div><span class="lo">No account</span><p>Open it and start. There is nothing to sign up for.</p></div></div>
+        <div id="z26" class="st"><svg class="dr" viewBox="0 0 96 96" aria-hidden="true"><path pathLength="1" d="M9 50c11-18 24-27 39-27s28 9 39 26c-11 17-24 26-39 26S20 67 8 48"></path><path pathLength="1" d="M47 36c8-1 13 5 13 12s-5 13-12 13-13-5-13-12 6-14 15-12"></path><path pathLength="1" class="no" d="M17 16c20 20 41 42 63 64"></path></svg><div><span class="lo">No ads, no tracking</span><p>Your calendar is a file on your own device. Nobody reads it.</p></div></div>
+        <div id="z27" class="st"><svg class="dr" viewBox="0 0 96 96" aria-hidden="true"><path pathLength="1" d="M31 44c10-1 17 6 17 15s-7 17-16 17-17-7-17-16 8-18 19-15"></path><path pathLength="1" d="M44 49c9-9 23-22 37-34"></path><path pathLength="1" class="no" d="M71 24c4 4 7 7 10 11M60 34c3 3 5 6 8 9"></path></svg><div><span class="lo">Only you have the key</span><p>Sync is locked before it leaves. Only your devices can open it.</p></div></div>
+      </div>
+      <i id="z28" data-th=""></i><i id="z29" data-th=""></i>
+    </section>
+
+    <section class="in sec" id="get" aria-labelledby="h5">
+      <i id="z30" data-th=""></i>
+      <h2 id="h5" class="wd">Make room for tomorrow.</h2>
+      <div class="gets">
+        <a id="z31" class="get st" href="https://github.com/pr1ludius/mono/releases/latest/download/Mono-macOS.dmg"><span class="os"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#i-apple"></use></svg><span class="rec"><i aria-hidden="true"></i><b></b></span></span><span class="lo">Mac</span><span class="mu">macOS 11 or later, Apple silicon and Intel</span><span class="go"><span>Download</span><span class="ar" aria-hidden="true"><i>↓</i><i>↓</i></span></span></a>
+        <a id="z32" class="get st" href="https://github.com/pr1ludius/mono/releases/latest/download/Mono-Windows-Setup.exe"><span class="os"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#i-windows"></use></svg><span class="rec"><i aria-hidden="true"></i><b></b></span></span><span class="lo">Windows</span><span class="mu">Windows 10 and 11, no admin rights needed</span><span class="go"><span>Download</span><span class="ar" aria-hidden="true"><i>↓</i><i>↓</i></span></span></a>
+        <a id="z33" class="get st" href="web/"><span class="os tri"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#i-apple"></use></svg><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#i-android"></use></svg><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#i-linux"></use></svg><span class="rec"><i aria-hidden="true"></i><b></b></span></span><span class="lo">Phone and web</span><span class="mu">iPhone, iPad, Android, Linux. Works offline.</span><span class="go"><span>Open Mono</span><span id="z34" class="ar" aria-hidden="true"><i>→</i><i>→</i></span></span></a>
+      </div>
+    </section>
+
+    <section class="in sec" id="faq" aria-labelledby="h6">
+      <i id="z35" data-th=""></i><i id="z36" data-th=""></i>
+      <div id="z37" class="tr"><h2 id="h6" class="wd">Good to know.</h2>
+        <div>
+          <details id="z38" open class="hl up st"><summary><span>Is it really free?</span></summary><p>Yes. No paid plan, no trial, nothing to buy inside. Mono is free software under the GNU GPL.</p></details>
+          <details id="z39" class="hl st"><summary><span>Does it work on a phone?</span></summary><p>Yes. Open Mono in the browser and add it to your Home Screen. It behaves like an app and works offline.</p></details>
+          <details id="z40" class="hl st"><summary><span>Why does my computer warn me?</span></summary><p>Mono is an independent project without a paid signing certificate, so macOS and Windows ask you to confirm the first launch. You do it once. On a Mac: open Mono, click Done, then System Settings → Privacy & Security → Open Anyway. On Windows: More info → Run anyway.</p></details>
+          <details id="z41" class="hl hb st"><summary><span>Can Claude use it?</span></summary><p>Yes. Connect Claude or Cursor, ask about your day in plain words, or let it add events for you.</p></details>
+        </div></div>
+    </section>
+  </main>
+
+  <footer class="fin" data-ref="fin">
+    <i id="z42" data-th=""></i>
+    <div class="pin" data-ref="pin">
+      <span class="gl" aria-hidden="true"></span>
+      <svg class="kn" aria-hidden="true"><defs><linearGradient id="kng" gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#1570D1"></stop><stop offset=".42" stop-color="#4C9BFF"></stop><stop offset=".58" stop-color="#5E5CE6"></stop><stop offset="1" stop-color="#9B6BF2"></stop></linearGradient></defs><path></path><circle r="0"></circle></svg>
+      <a class="mk" href="#top" aria-label="Back to the top"><svg viewBox="112 112 800 800" aria-hidden="true"><defs><clipPath id="mkc"><rect x="112" y="112" width="800" height="800" rx="118"></rect></clipPath></defs><g clip-path="url(#mkc)"><rect x="112" y="112" width="800" height="800" fill="url(#lga)"></rect><path data-s fill="#fff"></path><rect x="112" y="112" width="800" height="204" fill="url(#lgh)"></rect><path data-f fill="url(#lgf)"></path></g></svg></a>
+      <svg id="z43" class="kn" aria-hidden="true"><path></path><circle r="0"></circle></svg>
+      <p class="lo bye wd" data-own>All yours.</p>
+      <div class="mu leg fd" data-own><span>© 2026 Pr1ludius, GPL-3.0</span><a href="https://github.com/pr1ludius/mono">Source code</a><a href="privacy.html">Privacy</a><a href="terms.html">Terms</a><a href="aup.html">Acceptable use</a><a href="license.html">License</a><a href="mailto:hello@monocalendar.app">Contact</a></div>
+    </div>
+  </footer>
+
+  <button type="button" class="op" data-ref="op" data-act="skip" aria-label="Skip the opening"><svg aria-hidden="true"><defs><linearGradient id="opg" gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#4C9BFF"></stop><stop offset=".45" stop-color="#2E8BFF"></stop><stop offset=".62" stop-color="#5E5CE6"></stop><stop offset="1" stop-color="#9B6BF2"></stop></linearGradient><clipPath id="opr"><rect x="112" y="112" width="800" height="800" rx="118"></rect></clipPath><clipPath id="ops"><rect data-w x="112" y="112" width="800" height="0"></rect></clipPath></defs>
+    <rect data-bg width="100%" height="100%" fill="#0B0B0D"></rect>
+    <g data-mark><g clip-path="url(#opr)"><rect data-a x="112" y="112" width="800" height="800" fill="url(#lga)"></rect><g clip-path="url(#ops)"><path data-s fill="#fff"></path></g><g data-hc><rect x="112" y="112" width="800" height="204" fill="url(#lgh)"></rect></g><path data-f fill="url(#lgf)"></path></g></g>
+    <path data-l fill="none" stroke="url(#opg)" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"></path></svg></button>
 </div>
-
-<header class="glass nav">
-  <a class="brand" href="#top">
-    <span class="ic ic-nav"><img class="l" src="assets/icon-192.png" alt="" width="30" height="30"><img class="d" src="assets/icon-dark-192.png" alt="" width="30" height="30"></span>
-    Mono
-  </a>
-  <nav class="navlinks" aria-label="Sections">
-    <a class="navlink" href="#try">Try it</a>
-    <a class="navlink" href="#yours">Make it yours</a>
-    <a class="navlink" href="#motion">In motion</a>
-    <a class="navlink" href="#download">Download</a>
-  </nav>
-  <button type="button" class="round" data-theme-toggle aria-label="Switch to dark theme">
-    <svg class="i sun" aria-hidden="true"><use href="#i-sun"/></svg>
-    <svg class="i moon" aria-hidden="true"><use href="#i-moon"/></svg>
-  </button>
-  <a class="btn btn-p btn-nav" href="#download">Get Mono</a>
-</header>
-
-<main id="main">
-
-  <!-- ============ Hero ============ -->
-  <section class="sec hero" aria-labelledby="hero-title">
-    <div class="wrap">
-      <div class="top">
-        <div class="hrow">
-          <h1 class="h1" id="hero-title">A quiet place<br>for your days.</h1>
-          <span class="ic hic on-phone-b" aria-hidden="true"><img class="l" src="assets/icon-192.png" alt="" width="78" height="78"><img class="d" src="assets/icon-dark-192.png" alt="" width="78" height="78"></span>
-        </div>
-        <div class="hside">
-          <p class="lead">Mono is a calendar and to-do list for Mac, Windows, iPhone and the web. No account, no ads, no tracking — everything stays on your device.</p>
-          <div class="cta">
-            <a class="btn btn-p not-phone" href="#download" data-dl-main><svg class="i" aria-hidden="true"><use href="#i-download"/></svg><span data-dl-label>Download</span></a>
-            <a class="btn btn-g glass not-phone" href="web/">Open in browser</a>
-            <a class="btn btn-p on-phone-f" href="web/">Open Mono</a>
-            <a class="btn btn-g glass on-phone-f" href="#download">Apps for Mac and Windows</a>
-          </div>
-        </div>
-      </div>
-
-      <!-- A drawn preview of the app (HTML and CSS, filled in by main.js), not a screenshot. -->
-      <div class="scene" aria-hidden="true">
-        <div class="rig">
-          <div class="mac">
-            <div class="mac-bar">
-              <b class="mac-title">November <span>2026</span></b>
-              <span class="seg"><span>Day</span><span>Week</span><span class="on">Month</span><span>Year</span></span>
-              <span class="mac-search">Search or add · ⌘K</span>
-            </div>
-            <div class="mac-wd"><span>Mon</span><span>Tue</span><span>Wed</span><span>Thu</span><span>Fri</span><span>Sat</span><span>Sun</span></div>
-            <div class="mac-grid" data-month></div>
-          </div>
-
-          <div class="phone">
-            <div class="screen">
-              <span class="ph-date">Friday, November 27</span>
-              <b class="ph-today">Today</b>
-              <span class="pcard c-green"><b>Yoga</b><small>08:00–09:00</small></span>
-              <span class="pcard c-blue"><b>Deep work</b><small>09:30–11:30</small></span>
-              <span class="pcard c-orange pnew"><b>Lunch</b><small>13:00–14:00</small></span>
-              <span class="pcard c-red"><b>Dentist</b><small>15:00–16:00</small></span>
-              <span class="pcard c-indigo"><b>Dinner with Sam</b><small>17:00–18:30</small></span>
-              <span class="fab"><svg class="i"><use href="#i-plus"/></svg></span>
-              <div class="sheet">
-                <span class="ph-date">New event</span>
-                <span class="typed"><span class="typed-t">lunch today at 1pm</span><span class="rail"></span></span>
-                <span class="pcard pcard-s c-orange"><b>Lunch</b><small>Today, 13:00–14:00</small></span>
-              </div>
-            </div>
-          </div>
-
-          <div class="card3 cd1 bob">
-            <span class="cd-label">Until dinner with Sam</span>
-            <b class="cd-big">4 h 20 min</b>
-            <span class="cd-bar"><span></span></span>
-          </div>
-          <div class="card3 cd2 bob">
-            <span class="ic ic-note"><img class="l" src="assets/icon-192.png" alt="" width="38" height="38"><img class="d" src="assets/icon-dark-192.png" alt="" width="38" height="38"></span>
-            <span class="cd-text"><b>Dentist</b><span>In 15 minutes · 15:00</span></span>
-          </div>
-        </div>
-      </div>
-    </div>
-  </section>
-
-  <!-- ============ Try it ============ -->
-  <section id="try" class="sec" aria-labelledby="try-title">
-    <div class="glass play wrap">
-      <div class="play-side">
-        <h2 class="h2" id="try-title">Try it <br>right here.</h2>
-        <p class="lead">Type an event the way you’d say it out loud, and watch it land in the calendar.</p>
-        <form class="qwrap" data-quick novalidate>
-          <label class="sr-only" for="q">New event</label>
-          <input id="q" name="q" class="qin" type="text" autocomplete="off" placeholder="movie on Saturday at 7pm">
-          <button type="submit" class="qadd">Add</button>
-        </form>
-        <div class="sugrow">
-          <span class="sugl">Examples:</span>
-          <button type="button" class="sug" data-sug>lunch tomorrow at 1pm</button>
-          <button type="button" class="sug" data-sug>gym today at 6pm</button>
-          <button type="button" class="sug" data-sug>brunch on Sunday at 11</button>
-          <!-- main.js gives a chip a new example each time it is used. -->
-        </div>
-        <p class="qmsg" data-quick-msg aria-live="polite">Tap an example, or type your own and press Add.</p>
-      </div>
-      <div class="board" data-board aria-hidden="true"></div>
-    </div>
-  </section>
-
-  <!-- ============ Make it yours ============ -->
-  <section id="yours" class="sec center" aria-labelledby="yours-title">
-    <div class="wrap stack">
-      <h2 class="h2" id="yours-title">Make it <span class="muted">yours.</span></h2>
-      <p class="lead narrow">Put a photo, a GIF or a short video behind the glass, then set the blur, brightness and speed. This is Mono’s own window, with a looping video behind it.</p>
-    </div>
-    <div class="wrap">
-      <!-- Mono's window in layers (style.css, "Make it yours"): the backdrop video itself, blurred
-           by the page the way the app blurs it; glass boxes where the app's panels are; and on top
-           the app's real interface as a sharp still with transparency, one for each theme, which
-           style.css cross-fades. main.js only fetches and plays the video. -->
-      <div class="vwin">
-        <div class="vstage" data-stage>
-          <video class="vbg" muted loop playsinline preload="none" poster="assets/clips/backdrop.jpg" data-src="assets/clips/backdrop.mp4" aria-hidden="true"></video>
-          <i class="vglass vside"></i><i class="vglass bar"></i>
-          <img class="vui light" src="assets/clips/mono-ui-light.webp" width="2560" height="1600" loading="lazy" decoding="async" alt="Mono’s week view with its sidebar; a softly blurred video plays behind the glass panels">
-          <img class="vui dark" src="assets/clips/mono-ui-dark.webp" width="2560" height="1600" loading="lazy" decoding="async" alt="" aria-hidden="true">
-        </div>
-      </div>
-      <div class="vphone">
-        <div class="vstage tall" data-stage>
-          <video class="vbg" muted loop playsinline preload="none" poster="assets/clips/backdrop.jpg" data-src="assets/clips/backdrop.mp4" aria-hidden="true"></video>
-          <i class="vglass bar"></i>
-          <img class="vui light" src="assets/clips/mono-ui-light-phone.webp" width="1176" height="2400" loading="lazy" decoding="async" alt="Mono on a phone; a softly blurred video plays behind the glass">
-          <img class="vui dark" src="assets/clips/mono-ui-dark-phone.webp" width="1176" height="2400" loading="lazy" decoding="async" alt="" aria-hidden="true">
-        </div>
-      </div>
-      <p class="vcap"><span class="glass fact">Mono’s real window</span><span class="glass fact">Video backdrop · blur <span class="only-l">7</span><span class="only-d">10</span></span></p>
-    </div>
-  </section>
-
-  <!-- ============ In motion ============ -->
-  <section id="motion" class="sec sec-wide" aria-labelledby="motion-title">
-    <h2 class="h2 center pad" id="motion-title">See it move.</h2>
-    <div class="cover" data-cover>
-      <button type="button" class="reel" aria-label="Clip: asking an AI assistant">
-        <span class="sc chat sc-ai" data-chat>
-          <span class="bub me" data-say>What’s on my Friday?</span>
-          <span class="bub ai" data-say>Three events: yoga at 08:00, deep work from 09:30 and dinner with Sam at 17:00. You’re free after 12:00.</span>
-          <span class="bub ok">Assistant added: Lunch · 13:00</span>
-        </span>
-        <span class="tag">AI assistant</span>
-      </button>
-      <button type="button" class="reel" aria-label="Clip: quick add">
-        <span class="sc qa lite sc-qa">
-          <span class="qbar"><svg class="i"><use href="#i-sparkle"/></svg><span class="typed"><span class="typed-t">dinner with Sam fri 7pm</span><span class="rail"></span></span></span>
-          <span class="qev"><b>Dinner with Sam</b><span>Friday, November 27 · 19:00–20:00</span></span>
-        </span>
-        <span class="tag dk">⌘K · Quick add</span>
-      </button>
-      <button type="button" class="reel" aria-label="Clip: changing the theme">
-        <span class="mini th-d"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></span>
-        <span class="mini th-l"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></span>
-        <span class="sunbtn"></span>
-        <span class="tag tag-mid">Theme</span>
-      </button>
-      <button type="button" class="reel" aria-label="Clip: focus mode">
-        <span class="sc focus lite sc-focus">
-          <span class="shotw"><picture><source media="(max-width: 700px)" srcset="assets/clips/focus-now-phone.jpg"><img src="assets/clips/focus-now.jpg" width="1148" height="560" alt="" loading="lazy" decoding="async"></picture></span>
-        </span>
-        <span class="tag dk">Focus</span>
-      </button>
-      <button type="button" class="reel" aria-label="Clip: encrypted sync">
-        <span class="sc syncs sc-sync">
-          <span class="pair">
-            <span class="side"><span class="dev lap"><i></i><i></i><i></i></span><span class="wire"></span></span>
-            <span class="lock"><svg class="i"><use href="#i-lock"/></svg></span>
-            <span class="side"><span class="wire"></span><span class="dev pho"><i></i><i></i><i></i></span></span>
-          </span>
-          <span class="enc"><b>End-to-end encrypted</b><span>Only your devices can read it.</span></span>
-        </span>
-        <span class="tag">Sync</span>
-      </button>
-      <button type="button" class="reel" aria-label="Clip: the sidebar">
-        <span class="sc sc-side">
-          <span class="wall">
-            <span class="wcol"><span class="wtrack"><img src="assets/clips/blocks-a.webp" width="496" height="2049" alt="" loading="lazy" decoding="async"><img src="assets/clips/blocks-a.webp" width="496" height="2049" alt="" loading="lazy" decoding="async"></span></span>
-            <span class="wcol wcol2"><span class="wtrack down"><img src="assets/clips/blocks-b.webp" width="496" height="2456" alt="" loading="lazy" decoding="async"><img src="assets/clips/blocks-b.webp" width="496" height="2456" alt="" loading="lazy" decoding="async"></span></span>
-          </span>
-        </span>
-        <span class="tag dk">Sidebar</span>
-      </button>
-      <button type="button" class="reel" aria-label="Clip: sounds">
-        <span class="sc sc-snd">
-          <span class="scroll"><img src="assets/clips/sounds-settings.webp" width="1128" height="1724" alt="" loading="lazy" decoding="async"></span>
-        </span>
-        <span class="tag">Sounds</span>
-      </button>
-      <button type="button" class="reel" aria-label="Clip: seven languages">
-        <span class="sc lite sc-lang" data-langs>
-          <b class="lang-w" data-lang-word>Today</b>
-          <span class="lang-l">English · Русский · Українська · Deutsch · Français · Español · Nederlands</span>
-        </span>
-        <span class="tag dk">Languages</span>
-      </button>
-    </div>
-    <div class="reel-info">
-      <h3 data-reel-title>Ask your assistant</h3>
-      <p class="lead" data-reel-text>Connect Claude or Cursor over MCP and ask about your day in plain words. It all runs on your computer.</p>
-      <div class="reel-nav">
-        <button type="button" class="round glass" data-reel-prev aria-label="Previous clip"><svg class="i" aria-hidden="true"><use href="#i-chev-l"/></svg></button>
-        <span class="dots" data-dots aria-hidden="true"><span class="dot on"></span><span class="dot"></span><span class="dot"></span><span class="dot"></span><span class="dot"></span><span class="dot"></span><span class="dot"></span><span class="dot"></span></span>
-        <button type="button" class="round glass" data-reel-next aria-label="Next clip"><svg class="i" aria-hidden="true"><use href="#i-chev-r"/></svg></button>
-      </div>
-    </div>
-  </section>
-
-  <!-- ============ Download ============ -->
-  <!-- Files come from the latest GitHub release (names fixed by .github/workflows/release.yml).
-       main.js marks the visitor's system and points the hero's button at its file. -->
-  <section id="download" class="sec" aria-labelledby="download-title">
-    <div class="wrap stack-l">
-      <div class="dl-head">
-        <span class="ic ic-big bob"><img class="l" src="assets/icon-192.png" alt="The Mono app icon" width="96" height="96"><img class="d" src="assets/icon-dark-192.png" alt="" width="96" height="96"></span>
-        <h2 class="h2" id="download-title">Get Mono.<br><span class="muted">Free, forever.</span></h2>
-      </div>
-      <div class="plats">
-        <article class="glass plat pmac" data-os="mac">
-          <span class="logo"><svg class="fill" role="img" aria-label="Apple"><use href="#i-apple"/></svg></span>
-          <span class="eyb on-phone-b">For your computer</span>
-          <h3>macOS<span class="yours">Your system</span></h3>
-          <p>macOS 11 or later · Apple silicon and Intel</p>
-          <a class="btn btn-p" data-dl href="https://github.com/pr1ludius/mono/releases/latest/download/Mono-macOS.dmg"><svg class="i" aria-hidden="true"><use href="#i-download"/></svg>Download for Mac</a>
-          <small>.dmg · or get the <a href="https://github.com/pr1ludius/mono/releases/latest/download/Mono-macOS.zip">.zip</a> · <a href="#faq-macos">first launch</a></small>
-        </article>
-        <article class="glass plat pwin" data-os="win">
-          <span class="logo"><svg class="fill" role="img" aria-label="Windows"><use href="#i-windows"/></svg></span>
-          <span class="eyb on-phone-b">For your computer</span>
-          <h3>Windows<span class="yours">Your system</span></h3>
-          <p>Windows 10 or 11 · 64-bit · no admin rights needed</p>
-          <a class="btn btn-p" data-dl href="https://github.com/pr1ludius/mono/releases/latest/download/Mono-Windows-Setup.exe"><svg class="i" aria-hidden="true"><use href="#i-download"/></svg>Download for Windows</a>
-          <small>installer · or the <a href="https://github.com/pr1ludius/mono/releases/latest/download/Mono-Windows.zip">portable .zip</a> · <a href="#faq-windows">first launch</a></small>
-        </article>
-        <article class="glass plat pweb" data-os="web">
-          <span class="logo"><svg class="i not-phone" aria-hidden="true"><use href="#i-globe"/></svg><svg class="i on-phone-b" aria-hidden="true"><use href="#i-phone"/></svg></span>
-          <h3><span class="not-phone">Web</span><span class="on-phone-i">On your phone</span><span class="yours"><span class="not-phone">Your device</span><span class="on-phone-i">You’re here</span></span></h3>
-          <p class="not-phone">iPhone, iPad, Android, Linux · installs like an app, works offline</p>
-          <p class="on-phone-b">There’s no app to download on a phone: Mono runs in your browser. Add it to your Home Screen and it works like an app, offline too.</p>
-          <a class="btn btn-g glass not-phone" href="web/">Open Mono</a>
-          <a class="btn btn-p on-phone-f" href="web/">Open Mono in your browser</a>
-          <small class="not-phone">nothing to install</small>
-          <small class="on-phone-b">then Share → Add to Home Screen</small>
-        </article>
-      </div>
-      <div class="facts">
-        <span class="glass fact">0 trackers</span>
-        <span class="glass fact">0 ads</span>
-        <span class="glass fact">0 accounts</span>
-        <a class="glass fact" href="https://github.com/pr1ludius/mono">Open source · GPL-3.0 →</a>
-      </div>
-    </div>
-  </section>
-
-  <!-- ============ Questions ============ -->
-  <section id="faq" class="sec" aria-labelledby="faq-title">
-    <div class="wrap wrap-narrow stack-l">
-      <h2 class="h2 center" id="faq-title">Good questions.</h2>
-      <div class="faq">
-        <details class="glass" id="faq-free">
-          <summary>Is Mono really free?<svg class="i" aria-hidden="true"><use href="#i-chev-d"/></svg></summary>
-          <div class="ans">
-            <p>Yes. No paid plans, no in-app purchases, no ads and no trial. Mono is free software under the GNU GPL, version 3 or later: you may use it, study it, change it and share it. The official version is always free on this website.</p>
-          </div>
-        </details>
-        <details class="glass" id="faq-data">
-          <summary>Where is my data stored?<svg class="i" aria-hidden="true"><use href="#i-chev-d"/></svg></summary>
-          <div class="ans">
-            <p>On your device. In the browser, it lives in the site’s local storage. In the Mac app, it’s a plain JSON file: <code>~/Library/Application Support/Mono/data.json</code>; on Windows, <code>%APPDATA%\Mono\data.json</code>. Your background photos and videos, and sounds of your own, are kept on the device too. Nothing is uploaded unless you turn on <a href="#faq-sync">sync</a> — and then only end-to-end encrypted, so the sync server can’t read it.</p>
-            <p>Mono doesn’t encrypt the data on your device, so protect it with a screen lock and disk encryption. Browsers sometimes clear site data on their own — make a backup now and then: <strong>Settings → Data → Backup</strong>.</p>
-          </div>
-        </details>
-        <details class="glass" id="faq-sync">
-          <summary>Does Mono sync between my devices?<svg class="i" aria-hidden="true"><use href="#i-chev-d"/></svg></summary>
-          <div class="ans">
-            <p>Yes, if you want: sync is optional and off by default. Turn it on in <strong>Settings → Data → Sync between devices</strong> and pair your other devices with a QR code or a link — no account needed. Your calendar is encrypted on the device before it leaves, so the sync server only keeps data it can’t read. Pair only your own devices: whoever has the code can read and change your calendar.</p>
-            <p>The sync server is a small open-source relay (<code>relay/</code> in the source code); if you prefer, run your own and enter its address in the same place. A synced copy is deleted automatically 180 days after your last device stops syncing.</p>
-          </div>
-        </details>
-        <details class="glass" id="faq-macos">
-          <summary>Why does macOS warn about an unidentified developer?<svg class="i" aria-hidden="true"><use href="#i-chev-d"/></svg></summary>
-          <div class="ans">
-            <p>To skip that warning, a Mac app has to be signed and notarized through Apple’s paid developer programme. Mono is a free, independent project and isn’t notarized, so macOS asks you to confirm the first time you open it. It doesn’t mean anything is wrong with the app — and you can always read the source or build it yourself. To open Mono:</p>
-            <ul>
-              <li><strong>macOS 15 or later:</strong> open Mono once and click <em>Done</em>. Then go to <em>System Settings → Privacy &amp; Security</em>, scroll down, click <em>Open Anyway</em> next to the message about Mono and confirm with your password.</li>
-              <li><strong>macOS 14 or earlier:</strong> in Finder, Control-click Mono in Applications, choose <em>Open</em>, then click <em>Open</em> again.</li>
-              <li><strong>If macOS says Mono “is damaged”:</strong> that’s the same check, worded differently. Run <code>xattr -dr com.apple.quarantine /Applications/Mono.app</code> in Terminal, then open it again.</li>
-            </ul>
-            <p>You only need to do this once. Download Mono only from this website.</p>
-          </div>
-        </details>
-        <details class="glass" id="faq-windows">
-          <summary>Why does Windows show a SmartScreen warning?<svg class="i" aria-hidden="true"><use href="#i-chev-d"/></svg></summary>
-          <div class="ans">
-            <p>SmartScreen warns about apps that aren’t signed with a paid code-signing certificate and that few people have downloaded yet. Mono isn’t signed for now. It doesn’t mean anything is wrong with the app — and you can always read the source or build it yourself. To install Mono:</p>
-            <ol>
-              <li>Open <em>Mono-Windows-Setup.exe</em>. If the browser asks, choose <em>Keep</em>.</li>
-              <li>If you see “Windows protected your PC”, click <em>More info</em>, then <em>Run anyway</em>.</li>
-              <li>The installer puts Mono in your Start menu. It needs no administrator rights, and you can remove it in <em>Settings → Apps</em>.</li>
-            </ol>
-            <p>Mono uses Microsoft Edge WebView2, which comes with Windows 11 and current Windows 10; if it’s missing, the installer gets it. Your calendar is kept in <code>%APPDATA%\Mono</code> and stays there if you uninstall.</p>
-          </div>
-        </details>
-        <details class="glass" id="faq-build">
-          <summary>How do I build Mono from source?<svg class="i" aria-hidden="true"><use href="#i-chev-d"/></svg></summary>
-          <div class="ans">
-            <p>Install Rust from <a href="https://rustup.rs" rel="noopener">rustup.rs</a>, then run in Terminal:</p>
-<pre tabindex="0" aria-label="Build commands"><code><span class="c"># 1. Get the code and the tools</span>
-git clone https://github.com/pr1ludius/mono mono &amp;&amp; cd mono
-rustup target add wasm32-unknown-unknown
-cargo install wasm-bindgen-cli --version 0.2.130
-
-<span class="c"># 2. Web version → dist/ (open http://localhost:8080)</span>
-./build.sh release
-python3 serve.py
-
-<span class="c"># 3. Mac app → dist-desktop/Mono.app</span>
-./build-desktop.sh
-
-<span class="c"># 3. Or, on Windows (with the Visual Studio C++ build tools) → target\desktop\mono.exe</span>
-cargo build --profile desktop --no-default-features --features desktop</code></pre>
-            <p>The <code>wasm-bindgen-cli</code> version must match the one in <code>Cargo.lock</code>. If you publish a modified version, give it its own name and icon — see the <a href="license.html">licence</a>.</p>
-          </div>
-        </details>
-      </div>
-    </div>
-  </section>
-</main>
-
-<footer class="sec foot-sec">
-  <div class="wrap foot">
-    <span class="brand brand-foot"><span class="ic ic-foot"><img class="l" src="assets/icon-192.png" alt="" width="26" height="26"><img class="d" src="assets/icon-dark-192.png" alt="" width="26" height="26"></span>Mono</span>
-    <span class="foot-copy">© 2026 Pr1ludius · GPL-3.0-or-later</span>
-    <nav class="foot-links" aria-label="Project and legal">
-      <a class="flink" href="https://github.com/pr1ludius/mono">Source code</a>
-      <a class="flink" href="https://github.com/pr1ludius/mono/releases/latest">All releases</a>
-      <a class="flink" href="privacy.html">Privacy</a>
-      <a class="flink" href="terms.html">Terms</a>
-      <a class="flink" href="aup.html">Acceptable use</a>
-      <a class="flink" href="license.html">License</a>
-      <a class="flink" href="mailto:hello@monocalendar.app">Contact</a>
-    </nav>
-  </div>
-  <p class="wrap foot-note">The Mono name and icon are reserved. Not affiliated with other projects called Mono. Apple and Windows marks belong to their owners and only show which system a download is for.</p>
-</footer>
-
 </body>
 </html>
