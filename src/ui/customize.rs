@@ -690,7 +690,7 @@ fn AccentRow(accent: String) -> Element {
 
 /// The Colour backdrop: preset gradients and one of your own.
 #[component]
-fn ColourRow(gradient: u8, custom: String) -> Element {
+pub(crate) fn ColourRow(gradient: u8, custom: String) -> Element {
     let app = use_app();
     let t = app.t();
     let own = crate::model::parse_hex(&custom).map(|(r, g, b)| format!("#{r:02x}{g:02x}{b:02x}")).unwrap_or_else(|| "#6e8bd8".into());
@@ -734,7 +734,7 @@ fn ColourRow(gradient: u8, custom: String) -> Element {
 
 /// Choose / replace / remove the background file of the active look.
 #[component]
-fn PhotoRow(look: usize, media: String) -> Element {
+pub(crate) fn PhotoRow(look: usize, media: String) -> Element {
     let app = use_app();
     let t = app.t();
     // Re-checked on every photo change (reading photo_rev subscribes to it).

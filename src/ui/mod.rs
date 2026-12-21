@@ -651,9 +651,6 @@ pub fn Root() -> Element {
             phone_qr::PhoneSheet {}
             subscribe_sheet::SubscribeSheet {}
             onboarding::Tour {}
-            onboarding::Onboarding {}
-            // Above the first-run setup: a phone that opens a pairing link joins first.
-            sync_sheet::JoinSheet {}
             // Round 15 — "Save as template…"
             templates_ui::SaveTemplateSheet {}
             // Round 19 — "What's new" after an update.
@@ -673,6 +670,12 @@ pub fn Root() -> Element {
                 }
             }
         }
+        // Round 45 — outside the app: on a computer the app shows as a small live copy of
+        // itself in the first run's window (style.css, html.ob-wide .app), which a setup inside it
+        // would shrink with it.
+        onboarding::Onboarding {}
+        // Above the first-run setup: a phone that opens a pairing link joins first.
+        sync_sheet::JoinSheet {}
         // Outside the app: the only thing on paper when printing.
         print::PrintView {}
     }

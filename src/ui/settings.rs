@@ -980,7 +980,7 @@ fn AppearanceTab() -> Element {
 
 /// The little window on a theme card.
 #[component]
-fn ThemeMini(cls: &'static str) -> Element {
+pub(crate) fn ThemeMini(cls: &'static str) -> Element {
     rsx! {
         div { class: "tp-layer {cls}",
             div { class: "tp-side" }

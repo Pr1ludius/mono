@@ -818,10 +818,15 @@ void main(){
     // (Round 43 — on every screen now: the first run can pick an effect (its last step), and
     // the card's backdrop blurs the app on a desktop too.)
     const ob = document.querySelector('.onboard');
+    // Round 45 — the first run on a computer (html.ob-wide, ui/onboarding.rs) is a dark stage
+    // with no panels of its own; on its look and effect steps it opens a window onto the app
+    // (html.ob-peek): then the app's own panels have their effect, seen through it (this layer
+    // is clipped to the window, style.css).
+    const obWide = !!ob && root.classList.contains('ob-wide'), obPeek = obWide && root.classList.contains('ob-peek');
     for (const el of document.querySelectorAll(SEL)) {
       // Round 24 — the sidebar slide's copies of a panel's look (ui/mod.rs, sbGhost) are not panels.
       if (el.closest('.sb-ghost-layer')) continue;
-      if (ob && !ob.contains(el)) continue;
+      if (obWide ? (obPeek ? ob.contains(el) : true) : (ob && !ob.contains(el))) continue;
       let op = 1, z = 0, depth = 0, hidden = false;
       for (let n = el; n && n !== document.body; n = n.parentElement) {
         const cs = getComputedStyle(n);
@@ -2466,7 +2471,8 @@ void main(){
 
   // ---- the loop ----
   const blocked = () => kind === 'off' || root.classList.contains('low-power') || !!(reduce && reduce.matches);
-  const resting = () => document.hidden || root.classList.contains('idle');
+  // (Round 45: and while the first run's dark stage covers the whole window, html.ob-cover.)
+  const resting = () => document.hidden || root.classList.contains('idle') || root.classList.contains('ob-cover');
   // (Round 44: snow's flakes in front and its garland count too.)
   const ambient = () => cfg.edges || cfg.back || (kind === 'snow' && (K.dens0 > 0 || cfg.garland));
   // Round 19 — the sidebar slides in or out (style.css, "sb-main-*"): the panels move on the

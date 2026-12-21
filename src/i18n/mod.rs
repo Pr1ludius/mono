@@ -1427,6 +1427,12 @@ pub struct Tr {
     /// First run: the living-effect step (none / water / smoke / storm).
     pub ob_fx_q: &'static str,
     pub ob_fx_hint: &'static str,
+    /// Round 45 — the first run in the Duet style: the look step, the greeting shown beside the
+    /// name step ({time}: a clock time), and the last words before the app.
+    pub ob_look_q: &'static str,
+    pub ob_look_hint: &'static str,
+    pub ob_note: &'static str,
+    pub ob_all_yours: &'static str,
     /// ⌘K with an empty field: how to write a line, (what to type, what it does). The last
     /// pair (a task) shows only while the to-do list is on. Every example must parse.
     pub pal_guide: [(&'static str, &'static str); 7],

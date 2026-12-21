@@ -1,5 +1,12 @@
-//! First run: a short setup (welcome + language, name, time) and then a five-slide tour that
-//! dims the app and points at the main features one by one.
+//! First run: a short setup (welcome + language, name, uses, time, look, effect) and then a
+//! five-slide tour that dims the app and points at the main features one by one.
+//!
+//! Round 45 — the setup in the Claude Duet manner, in Mono's own colours: always dark, a
+//! question in serif type whose words come up one by one, the answer beside it as a live
+//! picture (the greeting with your name, your calendars, your clock and week), and for the
+//! look and the effect a window that opens onto the app itself. One uneven hand-drawn line
+//! runs along the foot with a loop for every step and is drawn on as you go (OB_DUET_JS); at
+//! the end, "All yours." and the window opens over the whole app.
 
 use dioxus::prelude::*;
 use serde::Deserialize;
@@ -9,8 +16,42 @@ use crate::model::Lang;
 use crate::state::{use_app, App};
 use crate::ui::icons::{Icon, I};
 
-// Round 43 — a fifth step: a living effect, or none (the default).
-const STEPS: usize = 5;
+/// Round 45 — the steps, in order (Round 43 added the effect; Round 45 the look).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Step {
+    Welcome,
+    Name,
+    Uses,
+    Time,
+    Look,
+    Fx,
+}
+
+impl Step {
+    fn attr(self) -> &'static str {
+        match self {
+            Step::Welcome => "welcome",
+            Step::Name => "name",
+            Step::Uses => "uses",
+            Step::Time => "time",
+            Step::Look => "look",
+            Step::Fx => "fx",
+        }
+    }
+    /// The app itself is the picture: a window onto it (a computer), or the stage thins out
+    /// around the card (a phone).
+    fn peek(self) -> bool {
+        matches!(self, Step::Look | Step::Fx)
+    }
+    /// Asks for an answer that may be skipped.
+    fn skippable(self) -> bool {
+        matches!(self, Step::Name | Step::Uses)
+    }
+}
+
+fn steps() -> Vec<Step> {
+    vec![Step::Welcome, Step::Name, Step::Uses, Step::Time, Step::Look, Step::Fx]
+}
 
 /// The setup sheet shown until `settings.onboarded`.
 #[component]
@@ -26,22 +67,27 @@ pub fn Onboarding() -> Element {
 fn OnboardingBody() -> Element {
     let app = use_app();
     let t = app.t();
+    let all = steps();
+    let n = all.len();
     let mut step = use_signal(|| 0usize);
-    let cur = step();
+    let cur = step().min(n - 1);
+    let s = all[cur];
     // Round 19 — Continue needs an answer on the steps that ask for one (a name; at least one
     // use); only Skip goes on without one. Asked without an answer, the question shakes once
-    // and a short hint says what is missing (`need`, until the step changes). The language and
-    // the time step start with a valid choice, so Continue always works there.
+    // and a short hint says what is missing (`need`, until the step changes). The other steps
+    // start with a valid choice, so Continue always works there.
     let mut need = use_signal(|| false);
-    let answered = answered(&app.data.read(), t, cur);
+    // Round 45 — Start pressed: the last words, then the app (see `start`).
+    let mut leaving = use_signal(|| false);
+    let answered = answered(&app.data.read(), t, s);
     let mut go = move |to: usize| {
         need.set(false);
         step.set(to);
     };
     // Looks at the data as it is now (Enter can come right after the last letter typed).
     let mut next = move || {
-        if self::answered(&app.data.peek(), t, cur) {
-            if cur == 1 {
+        if self::answered(&app.data.peek(), t, s) {
+            if s == Step::Name {
                 // "  Anna " is greeted as "Anna".
                 let name = app.data.peek().settings.name.clone();
                 if name.trim() != name {
@@ -52,7 +98,7 @@ fn OnboardingBody() -> Element {
             go(cur + 1);
         } else {
             need.set(true);
-            nudge(if cur == 1 { ".onboard .ob-input" } else { ".onboard .ob-uses" });
+            nudge(if s == Step::Name { ".onboard .ob-input" } else { ".onboard .ob-uses" });
         }
     };
     let show_need = need() && !answered;
@@ -73,37 +119,224 @@ fn OnboardingBody() -> Element {
             u.tour = Some(0);
         });
     };
+    // Round 45 — "All yours." in the middle while the line is drawn to its end, then the window
+    // opens over the whole app (a computer) or the stage fades (a phone); then the tour. Reduced
+    // motion and Battery saver keep the words a moment, with nothing moving.
+    let mut start = move || {
+        if *leaving.peek() {
+            return;
+        }
+        leaving.set(true);
+        spawn(async move {
+            let calm = document::eval(
+                "return matchMedia('(prefers-reduced-motion: reduce)').matches || document.documentElement.classList.contains('low-power');",
+            )
+            .join::<bool>()
+            .await
+            .unwrap_or(false);
+            crate::platform::sleep_ms(if calm { 250 } else { 2050 }).await;
+            finish();
+        });
+    };
+    let step_of = t.step_of.replace("{n}", &(cur + 1).to_string()).replace("{m}", &n.to_string());
+    let cls = format!(
+        "onboard duet step-{}{}{}",
+        s.attr(),
+        if s.peek() { " peek" } else { "" },
+        if leaving() { " leaving" } else { "" }
+    );
     rsx! {
-        div { class: "onboard",
-            onmounted: move |_| { document::eval(OB_GLIDE_JS); },
+        div { class: "{cls}", "data-step": "{cur}", "data-steps": "{n}",
+            onmounted: move |_| {
+                document::eval(OB_GLIDE_JS);
+                document::eval(OB_DUET_JS);
+            },
+            // The dark around a window onto the app (a computer; OB_DUET_JS places it).
+            div { class: "ob-window", aria_hidden: "true" }
+            div { class: "ob-top", aria_hidden: "true",
+                crate::ui::brand::BrandMark { size: "ob-logo" }
+                span { class: "ob-brand", "Mono" }
+                span { class: "spacer" }
+                span { class: "ob-count", "{step_of}" }
+            }
+            // The line, with a loop for every step (its path is drawn by OB_DUET_JS).
+            svg { class: "ob-thread", "aria-hidden": "true",
+                path { class: "road" }
+                path { class: "ink" }
+                path { class: "probe" }
+            }
             div { class: "onboard-card glass", key: "{cur}",
-                div { class: "ob-dots",
-                    for i in 0..STEPS { span { class: if i == cur { "on" } else if i < cur { "done" } else { "" } } }
-                }
                 // Round 29 — the question in a box of its own: on a short screen (a phone, a
-                // phone on its side) it scrolls between the dots and the buttons (style.css,
-                // "Round 29"); elsewhere the box is not drawn (display: contents).
+                // phone on its side) it scrolls above the buttons (style.css, "Round 29");
+                // elsewhere the box is not drawn (display: contents).
                 div { class: "ob-body",
-                    match cur {
-                        0 => rsx! { Welcome {} },
-                        1 => rsx! { NameStep { need: show_need, on_next: move |_| next() } },
-                        2 => rsx! { UseStep { need: show_need } },
-                        3 => rsx! { TimeStep {} },
-                        _ => rsx! { FxStep {} },
+                    match s {
+                        Step::Welcome => rsx! { Welcome {} },
+                        Step::Name => rsx! { NameStep { need: show_need, on_next: move |_| next() } },
+                        Step::Uses => rsx! { UseStep { need: show_need } },
+                        Step::Time => rsx! { TimeStep {} },
+                        Step::Look => rsx! { LookStep {} },
+                        Step::Fx => rsx! { FxStep {} },
                     }
                 }
                 div { class: "ob-foot",
                     if cur > 0 {
-                        button { class: "ghost-btn", onclick: move |_| go(cur - 1), "{t.back}" }
+                        button { class: "ghost-btn ob-back", onclick: move |_| go(cur - 1), "{t.back}" }
                     }
                     span { class: "spacer" }
-                    if cur == 1 || cur == 2 {
+                    if s.skippable() {
                         button { class: "link-btn", onclick: move |_| go(cur + 1), "{t.skip}" }
                     }
-                    if cur + 1 < STEPS {
+                    if cur + 1 < n {
                         button { class: "primary-btn big", onclick: move |_| next(), "{t.continue_btn}" }
                     } else {
-                        button { class: "primary-btn big", onclick: move |_| finish(), "{t.start_btn}" }
+                        button { class: "primary-btn big", onclick: move |_| start(), "{t.start_btn}" }
+                    }
+                }
+            }
+            div { class: "ob-visual", key: "v{cur}", aria_hidden: "true",
+                match s {
+                    Step::Welcome => rsx! { MarkArt {} },
+                    Step::Name => rsx! { NoteArt {} },
+                    Step::Uses => rsx! { CalsArt {} },
+                    Step::Time => rsx! { ClockArt {} },
+                    Step::Look | Step::Fx => rsx! {},
+                }
+            }
+            if leaving() {
+                div { class: "ob-final", aria_live: "polite",
+                    h1 { Words { text: t.ob_all_yours.to_string() } }
+                }
+            }
+        }
+    }
+}
+
+/// Round 45 — a heading whose words come up one after another, out of a soft blur (style.css,
+/// "Round 45 — first run"); `--i` orders them.
+#[component]
+fn Words(text: String) -> Element {
+    let words: Vec<String> = text.split(' ').filter(|w| !w.is_empty()).map(str::to_string).collect();
+    let last = words.len().saturating_sub(1);
+    rsx! {
+        for (i, w) in words.into_iter().enumerate() {
+            span { class: "w", style: "--i: {i}", "{w}" }
+            if i < last { " " }
+        }
+    }
+}
+
+/// Round 45 — the welcome's picture: the line comes in, draws the page of the icon in one
+/// stroke and underlines it; the icon itself comes up inside it (OB_DUET_JS makes the stroke
+/// uneven, like a hand's).
+#[component]
+fn MarkArt() -> Element {
+    rsx! {
+        div { class: "ob-mark",
+            div { class: "ob-mark-glow" }
+            crate::ui::brand::BrandMark { size: "ob-mark-fill" }
+            svg { class: "ob-draw", view_box: "0 0 1024 1024",
+                path { class: "pen", "pathLength": "1", d: PEN }
+            }
+        }
+    }
+}
+
+/// The page of the icon (assets/icon/mark.svg) as one stroke: in from the lower left, round
+/// the sheet, along its turned corner, and out under it to the right.
+const PEN: &str = "M -430 1080 C -230 1060 40 1000 112 794 V 230 A 118 118 0 0 1 230 112 H 794 A 118 118 0 0 1 912 230 V 456 \
+     Q 720.5 450 531 531 Q 450 720.5 456 912 H 230 A 118 118 0 0 1 112 794 C 150 960 440 1030 820 1010";
+
+/// Round 45 — beside the name: how Mono will greet you, as a notification (it follows what is
+/// typed).
+#[component]
+fn NoteArt() -> Element {
+    use chrono::Timelike;
+    let app = use_app();
+    let t = app.t();
+    let now = *app.now.read();
+    let s = app.data.read().settings.clone();
+    let greet = match now.hour() {
+        5..=11 => t.greet_morning,
+        12..=17 => t.greet_afternoon,
+        18..=22 => t.greet_evening,
+        _ => t.greet_night,
+    };
+    let name = s.name.trim().to_string();
+    let title = if name.is_empty() { format!("{greet}.") } else { format!("{greet}, {name}.") };
+    let ten = now.date().and_hms_opt(10, 0, 0).unwrap_or(now);
+    let text = t.ob_note.replace("{time}", &crate::i18n::fmt_dt_time(ten, s.use_24h));
+    rsx! {
+        div { class: "ob-notes",
+            div { class: "ob-note ghost g2" }
+            div { class: "ob-note ghost g1" }
+            div { class: "ob-note main",
+                div { class: "ob-note-head",
+                    crate::ui::brand::BrandMark { size: "ob-note-ic" }
+                    span { class: "ob-note-app", "Mono" }
+                    span { class: "ob-note-now", "{t.now}" }
+                }
+                div { class: "ob-note-title", "{title}" }
+                div { class: "ob-note-text", "{text}" }
+            }
+        }
+    }
+}
+
+/// Round 45 — beside the uses: the calendars, as the sidebar will list them (a pick slides in).
+#[component]
+fn CalsArt() -> Element {
+    let app = use_app();
+    let t = app.t();
+    let lang = app.lang();
+    let cals: Vec<(crate::model::Id, String, String, crate::model::CalIcon)> = app
+        .data
+        .read()
+        .calendars
+        .iter()
+        .filter(|c| !c.other && !c.is_subscribed())
+        .take(9)
+        .map(|c| (c.id, crate::i18n::calendar_name(lang, c), c.class(), c.icon))
+        .collect();
+    rsx! {
+        div { class: "ob-cals",
+            div { class: "ob-cals-title", "{t.my_calendars}" }
+            for (id, name, cc, icon) in cals {
+                div { class: "ob-cal {cc}", key: "{id}",
+                    span { class: "ob-cal-dot" }
+                    Icon { i: crate::ui::icons::cal_icon(icon), size: 15.0 }
+                    span { class: "ob-cal-name", "{name}" }
+                }
+            }
+        }
+    }
+}
+
+/// Round 45 — beside the time: the clock in the zone picked, and this week from the day it
+/// starts on.
+#[component]
+fn ClockArt() -> Element {
+    use chrono::{Datelike, Duration};
+    let app = use_app();
+    let lang = app.lang();
+    let now = *app.now.read();
+    let s = app.data.read().settings.clone();
+    let time = crate::i18n::fmt_dt_time(now, s.use_24h);
+    let zone = s.time_zone.clone().or_else(crate::platform::system_time_zone).unwrap_or_default();
+    let place = if zone.is_empty() { String::new() } else { format!("{} · {}", crate::ui::settings::city_of(&zone), crate::platform::utc_offset(&zone)) };
+    let today = now.date();
+    let back = if s.week_starts_monday { today.weekday().num_days_from_monday() } else { today.weekday().num_days_from_sunday() };
+    let first = today - Duration::days(back as i64);
+    let days: Vec<chrono::NaiveDate> = (0..7).map(|i| first + Duration::days(i)).collect();
+    rsx! {
+        div { class: "ob-clock",
+            div { class: "ob-clock-time", "{time}" }
+            div { class: "ob-clock-zone", "{place}" }
+            div { class: "ob-week",
+                for d in days {
+                    div { class: if d == today { "ob-day on" } else { "ob-day" }, key: "{d}",
+                        span { class: "ob-wd", "{crate::i18n::wd_short(lang, d.weekday())}" }
+                        span { class: "ob-dn", "{d.day()}" }
                     }
                 }
             }
@@ -207,6 +440,150 @@ const OB_GLIDE_JS: &str = r#"(() => {
   check();
 })();"#;
 
+/// Round 45 — the first run's line and window (style.css, "Round 45 — first run").
+/// - The line along the foot: a loop for every step, at an uneven hand's pace, drawn on up to
+///   the step's loop (its dash eases there); built again for a new size. To its end at Start.
+/// - The welcome's pen (`.ob-draw .pen`): the icon's outline made uneven, as drawn by hand.
+/// - On a computer the stage is the dark around `.ob-window`, and the app behind it is a small
+///   live copy of itself where the picture goes (`--obs`, `--obx`, `--oby`; style.css). The
+///   window is shut to a point on the steps that show a picture of their own (html.ob-cover: the
+///   effects rest under it, see effects.js), open onto that copy on the look and the effect
+///   (html.ob-peek: the effects' top layer is clipped to the window, `--obw`), and at Start it
+///   opens over the whole window while the app grows back to its size.
+/// Reduced motion and Battery saver: everything where it ends, at once.
+const OB_DUET_JS: &str = r#"(() => {
+  const ob = document.querySelector('.onboard.duet');
+  if (!ob || ob.__duet) return;
+  ob.__duet = true;
+  const root = document.documentElement;
+  const still = () => root.classList.contains('low-power') || matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const wideQ = matchMedia('(min-width: 900px) and (min-height: 560px)');
+  const svg = ob.querySelector('.ob-thread'), road = svg.querySelector('.road'), ink = svg.querySelector('.ink'), probe = svg.querySelector('.probe');
+  const win = ob.querySelector('.ob-window');
+  const hash = (i) => { const x = Math.sin(i * 127.1 + 311.7) * 43758.5453; return x - Math.floor(x); };
+  const noise = (x, k) => { const i = Math.floor(x), f = x - i, u = f * f * (3 - 2 * f); return (hash(i + k * 57) * (1 - u) + hash(i + 1 + k * 57) * u) * 2 - 1; };
+  // Through the points as cubic Béziers (Catmull-Rom): the segments after the first point.
+  const segs = (p) => { const o = []; for (let i = 0; i < p.length - 1; i++) { const a = p[i - 1] || p[i], b = p[i], c = p[i + 1], d = p[i + 2] || c; o.push('C' + [b[0] + (c[0] - a[0]) / 6, b[1] + (c[1] - a[1]) / 6, c[0] - (d[0] - b[0]) / 6, c[1] - (d[1] - b[1]) / 6, c[0], c[1]].map((v) => v.toFixed(1)).join(' ')); } return o; };
+  const path = (p, s, k) => 'M' + p[0][0].toFixed(1) + ' ' + p[0][1].toFixed(1) + s.slice(0, k).join('');
+  let L = 0, ends = [], built = '';
+  const build = () => {
+    const r = svg.getBoundingClientRect(), W = Math.round(r.width), H = Math.round(r.height), n = +ob.dataset.steps || 1;
+    const key = W + 'x' + H + 'x' + n;
+    if (!W || !H || key === built) return false;
+    built = key;
+    svg.setAttribute('viewBox', '0 0 ' + W + ' ' + H);
+    const y0 = H * 0.68, rr = Math.min(H * 0.3, 12.5);
+    const wave = (x) => y0 + 2.6 * noise(x / 95, 1) + 1.1 * noise(x / 33, 2);
+    const kx = [...Array(n)].map((_, i) => W * (n < 2 ? 0.5 : 0.07 + 0.86 * i / (n - 1)));
+    const p = [], at = [];
+    let x = -14;
+    p.push([x, wave(x)]);
+    for (let k = 0; k < n; k++) {
+      for (x += 24; x < kx[k] - 8; x += 24) p.push([x, wave(x)]);
+      const r0 = rr * (0.72 + 0.5 * hash(k + 3)), dr = r0 * (0.8 + 0.45 * hash(k + 11)), yb = wave(kx[k]);
+      for (let j = 1; j <= 12; j++) { const f = j / 12, a = f * Math.PI * 2; p.push([kx[k] + r0 * 0.92 * Math.sin(a) + dr * f, yb - r0 + r0 * Math.cos(a) + 0.7 * noise(j + k * 13, 3)]); }
+      at.push(p.length - 1);
+      x = kx[k] + dr;
+    }
+    for (x += 24; x < W + 14; x += 24) p.push([x, wave(x)]);
+    p.push([W + 14, wave(W + 14)]);
+    const s = segs(p), d = path(p, s, s.length);
+    road.setAttribute('d', d);
+    ink.setAttribute('d', d);
+    L = ink.getTotalLength();
+    ends = at.map((i) => { probe.setAttribute('d', path(p, s, i)); return probe.getTotalLength(); });
+    probe.removeAttribute('d');
+    ink.style.strokeDasharray = L + ' ' + (L + 4);
+    return true;
+  };
+  const drawTo = (len, now) => {
+    if (now || still()) { ink.style.transition = 'none'; ink.style.strokeDashoffset = String(L - len); void ink.getBoundingClientRect(); ink.style.transition = ''; }
+    else ink.style.strokeDashoffset = String(L - len);
+  };
+  // The welcome's pen: the outline sampled every 9 units and moved off it by a slow wobble.
+  const shake = () => {
+    const pen = ob.querySelector('.ob-draw .pen');
+    if (!pen || pen.__shaken) return;
+    pen.__shaken = true;
+    const T = pen.getTotalLength(), N = Math.round(T / 9), pts = [];
+    for (let i = 0; i <= N; i++) {
+      const l = T * i / N, a = pen.getPointAtLength(l), b = pen.getPointAtLength(Math.min(T, l + 2)), c = pen.getPointAtLength(Math.max(0, l - 2));
+      let nx = -(b.y - c.y), ny = b.x - c.x; const m = Math.hypot(nx, ny) || 1; nx /= m; ny /= m;
+      const w = 7.5 * noise(i / 9, 4) + 2.5 * noise(i / 3.2, 5);
+      pts.push([a.x + nx * w, a.y + ny * w]);
+    }
+    pen.setAttribute('d', path(pts, segs(pts), pts.length));
+  };
+  let opened = false, gone = false;
+  const place = (now) => {
+    const wide = wideQ.matches;
+    // (At Start the window shuts first, so the last words stand on the dark; then it opens.)
+    const peek = wide && (opened || (ob.classList.contains('peek') && !ob.classList.contains('leaving')));
+    root.classList.toggle('ob-wide', wide);
+    root.classList.toggle('ob-peek', peek);
+    root.classList.toggle('ob-cover', wide && !peek);
+    if (!wide) { ['--obw', '--obs', '--obx', '--oby'].forEach((p) => root.style.removeProperty(p)); return; }
+    // The app, a small live copy of itself fitted in the picture's place (style.css,
+    // html.ob-wide .app); the window is its size there, or shut to its middle.
+    const vw = innerWidth, vh = innerHeight, v = ob.querySelector('.ob-visual');
+    const r = v ? v.getBoundingClientRect() : { left: vw * 0.45, top: vh * 0.15, width: vw * 0.5, height: vh * 0.7 };
+    const k = Math.min(r.width / vw, r.height / vh), mw = vw * k, mh = vh * k, mx = r.left + (r.width - mw) / 2, my = r.top + (r.height - mh) / 2;
+    let x = mx + mw / 2, y = my + mh / 2, w = 0, h = 0, rr = 20;
+    if (opened) { x = 0; y = 0; w = vw; h = vh; rr = 0; }
+    else if (peek) { x = mx; y = my; w = mw; h = mh; }
+    if (now) root.classList.add('ob-now');
+    root.style.setProperty('--obs', opened ? 1 : k);
+    root.style.setProperty('--obx', (opened ? 0 : mx) + 'px');
+    root.style.setProperty('--oby', (opened ? 0 : my) + 'px');
+    win.style.left = x + 'px'; win.style.top = y + 'px'; win.style.width = w + 'px'; win.style.height = h + 'px'; win.style.borderRadius = rr + 'px';
+    root.style.setProperty('--obw', 'inset(' + y + 'px ' + (vw - x - w) + 'px ' + (vh - y - h) + 'px ' + x + 'px round ' + rr + 'px)');
+    if (now) { void win.offsetWidth; requestAnimationFrame(() => root.classList.remove('ob-now')); }
+  };
+  let shown = -1, leaving = false;
+  const sync = () => {
+    if (gone) return;
+    shake();
+    const st = +ob.dataset.step || 0;
+    if (ob.classList.contains('leaving')) {
+      if (!leaving) {
+        leaving = true;
+        drawTo(L);
+        setTimeout(() => { opened = true; place(); }, still() ? 0 : 1100);
+      }
+    } else if (st !== shown) {
+      const first = shown < 0;
+      shown = st;
+      if (first) { drawTo(0, true); setTimeout(() => drawTo(ends[+ob.dataset.step || 0] || 0), still() ? 0 : 1100); }
+      else drawTo(ends[st] || 0);
+    }
+    place();
+  };
+  let raf = 0;
+  const onResize = () => {
+    cancelAnimationFrame(raf);
+    raf = requestAnimationFrame(() => {
+      if (gone) return;
+      if (build()) drawTo(leaving ? L : (ends[shown] || 0), true);
+      place(true);
+    });
+  };
+  const mo = new MutationObserver(sync);
+  const bye = new MutationObserver(() => {
+    if (ob.isConnected) return;
+    gone = true;
+    mo.disconnect(); bye.disconnect();
+    removeEventListener('resize', onResize);
+    root.classList.remove('ob-wide', 'ob-peek', 'ob-cover', 'ob-now');
+    ['--obw', '--obs', '--obx', '--oby'].forEach((p) => root.style.removeProperty(p));
+  });
+  build();
+  place(true);
+  sync();
+  mo.observe(ob, { attributes: true, attributeFilter: ['class', 'data-step'], childList: true });
+  if (ob.parentNode) bye.observe(ob.parentNode, { childList: true });
+  addEventListener('resize', onResize);
+})();"#;
+
 /// Round 19 — a question asked without an answer shakes once (short, sideways; reduced
 /// motion and battery saver keep only the red outline and the hint) and the name field gets
 /// the focus back. The Web Animations API rather than a class: the re-render that adds the
@@ -224,10 +601,10 @@ fn nudge(sel: &str) {
 }
 
 /// Round 19 — has the step's question an answer (Continue may go on)?
-fn answered(d: &crate::model::Data, t: &'static crate::i18n::Tr, step: usize) -> bool {
+fn answered(d: &crate::model::Data, t: &'static crate::i18n::Tr, step: Step) -> bool {
     match step {
-        1 => !d.settings.name.trim().is_empty(),
-        2 => use_options(t).iter().any(|(n, _)| d.calendars.iter().any(|c| c.name == *n)),
+        Step::Name => !d.settings.name.trim().is_empty(),
+        Step::Uses => use_options(t).iter().any(|(n, _)| d.calendars.iter().any(|c| c.name == *n)),
         _ => true,
     }
 }
@@ -251,9 +628,10 @@ fn Welcome() -> Element {
     let lang = app.lang();
     rsx! {
         div { class: "ob-hero",
-            crate::ui::brand::BrandMark { size: "big" }
-            h1 { "{t.ob_welcome}" }
-            p { "{t.ob_tagline}" }
+            // (A phone has no room beside the question: the icon stands above it there.)
+            crate::ui::brand::BrandMark { size: "big ob-phone-mark" }
+            h1 { Words { text: t.ob_welcome.to_string() } }
+            p { class: "ob-lead", "{t.ob_tagline}" }
             div { class: "ob-chips",
                 span { class: "ob-chip", Icon { i: I::Code, size: 13.0 } "{t.ob_open}" }
                 span { class: "ob-chip", Icon { i: I::Eye, size: 13.0 } "{t.ob_private}" }
@@ -282,9 +660,8 @@ fn NameStep(need: bool, on_next: EventHandler<()>) -> Element {
     let name = app.data.read().settings.name.clone();
     rsx! {
         div { class: "ob-q",
-            span { class: "ob-q-ic t-blue", Icon { i: I::People, size: 20.0 } }
-            h2 { "{t.ob_name_q}" }
-            p { "{t.ob_name_hint}" }
+            h2 { Words { text: t.ob_name_q.to_string() } }
+            p { class: "ob-lead", "{t.ob_name_hint}" }
             input {
                 class: if need { "ob-input need" } else { "ob-input" },
                 r#type: "text",
@@ -333,9 +710,8 @@ fn UseStep(need: bool) -> Element {
     let have: Vec<(crate::model::Id, String)> = app.data.read().calendars.iter().map(|c| (c.id, c.name.clone())).collect();
     rsx! {
         div { class: "ob-q",
-            span { class: "ob-q-ic t-orange", Icon { i: I::Calendar, size: 20.0 } }
-            h2 { "{t.ob_use_q}" }
-            p { "{t.ob_use_hint}" }
+            h2 { Words { text: t.ob_use_q.to_string() } }
+            p { class: "ob-lead", "{t.ob_use_hint}" }
         }
         div { class: if need { "ob-uses need" } else { "ob-uses" },
             for (name, icon) in options {
@@ -381,9 +757,8 @@ fn FxStep() -> Element {
     });
     rsx! {
         div { class: "ob-q",
-            span { class: "ob-q-ic t-purple", Icon { i: I::Wand, size: 20.0 } }
-            h2 { "{t.ob_fx_q}" }
-            p { "{t.ob_fx_hint}" }
+            h2 { Words { text: t.ob_fx_q.to_string() } }
+            p { class: "ob-lead", "{t.ob_fx_hint}" }
         }
         div { class: "fx-cards ob-fx", role: "radiogroup", aria_label: "{t.fx_tab}",
             for (x, name) in cards {
@@ -405,6 +780,76 @@ fn FxStep() -> Element {
     }
 }
 
+/// Round 45 — "Make it yours": light, dark or with the system, and what is behind the glass
+/// (the glow, a colour, your own photo or video). The app shows it at once, through the window.
+#[component]
+fn LookStep() -> Element {
+    use crate::model::{Backdrop, Theme};
+    let app = use_app();
+    let t = app.t();
+    let theme = app.data.read().settings.theme;
+    let active = app.data.read().settings.look.min(2);
+    let look = app.data.read().settings.active_look();
+    let bd = look.backdrop;
+    let themes = [(Theme::System, t.theme_system, "system"), (Theme::Light, t.theme_light, "light"), (Theme::Dark, t.theme_dark, "dark")];
+    let bds = [(Backdrop::Glow, t.bd_glow, "glow"), (Backdrop::Colour, t.color, "colour"), (Backdrop::Photo, t.bd_photo, "photo")];
+    // (Plain counts as the glow here: both are "nothing of your own yet".)
+    let shown = if bd == Backdrop::Plain { Backdrop::Glow } else { bd };
+    rsx! {
+        div { class: "ob-q",
+            h2 { Words { text: t.ob_look_q.to_string() } }
+            p { class: "ob-lead", "{t.ob_look_hint}" }
+        }
+        div { class: "theme-cards ob-themes", role: "radiogroup", aria_label: "{t.theme}",
+            for (th, label, cls) in themes {
+                button {
+                    key: "{cls}",
+                    class: if th == theme { "theme-card on" } else { "theme-card" },
+                    role: "radio",
+                    aria_checked: "{th == theme}",
+                    onclick: move |e: MouseEvent| {
+                        let p = e.client_coordinates();
+                        app.set_theme(th, Some((p.x, p.y)));
+                    },
+                    div { class: "theme-prev {cls}",
+                        if cls == "system" {
+                            crate::ui::settings::ThemeMini { cls: "light" }
+                            crate::ui::settings::ThemeMini { cls: "dark" }
+                            span { class: "tp-seam" }
+                        } else {
+                            crate::ui::settings::ThemeMini { cls }
+                        }
+                    }
+                    span { class: "theme-name", "{label}" }
+                }
+            }
+        }
+        div { class: "ob-bds", role: "radiogroup", aria_label: "{t.backdrop}",
+            for (b, label, cls) in bds {
+                button {
+                    key: "{cls}",
+                    class: if b == shown { "ob-bd on" } else { "ob-bd" },
+                    role: "radio",
+                    aria_checked: "{b == shown}",
+                    onclick: move |_| crate::ui::customize::edit_look(app, move |l| l.backdrop = b),
+                    span { class: "ob-bd-sw {cls}" }
+                    span { "{label}" }
+                }
+            }
+        }
+        if bd == Backdrop::Colour {
+            div { class: "set-card",
+                crate::ui::customize::ColourRow { gradient: look.gradient, custom: look.custom.clone() }
+            }
+        }
+        if bd == Backdrop::Photo {
+            div { class: "set-card",
+                crate::ui::customize::PhotoRow { look: active, media: look.media.clone() }
+            }
+        }
+    }
+}
+
 #[component]
 fn TimeStep() -> Element {
     let app = use_app();
@@ -418,9 +863,8 @@ fn TimeStep() -> Element {
     let tz_text = tz_label(app, false, false);
     rsx! {
         div { class: "ob-q",
-            span { class: "ob-q-ic t-red", Icon { i: I::Clock, size: 20.0 } }
-            h2 { "{t.ob_time_q}" }
-            p { "{t.ob_time_hint}" }
+            h2 { Words { text: t.ob_time_q.to_string() } }
+            p { class: "ob-lead", "{t.ob_time_hint}" }
         }
         div { class: "set-card",
             div { class: "srow",
@@ -794,15 +1238,33 @@ mod tests {
             let t = &crate::i18n::locale(lang).tr;
             let mut d = Data::default();
             d.calendars.retain(|c| super::use_options(t).iter().all(|(n, _)| c.name != *n));
-            assert!(super::answered(&d, t, 0) && super::answered(&d, t, 3));
+            use super::Step;
+            for s in [Step::Welcome, Step::Time, Step::Look, Step::Fx] {
+                assert!(super::answered(&d, t, s), "{s:?}");
+            }
             d.settings.name = "   ".into();
-            assert!(!super::answered(&d, t, 1));
+            assert!(!super::answered(&d, t, Step::Name));
             d.settings.name = " Anna ".into();
-            assert!(super::answered(&d, t, 1));
-            assert!(!super::answered(&d, t, 2));
+            assert!(super::answered(&d, t, Step::Name));
+            assert!(!super::answered(&d, t, Step::Uses));
             d.calendars.push(Calendar { id: 999, name: t.use_sport.to_string(), ..Default::default() });
-            assert!(super::answered(&d, t, 2));
+            assert!(super::answered(&d, t, Step::Uses));
         }
+    }
+
+    /// Round 45 — the steps: the welcome first, the look and the effect (the window onto the
+    /// app) last, only the name and the uses skippable.
+    #[test]
+    fn steps_in_order() {
+        use super::{steps, Step};
+        let all = steps();
+        assert_eq!(all.first(), Some(&Step::Welcome));
+        assert!(all.iter().rev().take(2).all(|s| s.peek()));
+        assert_eq!(all.iter().filter(|s| s.peek()).count(), 2);
+        assert_eq!(all.iter().filter(|s| s.skippable()).copied().collect::<Vec<_>>(), vec![Step::Name, Step::Uses]);
+        let mut names: Vec<&str> = all.iter().map(|s| s.attr()).collect();
+        names.dedup();
+        assert_eq!(names.len(), all.len());
     }
 
     /// Round 29 — the tour's card keeps clear of a phone's notch / Dynamic Island (the app's

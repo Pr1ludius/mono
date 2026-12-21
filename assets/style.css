@@ -7687,3 +7687,338 @@ html.rz-nw, html.rz-nw * { cursor: nwse-resize !important; }
 html.rz-ne, html.rz-ne * { cursor: nesw-resize !important; }
 /* The Today widget's ✕, in the top-right corner of its card. */
 .w-close { position: absolute; top: 8px; right: 8px; z-index: 3; width: 34px; height: 28px; }
+
+/* ==========================================================================
+   Round 45 — first run, in the Claude Duet manner (ui/onboarding.rs)
+   Always dark, in Mono's own colours (black, paper, Mono blue): a serif question whose
+   words come up one by one out of a soft blur, a quiet lead, the answers below; beside them
+   a live picture of the answer; for the look and the effect a window onto the app itself.
+   One uneven line along the foot, a loop for every step. Rings of 1 px instead of borders,
+   one primary (paper) button, long soft ease-outs. Nothing moves once a step has come up.
+   ========================================================================== */
+.onboard.duet {
+  --ob-bg: #0B0B0D;
+  --ob-tx: #EEF0F4;
+  --ob-tx2: rgba(238, 240, 244, .66);
+  --ob-tx3: rgba(238, 240, 244, .44);
+  --ob-s1: rgba(238, 240, 244, .045);
+  --ob-s2: rgba(238, 240, 244, .075);
+  --ob-ring: rgba(238, 240, 244, .085);
+  --ob-blue: #4C9BFF;
+  --ob-serif: "New York", ui-serif, "Iowan Old Style", "Palatino Linotype", Palatino, Georgia, serif;
+  --ob-eo: cubic-bezier(.23, 1, .32, 1);
+  /* The app's own components inside (time zone rows, colours, the effects' cards) dark too,
+     whatever the app's theme is. */
+  --ink: 255, 255, 255;
+  --fg-rgb: 238, 240, 244;
+  --fg: #EEF0F4;
+  --fg-2: rgba(238, 240, 244, .68);
+  --fg-3: rgba(238, 240, 244, .46);
+  --fg-4: rgba(238, 240, 244, .28);
+  --bg: #0B0B0D;
+  --primary: #4C9BFF;
+  --on-primary: #fff;
+  --line: rgba(255, 255, 255, .075);
+  --line-2: rgba(255, 255, 255, .12);
+  --glass-border: rgba(255, 255, 255, .08);
+  --glass-hi: rgba(255, 255, 255, .10);
+  color-scheme: dark;
+  color: var(--ob-tx);
+  -webkit-font-smoothing: antialiased;
+  background: var(--ob-bg);
+  -webkit-backdrop-filter: none; backdrop-filter: none;
+  padding-bottom: calc(max(16px, env(safe-area-inset-bottom, 0px)) + 30px);
+  transition: background-color .6s var(--ob-eo);
+  /* (No fade of its own: the app must not show through first; its parts come up instead.) */
+  animation: none;
+}
+/* A phone, a narrow or short window: on the look and the effect the stage thins out round the
+   card, and the app shows through it (the card is a dark sheet, its effects drawn round it). */
+.onboard.duet.peek { background: rgba(11, 11, 13, .42); }
+.onboard.duet .ob-window, .onboard.duet .ob-top, .onboard.duet > .ob-visual { display: none; }
+.onboard.duet > .onboard-card {
+  --glass-tint: rgba(17, 17, 20, .9);
+  position: relative; z-index: 1;
+  border-radius: 28px;
+  box-shadow: inset 0 0 0 1px var(--ob-ring), 0 30px 80px -30px rgba(0, 0, 0, .8);
+  border: 0;
+}
+.onboard.duet > .onboard-card::before { display: none; }
+
+/* --- the words --- */
+.onboard.duet :is(.ob-hero, .ob-q) { align-items: flex-start; text-align: left; gap: 12px; }
+.onboard.duet :is(.ob-hero h1, .ob-q h2) {
+  margin: 0;
+  font-family: var(--ob-serif); font-weight: 500;
+  letter-spacing: -.012em; line-height: 1.1;
+  text-wrap: balance;
+  color: var(--ob-tx);
+}
+.onboard.duet .ob-hero h1 { font-size: calc(clamp(34px, 3.5vw, 54px) * var(--ts, 1)); }
+.onboard.duet .ob-q h2 { font-size: calc(clamp(29px, 2.75vw, 42px) * var(--ts, 1)); }
+.onboard.duet :is(h1, h2) .w { display: inline-block; animation: ob-word .75s var(--ob-eo) both; animation-delay: calc(110ms + var(--i) * 55ms); }
+@keyframes ob-word { from { opacity: 0; filter: blur(7px); transform: translateY(.2em); } }
+.onboard.duet .ob-lead {
+  margin: 0; max-width: 440px;
+  font-size: calc(16px * var(--ts, 1)); line-height: 1.55; color: var(--ob-tx2);
+  animation: ob-rise .8s var(--ob-eo) .36s both;
+}
+@keyframes ob-rise { from { opacity: 0; transform: translateY(10px); } }
+.onboard.duet .ob-body > :not(.ob-q, .ob-hero),
+.onboard.duet .ob-q > :not(h2, .ob-lead) { animation: ob-rise .8s var(--ob-eo) .5s both; }
+.onboard.duet .ob-body > :nth-child(3) { animation-delay: .58s; }
+.onboard.duet .ob-body > :nth-child(n+4) { animation-delay: .66s; }
+.onboard.duet .ob-chips { justify-content: flex-start; gap: 6px 18px; margin-top: 2px; animation: ob-rise .8s var(--ob-eo) .44s both; }
+.onboard.duet .ob-chip { height: auto; padding: 0; gap: 7px; background: none; color: var(--ob-tx3); font-weight: 500; font-size: calc(13px * var(--ts, 1)); }
+.onboard.duet .ob-chip .icon { color: var(--ob-tx3); }
+.onboard.duet .brand-mark.ob-phone-mark { width: 60px; height: 60px; margin: 0 0 6px; box-shadow: 0 10px 30px rgba(0, 0, 0, .5), 0 0 0 1px rgba(255, 255, 255, .06); animation: ob-word .9s var(--ob-eo) both; }
+
+/* --- the answers --- */
+.onboard.duet .ob-langs { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.onboard.duet .lang-opt { height: 46px; padding: 0 14px; border-radius: 15px; background: var(--ob-s1); box-shadow: inset 0 0 0 1px var(--ob-ring); color: var(--ob-tx2); font-size: calc(14px * var(--ts, 1)); }
+.onboard.duet .lang-opt:hover { background: var(--ob-s2); color: var(--ob-tx); }
+.onboard.duet .lang-opt.on { background: rgba(76, 155, 255, .11); box-shadow: inset 0 0 0 1.5px var(--ob-blue); color: var(--ob-tx); }
+.onboard.duet .lang-opt.on .lang-code { color: var(--ob-blue); }
+.onboard.duet .ob-input {
+  width: 100%; height: 56px; margin-top: 14px; padding: 0 18px;
+  border-radius: 17px; text-align: left;
+  font-size: calc(18px * var(--ts, 1)); color: var(--ob-tx); caret-color: var(--ob-blue);
+  background: var(--ob-s1); box-shadow: inset 0 0 0 1px rgba(238, 240, 244, .11);
+  transition: box-shadow .25s var(--ob-eo);
+}
+.onboard.duet .ob-input::placeholder { color: var(--ob-tx3); }
+.onboard.duet .ob-input:focus { box-shadow: inset 0 0 0 1.5px var(--ob-blue), 0 0 0 5px rgba(76, 155, 255, .14); }
+.onboard.duet .ob-input.need, .onboard.duet .ob-input.need:focus { box-shadow: inset 0 0 0 1.5px rgba(255, 69, 58, .8), 0 0 0 5px rgba(255, 69, 58, .12); }
+.onboard.duet .ob-need-hint { color: #FF6961; }
+.onboard.duet .ob-uses { gap: 10px; }
+.onboard.duet .ob-use {
+  align-items: flex-start; gap: 14px; padding: 14px 14px 13px;
+  border-radius: 18px; text-align: left;
+  font-size: calc(14px * var(--ts, 1)); font-weight: 500; color: var(--ob-tx2);
+  background: var(--ob-s1); box-shadow: inset 0 0 0 1px var(--ob-ring);
+}
+.onboard.duet .ob-use:hover { background: var(--ob-s2); color: var(--ob-tx); }
+.onboard.duet .ob-use-ic { width: 34px; height: 34px; border-radius: 11px; background: var(--ob-s2); color: var(--ob-tx2); }
+.onboard.duet .ob-use.on { background: rgba(76, 155, 255, .10); box-shadow: inset 0 0 0 1.5px var(--ob-blue); color: var(--ob-tx); }
+.onboard.duet .ob-use.on .ob-use-ic { background: var(--ob-blue); color: #fff; }
+.onboard.duet .ob-use-check { top: 12px; right: 12px; background: var(--ob-blue); color: #fff; }
+.onboard.duet .ob-uses.need .ob-use { box-shadow: inset 0 0 0 1px rgba(255, 69, 58, .45); }
+.onboard.duet .set-card { background: var(--ob-s1); box-shadow: inset 0 0 0 1px var(--ob-ring); border: 0; border-radius: 20px; }
+.onboard.duet .set-card .srow + .srow, .onboard.duet .set-card .fold + .srow { border-top-color: var(--ob-ring); }
+.onboard.duet .segmented { background: var(--ob-s2); }
+.onboard.duet .seg-pill { background: rgba(238, 240, 244, .16); box-shadow: none; }
+.onboard.duet .seg.active { color: var(--ob-tx); }
+.onboard.duet .tz-btn { background: var(--ob-s2); color: var(--ob-tx); }
+.onboard.duet .tz-search { background: var(--ob-s2); color: var(--ob-tx); }
+.onboard.duet .tz-item:hover { background: var(--ob-s2); }
+.onboard.duet .tz-item.on { color: var(--ob-blue); }
+.onboard.duet .ob-themes { gap: 12px; padding-top: 4px; }
+.onboard.duet .ob-themes .theme-prev { box-shadow: 0 0 0 1px var(--ob-ring); }
+.onboard.duet .ob-themes .theme-card.on .theme-prev { box-shadow: 0 0 0 2px var(--ob-bg), 0 0 0 3.5px var(--ob-blue); }
+.onboard.duet .ob-themes .theme-name { color: var(--ob-tx3); font-size: calc(13px * var(--ts, 1)); }
+.onboard.duet .ob-themes .theme-card.on .theme-name { color: var(--ob-tx); }
+.onboard.duet .ob-bds { display: flex; flex-wrap: wrap; gap: 8px; }
+.onboard.duet .ob-bd {
+  display: inline-flex; align-items: center; gap: 10px;
+  height: 44px; padding: 0 18px 0 9px; border-radius: 999px;
+  font-size: calc(14px * var(--ts, 1)); font-weight: 500; color: var(--ob-tx2);
+  background: var(--ob-s1); box-shadow: inset 0 0 0 1px var(--ob-ring);
+  transition: background .2s, box-shadow .25s var(--ob-eo), transform .3s var(--ob-eo);
+}
+.onboard.duet .ob-bd:hover { background: var(--ob-s2); color: var(--ob-tx); }
+.onboard.duet .ob-bd:active { transform: scale(.96); }
+.onboard.duet .ob-bd.on { background: rgba(76, 155, 255, .10); box-shadow: inset 0 0 0 1.5px var(--ob-blue); color: var(--ob-tx); }
+.onboard.duet .ob-bd-sw { width: 26px; height: 26px; border-radius: 50%; box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .14); }
+.onboard.duet .ob-bd-sw.glow { background: radial-gradient(circle at 32% 30%, #4C9BFF, #5E5CE6 52%, #19191C 100%); }
+.onboard.duet .ob-bd-sw.colour { background: linear-gradient(135deg, #2E8BFF, #5E5CE6 55%, #9B6BF2); }
+.onboard.duet .ob-bd-sw.photo { background: linear-gradient(170deg, #EEF0F4 0 34%, #8E94A3 34% 58%, #3A3E49 58%); }
+.onboard.duet .ob-fx { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; margin: 0; }
+.onboard.duet .ob-fx .fx-card { padding: 9px 9px 11px; border-radius: 18px; background: var(--ob-s1); box-shadow: inset 0 0 0 1px var(--ob-ring); }
+.onboard.duet .ob-fx .fx-card:hover { background: var(--ob-s2); }
+.onboard.duet .ob-fx .fx-card.on { background: rgba(76, 155, 255, .10); box-shadow: inset 0 0 0 1.5px var(--ob-blue); }
+.onboard.duet .ob-fx .fx-name { font-size: calc(13px * var(--ts, 1)); }
+
+/* --- the buttons: one paper pill, a ringed Back, a quiet Skip --- */
+.onboard.duet .ob-foot { gap: 10px; }
+.onboard.duet .ob-foot .primary-btn.big {
+  height: 46px; padding: 0 26px; border-radius: 999px;
+  background: var(--ob-tx); color: #0B0B0D; font-weight: 600; font-size: calc(15px * var(--ts, 1));
+  box-shadow: 0 8px 24px -10px rgba(238, 240, 244, .35);
+  transition: background .2s, transform .35s var(--ob-eo), box-shadow .3s;
+}
+.onboard.duet .ob-foot .primary-btn.big:hover { background: #fff; filter: none; box-shadow: 0 10px 30px -10px rgba(238, 240, 244, .5); }
+.onboard.duet .ob-foot .primary-btn.big:active { transform: scale(.955); transition-duration: .08s; }
+.onboard.duet .ob-foot .ob-back {
+  height: 46px; padding: 0 20px; border-radius: 999px;
+  background: transparent; color: var(--ob-tx2); font-size: calc(14.5px * var(--ts, 1)); font-weight: 500;
+  box-shadow: inset 0 0 0 1px rgba(238, 240, 244, .18);
+  transition: color .2s, box-shadow .2s, transform .35s var(--ob-eo);
+}
+.onboard.duet .ob-foot .ob-back:hover { color: var(--ob-tx); box-shadow: inset 0 0 0 1px rgba(238, 240, 244, .32); background: transparent; }
+.onboard.duet .ob-foot .ob-back:active { transform: scale(.955); transition-duration: .08s; }
+.onboard.duet .ob-foot .link-btn { padding: 0 8px; font-size: calc(14px * var(--ts, 1)); color: var(--ob-tx3); }
+.onboard.duet .ob-foot .link-btn:hover { color: var(--ob-tx); }
+
+/* --- the line along the foot (OB_DUET_JS draws it) --- */
+.ob-thread { position: absolute; left: 0; bottom: max(4px, env(safe-area-inset-bottom, 0px)); z-index: 1; width: 100%; height: 40px; overflow: visible; pointer-events: none; }
+.ob-thread path { fill: none; stroke-linecap: round; stroke-linejoin: round; }
+.ob-thread .road { stroke: rgba(238, 240, 244, .07); stroke-width: 1.3; }
+.ob-thread .ink { stroke: rgba(238, 240, 244, .46); stroke-width: 1.6; transition: stroke-dashoffset 1.7s cubic-bezier(.19, 1, .22, 1); }
+.ob-thread .probe { stroke: none; }
+html.kb-open .ob-thread { display: none; }
+
+/* --- the pictures beside the question (a computer) --- */
+.onboard.duet .ob-visual > * { animation: ob-vis 1.1s var(--ob-eo) .18s both; }
+@keyframes ob-vis { from { opacity: 0; transform: translateY(16px) scale(.985); filter: blur(10px); } }
+/* The welcome: the line draws the page, the icon comes up inside it. */
+.ob-mark { position: relative; width: min(300px, 36vh, 56%); aspect-ratio: 1; }
+.onboard.duet .ob-visual > .ob-mark { animation: none; }
+.ob-mark-glow { position: absolute; inset: -42%; border-radius: 50%; background: radial-gradient(closest-side, rgba(76, 155, 255, .17), rgba(94, 92, 230, .07) 55%, transparent); animation: ob-fade 1.8s ease 1.4s both; }
+@keyframes ob-fade { from { opacity: 0; } }
+.ob-mark .brand-mark.ob-mark-fill { position: absolute; inset: 0; width: 100%; height: 100%; box-shadow: 0 40px 90px -30px rgba(0, 0, 0, .9); animation: ob-fill 1.2s var(--ob-eo) 1.25s both; }
+@keyframes ob-fill { from { opacity: 0; transform: scale(.94); filter: blur(12px); } }
+.ob-draw { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; pointer-events: none; }
+.ob-draw .pen {
+  fill: none; stroke: #EEF0F4; stroke-width: 2.2px; vector-effect: non-scaling-stroke;
+  stroke-linecap: round; stroke-linejoin: round;
+  stroke-dasharray: 1 1.02; stroke-dashoffset: 1;
+  animation: ob-pen 1.75s cubic-bezier(.65, 0, .35, 1) .15s forwards, ob-pen-rest 1.2s ease 2.05s forwards;
+}
+@keyframes ob-pen { to { stroke-dashoffset: 0; } }
+@keyframes ob-pen-rest { to { stroke-opacity: .18; } }
+/* The name: how Mono will greet you. */
+.ob-notes { position: relative; width: min(450px, 82%); }
+.ob-note { border-radius: 26px; background: rgba(238, 240, 244, .10); box-shadow: inset 0 0 0 1px rgba(238, 240, 244, .09), 0 30px 70px -24px rgba(0, 0, 0, .8); }
+.ob-note.main { position: relative; z-index: 2; padding: 17px 20px 20px; animation: ob-note 1s var(--ob-eo) .3s both; }
+.ob-note.ghost { position: absolute; height: 40px; bottom: -11px; left: 7%; right: 7%; z-index: 1; background: rgba(238, 240, 244, .06); animation: ob-fade .8s ease .75s both; }
+.ob-note.ghost.g2 { bottom: -21px; left: 14%; right: 14%; background: rgba(238, 240, 244, .035); animation-delay: .9s; }
+@keyframes ob-note { from { opacity: 0; transform: translateY(-18px) scale(.97); filter: blur(8px); } }
+.ob-note-head { display: flex; align-items: center; gap: 8px; font-size: calc(13px * var(--ts, 1)); color: var(--ob-tx2); }
+.ob-note-head .brand-mark.ob-note-ic { width: 22px; height: 22px; }
+.ob-note-app { font-weight: 600; color: var(--ob-tx); }
+.ob-note-now { margin-left: auto; color: var(--ob-tx3); }
+.ob-note-title { margin-top: 11px; font-size: calc(19px * var(--ts, 1)); font-weight: 600; color: var(--ob-tx); overflow-wrap: anywhere; }
+.ob-note-text { margin-top: 4px; font-size: calc(16px * var(--ts, 1)); line-height: 1.4; color: var(--ob-tx2); }
+/* The uses: the calendars, as the sidebar lists them. */
+.ob-cals { width: min(330px, 70%); padding: 14px 10px 10px; border-radius: 26px; background: rgba(238, 240, 244, .04); box-shadow: inset 0 0 0 1px rgba(238, 240, 244, .07), 0 30px 70px -24px rgba(0, 0, 0, .8); }
+.ob-cals-title { padding: 2px 12px 8px; font-size: calc(12.5px * var(--ts, 1)); font-weight: 600; color: var(--ob-tx3); }
+.ob-cal { display: flex; align-items: center; gap: 11px; height: 42px; padding: 0 12px; border-radius: 13px; font-size: calc(14.5px * var(--ts, 1)); color: var(--ob-tx); animation: ob-row .6s var(--ob-eo) .25s both; }
+.ob-cal:nth-child(3) { animation-delay: .3s; } .ob-cal:nth-child(4) { animation-delay: .35s; } .ob-cal:nth-child(5) { animation-delay: .4s; } .ob-cal:nth-child(n+6) { animation-delay: .45s; }
+.ob-cal .icon { color: var(--c); }
+.ob-cal-dot { width: 8px; height: 8px; flex: none; border-radius: 50%; background: var(--c); box-shadow: 0 0 10px var(--c); }
+.ob-cal-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+@keyframes ob-row { from { opacity: 0; transform: translateX(-12px); } }
+/* The time: the clock in the zone picked, this week from its first day. */
+.ob-clock { display: flex; flex-direction: column; align-items: center; text-align: center; }
+.ob-clock-time { font-family: var(--ob-serif); font-weight: 400; font-size: clamp(76px, 9.5vw, 140px); line-height: 1; letter-spacing: -.02em; font-variant-numeric: lining-nums tabular-nums; color: var(--ob-tx); white-space: nowrap; }
+.ob-clock-zone { margin-top: 14px; font-size: calc(14px * var(--ts, 1)); color: var(--ob-tx3); }
+.ob-week { display: flex; gap: 8px; margin-top: 34px; }
+.ob-day { width: 48px; height: 66px; border-radius: 17px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 5px; background: rgba(238, 240, 244, .04); box-shadow: inset 0 0 0 1px rgba(238, 240, 244, .06); animation: ob-rise .7s var(--ob-eo) .3s both; }
+.ob-day:nth-child(2) { animation-delay: .34s; } .ob-day:nth-child(3) { animation-delay: .38s; } .ob-day:nth-child(4) { animation-delay: .42s; } .ob-day:nth-child(5) { animation-delay: .46s; } .ob-day:nth-child(6) { animation-delay: .5s; } .ob-day:nth-child(7) { animation-delay: .54s; }
+.ob-wd { font-size: calc(11.5px * var(--ts, 1)); font-weight: 600; color: var(--ob-tx3); }
+.ob-dn { font-size: calc(17px * var(--ts, 1)); font-weight: 600; color: var(--ob-tx2); font-variant-numeric: tabular-nums; }
+.ob-day.on { background: rgba(76, 155, 255, .14); box-shadow: inset 0 0 0 1.5px var(--ob-blue); }
+.ob-day.on .ob-wd { color: var(--ob-blue); } .ob-day.on .ob-dn { color: var(--ob-tx); }
+
+/* --- the end: "All yours.", then the app --- */
+.ob-final { position: absolute; inset: 0; z-index: 3; display: grid; place-items: center; padding: 24px; pointer-events: none; }
+.ob-final h1 { margin: 0; font-family: var(--ob-serif); font-weight: 500; font-size: calc(clamp(44px, 6vw, 88px) * var(--ts, 1)); letter-spacing: -.012em; text-align: center; color: var(--ob-tx); animation: ob-final-out .65s ease 1.1s forwards; }
+.onboard.duet .ob-final .w { animation-delay: calc(240ms + var(--i) * 95ms); animation-duration: .9s; }
+@keyframes ob-final-out { to { opacity: 0; filter: blur(10px); transform: scale(1.015); } }
+/* (No animation of their own left on them: a finished one with its fill would hold them where it
+   ended, in sight.) */
+.onboard.duet.leaving > :is(.onboard-card, .ob-visual, .ob-top) { opacity: 0; transform: translateY(-8px); pointer-events: none; animation: none; transition: opacity .35s ease, transform .6s var(--ob-eo); }
+.onboard.duet.leaving { pointer-events: none; background: var(--ob-bg); animation: ob-out .75s ease 1.15s forwards; }
+.onboard.duet.leaving .ob-thread { animation: ob-out .6s ease 1.05s forwards; }
+@keyframes ob-out { to { opacity: 0; } }
+
+/* --- a computer: the question on the left, the picture (or a window onto the app) on the right --- */
+@media (min-width: 900px) and (min-height: 560px) {
+  .onboard.duet {
+    display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 7fr); grid-template-rows: minmax(0, 1fr);
+    align-items: center; place-items: initial; column-gap: clamp(40px, 5vw, 96px);
+    padding: 84px clamp(40px, 5vw, 96px) 100px;
+    background: transparent;
+  }
+  .onboard.duet.peek { background: transparent; }
+  /* The stage is the window's shadow: shut to a point, or open onto the app (OB_DUET_JS). */
+  .onboard.duet .ob-window {
+    display: block; position: absolute; z-index: 0; pointer-events: none;
+    left: 70%; top: 50%; width: 0; height: 0; border-radius: 26px;
+    box-shadow: 0 0 0 1px rgba(238, 240, 244, .14), 0 0 0 300vmax var(--ob-bg);
+    transition: left .95s var(--ob-eo), top .95s var(--ob-eo), width .95s var(--ob-eo), height .95s var(--ob-eo), border-radius .95s var(--ob-eo), background-color .45s ease;
+  }
+  /* Shutting, the window fills with the dark as it closes: no bright crumb of the app is left
+     beside the last words. */
+  html.ob-cover .onboard.duet .ob-window { background-color: var(--ob-bg); transition: left .95s var(--ob-eo), top .95s var(--ob-eo), width .95s var(--ob-eo), height .95s var(--ob-eo), border-radius .95s var(--ob-eo), background-color .25s ease; }
+  .onboard.duet.leaving { animation: none; }
+  .onboard.duet .ob-top {
+    display: flex; align-items: center; gap: 10px;
+    position: absolute; top: 28px; left: clamp(40px, 5vw, 96px); right: clamp(40px, 5vw, 96px); z-index: 1;
+    animation: ob-fade 1s ease .2s both;
+  }
+  .onboard.duet .ob-top .brand-mark.ob-logo { width: 26px; height: 26px; }
+  .onboard.duet .ob-brand { font-size: calc(15px * var(--ts, 1)); font-weight: 600; letter-spacing: -.01em; }
+  .onboard.duet .ob-top .spacer { flex: 1; }
+  .onboard.duet .ob-count { font-size: calc(13px * var(--ts, 1)); color: var(--ob-tx3); font-variant-numeric: tabular-nums; }
+  .onboard.duet > .onboard-card {
+    grid-column: 1; grid-row: 1; justify-self: end; align-self: center;
+    width: min(480px, 100%); max-height: 100%;
+    padding: 0; gap: 28px; overflow: hidden;
+    background: none; box-shadow: none; border-radius: 0;
+    -webkit-backdrop-filter: none; backdrop-filter: none;
+    animation: none;
+  }
+  .onboard.duet > .onboard-card > .ob-body {
+    display: flex; flex-direction: column; gap: 26px;
+    flex: 0 1 auto; min-height: 0;
+    overflow-x: hidden; overflow-y: auto; overscroll-behavior: contain;
+    margin: -12px -10px; padding: 12px 10px;
+    -webkit-mask-image: linear-gradient(to bottom, transparent, #000 12px, #000 calc(100% - 12px), transparent);
+    mask-image: linear-gradient(to bottom, transparent, #000 12px, #000 calc(100% - 12px), transparent);
+  }
+  .onboard.duet > .onboard-card > .ob-foot { position: static; margin: 0; padding: 0; background: none; animation: ob-fade .6s ease .2s both; }
+  .onboard.duet .brand-mark.ob-phone-mark { display: none; }
+  .onboard.duet > .ob-visual {
+    display: grid; place-items: center;
+    grid-column: 2; grid-row: 1; align-self: stretch;
+    position: relative; z-index: 1; min-height: 0; max-height: 760px;
+  }
+  .ob-thread { left: 0; bottom: 22px; height: 60px; }
+}
+/* The app behind a computer's first run: a small live copy of itself in the picture's place
+   (OB_DUET_JS sets the numbers); it grows back to full size as the window opens at Start. The
+   setup is outside .app (ui/mod.rs) and keeps its size. */
+html.ob-wide .app { transform-origin: 0 0; transform: translate(var(--obx, 0px), var(--oby, 0px)) scale(var(--obs, 1)); transition: transform .95s var(--ob-eo, cubic-bezier(.23, 1, .32, 1)), opacity .5s ease .1s; }
+/* A window shutting goes out as it closes: no bright crumb of the app left beside the words. */
+html.ob-cover .app { opacity: 0; transition: transform .95s var(--ob-eo, cubic-bezier(.23, 1, .32, 1)), opacity .35s ease; }
+html.ob-now .app, html.ob-now .onboard.duet .ob-window { transition: none !important; }
+/* The effects' top layer: hidden while the stage covers everything (they rest then, see
+   effects.js), clipped to the window while it is open. */
+html.ob-cover .fx-top { opacity: 0 !important; transition: opacity .25s; }
+html.ob-peek .fx-top { clip-path: var(--obw); transition: opacity .8s var(--ease), clip-path .95s cubic-bezier(.23, 1, .32, 1); }
+
+/* A short window (a laptop with the Dock up, a window not full screen): the same, closer together,
+   so a step's question stays in sight with its answers. */
+@media (min-width: 900px) and (min-height: 560px) and (max-height: 760px) {
+  .onboard.duet { padding-top: 72px; padding-bottom: 84px; }
+  .onboard.duet > .onboard-card { gap: 20px; }
+  .onboard.duet > .onboard-card > .ob-body { gap: 18px; }
+  .onboard.duet .ob-hero h1 { font-size: calc(clamp(30px, 3vw, 44px) * var(--ts, 1)); }
+  .onboard.duet .ob-q h2 { font-size: calc(clamp(26px, 2.3vw, 34px) * var(--ts, 1)); }
+  .onboard.duet .ob-fx { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
+  .onboard.duet .ob-fx .fx-name { font-size: calc(12px * var(--ts, 1)); }
+}
+
+/* Reduced motion, Battery saver: every part where it ends, at once. */
+@media (prefers-reduced-motion: reduce) {
+  .onboard.duet *, .onboard.duet *::before, .onboard.duet .ob-window { animation: none !important; transition: none !important; }
+  .onboard.duet .ob-draw .pen { stroke-dashoffset: 0; stroke-opacity: .18; }
+  /* (Start goes straight to Mono: the last words only make sense written out.) */
+  .onboard.duet .ob-final, html.ob-wide .app { transition: none !important; }
+  .onboard.duet .ob-final { display: none; }
+}
+html.low-power .onboard.duet *, html.low-power .onboard.duet .ob-window { animation: none !important; transition: none !important; }
+html.low-power .onboard.duet .ob-draw .pen { stroke-dashoffset: 0; stroke-opacity: .18; }
+html.low-power .onboard.duet .ob-final { display: none; }
+html.low-power.ob-wide .app { transition: none !important; }
